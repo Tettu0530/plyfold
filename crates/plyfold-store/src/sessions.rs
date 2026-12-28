@@ -160,6 +160,7 @@ const INSERT_SESSION_SQL: &str = concat!(
 );
 const SELECT_SESSION_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions WHERE id = ?1");
 const LIST_SESSIONS_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions ORDER BY updated_at DESC, id DESC");
+const LIST_WORKTREE_SESSIONS_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions WHERE worktree_path IS NOT NULL");
 
 fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
     Ok(SessionRecord {
@@ -269,6 +270,14 @@ impl Store {
     pub fn list_sessions(&self) -> Result<Vec<SessionRecord>, StoreError> {
         let conn = self.read_conn();
         let mut stmt = conn.prepare_cached(LIST_SESSIONS_SQL)?;
+        let rows = stmt.query_map([], row_to_session)?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Sessions that have a worktree folder of their own
+    pub fn list_worktree_sessions(&self) -> Result<Vec<SessionRecord>, StoreError> {
+        let conn = self.read_conn();
+        let mut stmt = conn.prepare_cached(LIST_WORKTREE_SESSIONS_SQL)?;
         let rows = stmt.query_map([], row_to_session)?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }

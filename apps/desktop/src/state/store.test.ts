@@ -1651,6 +1651,38 @@ describe("session side panels", () => {
     }
   });
 
+  it("keeps finished workflow records pinned while an Ultra Workflow tab is open", () => {
+    const original = useStore.getState();
+    const makeLoaded = (id: string): SessionView => ({
+      ...reduceEvent({}, { type: "session_created", session: { ...record, id, status: "closed" } })[id],
+      historyLoaded: true,
+      transcript: { items: [{ kind: "agent", text: `hello ${id}` }], backgroundTasks: [], inTurn: false, toolsVersion: 0 },
+    });
+    const wf = (id: string, session_id: string, status: string) => ({ id, session_id, status }) as unknown as WorkflowRecord;
+    useStore.setState({
+      layout: preset(1),
+      panes: ["ultra:a:w1"],
+      paneTabs: { 0: ["ultra:a:w1"] },
+      focusedPane: 0,
+      paneCount: 1,
+      sessions: { a: makeLoaded("a") },
+      sideChats: {},
+      sidePanels: {},
+      queues: {},
+      find: null,
+      workflows: { w1: wf("w1", "a", "done") },
+      workflowsBySession: { a: ["w1"] },
+    });
+    try {
+      evictInactiveTranscripts(0);
+      const st = useStore.getState();
+      expect(st.sessions.a.historyLoaded).toBe(true);
+      expect(Object.keys(st.workflows)).toEqual(["w1"]);
+    } finally {
+      useStore.setState(original);
+    }
+  });
+
   it("releases transcripts on trash and cleans up auxiliary maps on delete", async () => {
     const original = useStore.getState();
     const s1View: SessionView = {
@@ -1710,7 +1742,7 @@ describe("session side panels", () => {
       workflows: { w1: workflow("w1", "s1"), w2: workflow("w2", "s2") },
       workflowsBySession: { s1: ["w1"], s2: ["w2"] },
       sideChats: { s1: { id: "side" } as never, s2: { id: null } as never },
-      sideQuotes: { side: "quote", s2: "quote" },
+      quotes: { side: "quote", s2: "quote" },
       sidePanels: each({ tab: "files" } as const),
       unread: each({ at: 1, error: false }),
       readAttention: each({ status: "closed" as const, at: 1 }),
@@ -1732,7 +1764,7 @@ describe("session side panels", () => {
     expect(Object.keys(st.workflows)).toEqual(["w2"]);
     expect(st.workflowsBySession).toEqual({ s2: ["w2"] });
     expect(Object.keys(st.sideChats)).toEqual(["s2"]);
-    for (const map of [st.sideQuotes, st.sidePanels, st.unread, st.readAttention, st.approvalModes, st.queues, st.resumes, st.mail, st.effort.sessions]) {
+    for (const map of [st.quotes, st.sidePanels, st.unread, st.readAttention, st.approvalModes, st.queues, st.resumes, st.mail, st.effort.sessions]) {
       expect(Object.keys(map)).toEqual(["s2"]);
     }
     expect(st.backgroundNotices.map((n) => n.sessionId)).toEqual(["s2"]);

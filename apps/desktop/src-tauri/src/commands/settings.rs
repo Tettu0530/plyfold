@@ -76,6 +76,8 @@ pub(crate) struct AppSettings {
     pub(crate) markdown_mode: String,
     /// Plyfold Remote: let paired phones view the sessions
     pub(crate) remote: bool,
+    /// The folder repositories are cloned into from a GitHub link, by owner ("" = ~/Plyfold)
+    pub(crate) clone_dir: String,
 }
 
 impl Default for AppSettings {
@@ -112,6 +114,7 @@ impl Default for AppSettings {
             suspend_after_minutes: 15,
             markdown_mode: "preview".into(),
             remote: false,
+            clone_dir: String::new(),
         }
     }
 }
@@ -142,13 +145,6 @@ pub(crate) fn get_settings(state: State<'_, AppState>) -> SettingsView {
 }
 
 #[derive(Serialize)]
-pub(crate) struct AgentLaunch {
-    id: String,
-    /// The command line that starts the agent's ACP server
-    command: String,
-}
-
-#[derive(Serialize)]
 pub(crate) struct AppInfo {
     version: String,
     license: String,
@@ -159,24 +155,12 @@ pub(crate) struct AppInfo {
     /// The OS version, when it can be read
     os: Option<String>,
     arch: String,
-    agents: Vec<AgentLaunch>,
 }
 
 /// For Settings → Info
 #[tauri::command]
-pub(crate) fn app_info(state: State<'_, AppState>) -> AppInfo {
+pub(crate) fn app_info() -> AppInfo {
     let (os_name, os) = platform::os_version();
-    let cfg = state.config.read().unwrap();
-    let agents = cfg
-        .agents
-        .iter()
-        // The mock agent is for tests only
-        .filter(|(id, _)| id.as_str() != "mock")
-        .map(|(id, a)| AgentLaunch {
-            id: id.clone(),
-            command: std::iter::once(a.command.as_str()).chain(a.args.iter().map(String::as_str)).collect::<Vec<_>>().join(" "),
-        })
-        .collect();
     AppInfo {
         version: env!("CARGO_PKG_VERSION").into(),
         license: env!("CARGO_PKG_LICENSE").into(),
@@ -185,7 +169,6 @@ pub(crate) fn app_info(state: State<'_, AppState>) -> AppInfo {
         os_name: os_name.into(),
         os,
         arch: std::env::consts::ARCH.into(),
-        agents,
     }
 }
 
@@ -200,6 +183,11 @@ pub(crate) fn set_ui_lang(app: tauri::AppHandle, lang: String) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = app;
+}
+
+/// Empty, or a full path: a relative one would depend on where the app was started
+fn valid_clone_dir(dir: &str) -> bool {
+    dir.is_empty() || (dir.len() <= 1024 && (dir.starts_with("~/") || std::path::Path::new(dir).is_absolute()))
 }
 
 #[tauri::command]
@@ -248,6 +236,7 @@ pub(crate) fn save_settings(window: tauri::WebviewWindow, state: State<'_, AppSt
         || !matches!(settings.quota_summary_window.as_str(), "five_hour" | "week" | "lower" | "both")
         || !(1..=99).contains(&settings.max_parallel)
         || settings.suspend_after_minutes > 24 * 60
+        || !valid_clone_dir(&settings.clone_dir)
     {
         return Err(plyfold_i18n::tr!(
             "設定の値が正しくありません",

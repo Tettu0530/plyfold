@@ -1,13 +1,30 @@
 /* Only the phone page loads this (see main.tsx) */
 
-/* No double-tap zoom: this is an app screen, and zooming leaves its bars half off the screen. Pinching is stopped in
-   main.tsx. Not "pan-x pan-y", which would stop both: with it on every element, lists did not scroll on an iPhone */
-html * {
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
+/* Larger letters than the window's, which is read from further away. --type follows the text size set on an iPhone */
+:root {
+  --size-xs: calc(13px * var(--type, 1));
+  --size-sm: calc(15px * var(--type, 1));
+  --size-base: calc(17px * var(--type, 1));
+  --size-lg: calc(22px * var(--type, 1));
 }
 
-/* --home: the strip of the home indicator. main.tsx sets both while the keyboard is up */
+/* No double-tap zoom: this is an app screen, and zooming leaves its bars half off the screen. Pinching is stopped in
+   main.tsx. Not "pan-x pan-y", which would stop both: with it on every element, lists did not scroll on an iPhone.
+   In the base layer, so a part that takes the finger itself (touch-none, touch-pan-y) still can */
+@layer base {
+  html * {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* What is only pressed is not text to pick from, nor a link to preview */
+:is(button, nav, label) {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+/* --home: the strip of the home indicator. main.tsx sets it, --screen and --keyboard while the keyboard is up */
 :root {
   --home: env(safe-area-inset-bottom);
 }
@@ -45,7 +62,7 @@ html * {
 
 /* iOS zooms into a field with smaller text when it is tapped */
 :is(input, select, textarea) {
-  font-size: 16px;
+  font-size: max(16px, var(--size-sm));
 }
 
 /* The question form is the desktop's: give it room for a finger */
@@ -55,6 +72,65 @@ html * {
 
 .remote-asks form button {
   align-items: center;
+}
+
+/* From one screen to another, as the phone's own apps do it: the next one comes over this one from the right, and goes
+   back there. nav.ts says which */
+::view-transition-group(root) {
+  animation-duration: 260ms;
+}
+
+::view-transition-image-pair(root) {
+  isolation: auto;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  mix-blend-mode: normal;
+}
+
+:root[data-move="push"]::view-transition-new(root) {
+  animation-name: remote-from-right;
+}
+
+:root[data-move="push"]::view-transition-old(root) {
+  animation-name: remote-to-back;
+}
+
+:root[data-move="pop"]::view-transition-new(root) {
+  animation-name: remote-from-back;
+}
+
+:root[data-move="pop"]::view-transition-old(root) {
+  z-index: 1;
+  animation-name: remote-to-right;
+}
+
+@keyframes remote-from-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes remote-to-right {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes remote-to-back {
+  to {
+    opacity: 0.5;
+    transform: translateX(-25%);
+  }
+}
+
+@keyframes remote-from-back {
+  from {
+    opacity: 0.5;
+    transform: translateX(-25%);
+  }
 }
 
 @keyframes remote-fade {
@@ -69,20 +145,29 @@ html * {
   }
 }
 
-.remote-scrim {
+.remote-scrim,
+.remote-note {
   animation: remote-fade 150ms ease-out;
 }
 
 .remote-sheet {
-  animation: remote-up 200ms ease-out;
+  bottom: var(--keyboard, 0px);
+  max-height: calc(var(--screen, 100dvh) * 0.85);
+  animation: remote-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .remote-scrim[data-state="closed"] {
-  animation: remote-fade 120ms ease-in reverse forwards;
+  animation: remote-fade-out 120ms ease-in forwards;
 }
 
 .remote-sheet[data-state="closed"] {
-  animation: remote-out 150ms ease-in forwards;
+  animation: remote-out 160ms ease-in forwards;
+}
+
+@keyframes remote-fade-out {
+  to {
+    opacity: 0;
+  }
 }
 
 /* From where a finger left it */
@@ -93,13 +178,12 @@ html * {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .remote-sheet,
-  .remote-sheet[data-state="closed"] {
+  .remote-sheet {
     animation-name: remote-fade;
   }
 
   .remote-sheet[data-state="closed"] {
-    animation-direction: reverse;
+    animation-name: remote-fade-out;
   }
 }
 

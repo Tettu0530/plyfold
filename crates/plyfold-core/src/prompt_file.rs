@@ -26,6 +26,9 @@ const PREVIEW_CHARS: usize = 2_000;
 /// Where prompt files go inside a session's own folder, and the line that keeps them out of git
 const PROMPTS_DIR: [&str; 2] = [".plyfold", "prompts"];
 const EXCLUDE_PATTERN: &str = "/.plyfold/prompts/";
+/// The same for files handed to a session (see [`put_file`])
+const FILES_DIR: [&str; 2] = [".plyfold", "files"];
+const EXCLUDE_FILES: &str = "/.plyfold/files/";
 
 /// The checks on a prompt that need nothing written: shared by the real calls and the workflow dry run
 pub(crate) fn check_prompt(prompt: &str) -> Result<(), String> {
@@ -58,6 +61,14 @@ impl Place {
         match self {
             Place::Worktree(root) | Place::Folder(root) => PROMPTS_DIR.iter().fold(root.clone(), |p, c| p.join(c)),
             Place::State(dir) => dir.clone(),
+        }
+    }
+
+    fn files_dir(&self) -> PathBuf {
+        match self {
+            Place::Worktree(root) | Place::Folder(root) => FILES_DIR.iter().fold(root.clone(), |p, c| p.join(c)),
+            // Inside the folder of its prompts, which it may read
+            Place::State(dir) => dir.join("files"),
         }
     }
 }
@@ -108,11 +119,20 @@ pub(crate) fn write_text(place: &Place, text: &str) -> io::Result<PathBuf> {
     write(place, text)
 }
 
+/// Make the folder `dir` in the worktree `root`. The repository may hold a link of that name, which would lead what is
+/// written there elsewhere
+fn folder_inside(root: &Path, dir: &Path) -> io::Result<()> {
+    if !plyfold_worktree::stays_inside(root, dir) {
+        return Err(io::Error::other(format!("{} leads out of the worktree", dir.display())));
+    }
+    std::fs::create_dir_all(dir)
+}
+
 /// Write `prompt` to the next free `<n>.md` of the place's folder; the file's absolute path
 fn write(place: &Place, prompt: &str) -> io::Result<PathBuf> {
     let dir = place.dir();
     match place {
-        Place::Worktree(_) => std::fs::create_dir_all(&dir)?,
+        Place::Worktree(root) => folder_inside(root, &dir)?,
         Place::Folder(_) | Place::State(_) => crate::mailbox::private_dir(&dir)?,
     }
     if let Place::Worktree(root) = place {
@@ -134,6 +154,87 @@ fn write(place: &Place, prompt: &str) -> io::Result<PathBuf> {
             Err(e) => return Err(e),
         }
     }
+}
+
+fn prepare_files_dir(place: &Place) -> io::Result<PathBuf> {
+    let dir = place.files_dir();
+    match place {
+        Place::Worktree(root) => {
+            folder_inside(root, &dir)?;
+            plyfold_worktree::exclude(root, EXCLUDE_FILES).map_err(io::Error::other)?;
+        }
+        Place::Folder(_) | Place::State(_) => crate::mailbox::private_dir(&dir)?,
+    }
+    Ok(plain_canonical(&dir).unwrap_or(dir))
+}
+
+fn read_chunk(file: &mut std::fs::File, buf: &mut [u8]) -> io::Result<usize> {
+    use std::io::Read as _;
+    let mut total = 0;
+    while total < buf.len() {
+        match file.read(&mut buf[total..]) {
+            Ok(0) => break,
+            Ok(n) => total += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(total)
+}
+
+fn same_contents(a: &Path, b: &Path) -> io::Result<bool> {
+    const BUF: usize = 64 * 1024;
+    let (mut fa, mut fb) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let (mut ba, mut bb) = (vec![0u8; BUF], vec![0u8; BUF]);
+    loop {
+        let na = read_chunk(&mut fa, &mut ba)?;
+        let nb = read_chunk(&mut fb, &mut bb)?;
+        if na != nb || ba[..na] != bb[..nb] {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+fn put_file_into(dir: &Path, place: &Place, source: &Path, name: &str) -> io::Result<PathBuf> {
+    let path = dir.join(name);
+    let src_len = std::fs::metadata(source)?.len();
+    if let Ok(there) = std::fs::symlink_metadata(&path) {
+        if there.is_file() && there.len() == src_len && same_contents(source, &path)? {
+            return Ok(path);
+        }
+        std::fs::remove_file(&path)?;
+    }
+    let mut from = std::fs::File::open(source)?;
+    // Created, never opened: nothing put at the path meanwhile is written through
+    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(file) => file,
+        // Sessions sharing an empty folder may be handed the same file at once
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && matches!(place, Place::Folder(_)) => return Ok(path),
+        Err(e) => return Err(e),
+    };
+    io::copy(&mut from, &mut file)?;
+    Ok(path)
+}
+
+/// Put a copy of `source` where the session can read it, as `name` (one plain component), and out of git as a long
+/// prompt is; its absolute path. A copy that is there already is kept if it is the same, else replaced. Blocking
+#[cfg(test)]
+pub(crate) fn put_file(place: &Place, source: &Path, name: &str) -> io::Result<PathBuf> {
+    let dir = prepare_files_dir(place)?;
+    put_file_into(&dir, place, source, name)
+}
+
+/// Put copies of several files from `from_dir` into `place`, preparing and excluding the folder once for the batch.
+/// Blocking
+pub(crate) fn put_files(place: &Place, from_dir: &Path, names: &[String]) -> io::Result<Vec<PathBuf>> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dir = prepare_files_dir(place)?;
+    names.iter().map(|name| put_file_into(&dir, place, &from_dir.join(name), name)).collect()
 }
 
 fn next_number(dir: &Path) -> io::Result<u64> {
@@ -183,13 +284,57 @@ pub(crate) fn forget(state_dir: &Path, session: &str) {
 
 /// Remove the prompt files of a workflow's empty folder
 pub(crate) fn forget_workflow(state_dir: &Path, workflow: &str) {
-    let dir = PROMPTS_DIR.iter().fold(empty_folder(state_dir, workflow), |p, c| p.join(c));
-    let _ = std::fs::remove_dir_all(dir);
+    for dir in [PROMPTS_DIR, FILES_DIR] {
+        let _ = std::fs::remove_dir_all(dir.iter().fold(empty_folder(state_dir, workflow), |p, c| p.join(c)));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_not_put_through_a_link_in_the_repository() {
+        let root = tmp("put-file");
+        let (wt, outside, source) = (root.join("wt"), root.join("outside"), root.join("spec.md"));
+        std::fs::create_dir_all(wt.join(".plyfold")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(&source, "new").unwrap();
+        std::os::unix::fs::symlink(&outside, wt.join(".plyfold/files")).unwrap();
+        assert!(put_file(&Place::Worktree(wt), &source, "spec.md").is_err());
+        assert!(!outside.join("spec.md").exists());
+        // A link at the file's own name is replaced, and what it points at stays
+        let place = Place::State(root.join("state"));
+        std::fs::create_dir_all(place.files_dir()).unwrap();
+        std::fs::write(outside.join("keep"), "keep").unwrap();
+        std::os::unix::fs::symlink(outside.join("keep"), place.files_dir().join("spec.md")).unwrap();
+        let put = put_file(&place, &source, "spec.md").unwrap();
+        assert_eq!(std::fs::read_to_string(put).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(outside.join("keep")).unwrap(), "keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_is_not_written_through_a_link_in_the_repository() {
+        use std::os::unix::fs::symlink;
+        let root = tmp("write-link");
+        let outside = root.join("outside");
+        for (name, link, target) in [("a", ".plyfold", ""), ("b", ".plyfold/prompts", ""), ("c", ".plyfold", "missing")] {
+            let wt = root.join(name);
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::create_dir_all(wt.join(link).parent().unwrap()).unwrap();
+            git(&wt, &["init", "-q"]);
+            symlink(outside.join(target), wt.join(link)).unwrap();
+            let source = root.join("spec.md");
+            std::fs::write(&source, "new").unwrap();
+            let place = Place::Worktree(wt);
+            assert!(write_text(&place, "text").is_err(), "{name}");
+            // Not even a folder is made there
+            assert_eq!(put_file(&place, &source, "spec.md").is_err(), link == ".plyfold", "{name}");
+            assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{name}");
+        }
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("plyfold-prompt-file-{name}-{}", std::process::id()));
@@ -300,6 +445,35 @@ mod tests {
         forget_workflow(&state, "w1");
         assert!(!empty.join(".plyfold/prompts").exists());
         let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn put_files_streams_copies_and_skips_unchanged_destinations() {
+        let root = tmp("put-files-batch");
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let big = vec![b'z'; 150_000];
+        std::fs::write(src.join("a.bin"), &big).unwrap();
+        std::fs::write(src.join("b.txt"), "hello").unwrap();
+
+        let place = Place::State(root.join("state"));
+        let names = vec!["a.bin".into(), "b.txt".into()];
+        let out = put_files(&place, &src, &names).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(std::fs::read(&out[0]).unwrap(), big);
+        assert_eq!(std::fs::read_to_string(&out[1]).unwrap(), "hello");
+
+        // Identical files are kept as-is; modified ones are replaced
+        let before_meta = std::fs::metadata(&out[0]).unwrap();
+        std::fs::write(src.join("b.txt"), "world").unwrap();
+        let out2 = put_files(&place, &src, &names).unwrap();
+        assert_eq!(std::fs::read_to_string(&out2[1]).unwrap(), "world");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            assert_eq!(std::fs::metadata(&out2[0]).unwrap().ino(), before_meta.ino());
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

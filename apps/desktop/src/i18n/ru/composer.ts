@@ -12,7 +12,7 @@ export const composer: Record<keyof typeof source, string> = {
   compactContext: "Сжать контекст",
   shellMode: "Режим командной оболочки",
   shellModeHint: "Выполняется команда в папке сеанса (она не отправляется агенту). Клавишу Esc или ⌫, если пустая, следует использовать для возврата.",
-  shellPlaceholder: "Введите команду",
+  shellPlaceholder: "Введите команду для запуска",
   contextUsage: "Использование контекста",
   context: "Контекст",
   reportedModel: "Отчиненный модель",

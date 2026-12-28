@@ -470,7 +470,7 @@ pub(crate) fn rename_session(state: State<'_, AppState>, id: String, title: Stri
             "Имя не указано"
         ));
     }
-    state.engine.store().rename_by_user(&id, title).map_err(err)?;
+    state.engine.rename_session(&id, title).map_err(err)?;
     if let Some(runtime) = &state.artifact {
         runtime.sync_session_renamed(&id, title);
     }

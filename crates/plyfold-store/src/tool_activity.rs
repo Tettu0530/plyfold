@@ -57,11 +57,7 @@ impl ToolTally {
         }
         ToolActivity { tools, read: read.len() as u32, written: written.len() as u32 }
     }
-}
-
-#[cfg(test)]
-impl ToolTally {
-    pub(crate) fn last_id(&self) -> i64 {
+    pub fn last_id(&self) -> i64 {
         self.last_id
     }
 }

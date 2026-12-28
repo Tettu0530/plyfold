@@ -1,4 +1,4 @@
-// Settings → Worktrees: every session worktree with its branch, last activity, size and whether its commits are merged,
+// Repositories → All repositories: every session worktree with its branch, last activity, size and whether its commits are merged,
 // to delete many at once. Deleting goes through the same path as the session menu's "delete worktree and branch":
 // the session goes, and a branch with commits found nowhere else is kept (git branch -d) and reported
 import { GitBranch, GitMerge, HardDrive, Trash2 } from "lucide-react";

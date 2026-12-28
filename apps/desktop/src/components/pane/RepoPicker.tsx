@@ -11,7 +11,10 @@ import { api, inTauri } from "@/lib/api";
 import { baseName } from "@/lib/paths";
 import type { DirCandidate } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { isGithubLink } from "@/state/githubStart";
 import { useStore, isListedRecord } from "@/state/store";
+import { GithubLogo } from "../icons";
+import { PopoverList } from "../ui/popover";
 import { Keys } from "../Keys";
 import { isImeKey } from "@/lib/keys";
 import { useT } from "@/i18n";
@@ -39,7 +42,8 @@ function useRecent(current: string): DirCandidate[] {
   }, [records, current, pc]);
 }
 
-export function RepoPicker({ value, onPick }: { value: string; onPick: (path: string) => void }) {
+/** `onGithub` shows GitHub instead, at the link when one was pasted; without it, only folders are taken */
+export function RepoPicker({ value, onPick, onGithub }: { value: string; onPick: (path: string) => void; onGithub?: (link?: string) => void }) {
   const t = useT();
   // What is typed and shown is the path as its own computer knows it
   const pc = computerOf(value);
@@ -124,8 +128,8 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
   const browseLabel = t(isMac ? "draft.browseMac" : isWindows ? "draft.browseWindows" : "draft.browseLinux");
 
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex gap-1">
+    <div className="flex min-h-0 flex-col gap-1">
+      <div className="flex shrink-0 gap-1">
         <input
           aria-label={t("draft.repoPath")}
           {...PLAIN_TEXT}
@@ -137,6 +141,7 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
           spellCheck={false}
           value={query}
           onChange={(e) => {
+            if (onGithub && isGithubLink(e.target.value)) return onGithub(e.target.value);
             setDescended(false);
             setQuery(e.target.value);
           }}
@@ -156,9 +161,20 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
             <FolderOpen className="size-3.5" aria-hidden />
           </button>
         )}
+        {onGithub && (
+          <button
+            type="button"
+            aria-label={t("draft.githubChoose")}
+            title={t("draft.githubChoose")}
+            onClick={() => onGithub()}
+            className="flex size-8 shrink-0 items-center justify-center rounded-md border border-input text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <GithubLogo className="size-3.5" />
+          </button>
+        )}
       </div>
       {rows.length > 0 && (
-        <div ref={listRef} id="repo-picker-list" role="listbox" aria-label={t("draft.repoSuggestions")} className="max-h-64 overflow-y-auto">
+        <PopoverList ref={listRef} id="repo-picker-list" role="listbox" aria-label={t("draft.repoSuggestions")} className="max-h-64">
           {rows.map((r, i) => {
             const Icon = r.git ? GitBranch : Folder;
             const head = (i === 0 && r.recent) || (!r.recent && (i === 0 || rows[i - 1].recent));
@@ -188,7 +204,7 @@ export function RepoPicker({ value, onPick }: { value: string; onPick: (path: st
               </div>
             );
           })}
-        </div>
+        </PopoverList>
       )}
     </div>
   );

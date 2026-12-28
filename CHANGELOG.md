@@ -4,6 +4,64 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Start a session from GitHub. The GitHub button in a new session's folder picker lists your repositories and the open issues, pull requests and branches of the one you choose, starting with the repository you are in. Or paste a link to any of them in the picker. Plyfold clones the repository (or uses the clone that is already on this computer), and sets the session to start from it. An issue's text goes into the message box, for you to read before sending.
+- Clones go to `~/Plyfold/<owner>/<repository>`. Repositories → All repositories changes the folder. When a lock file tells how dependencies are installed, Plyfold offers the command for each new worktree, and runs it only if you add it. See [docs/repository-setup.md](docs/repository-setup.md#starting-from-a-github-link).
+- Attach files and images to an Ultra Workflow, with its goal or when you carry it on: paste them, drop them or name them with `@`. Plyfold keeps a copy as they were at that moment, and the orchestrator passes them to the tasks that need them.
+- Reply to a message, yours or the agent's: select a part of it and press Reply, or use the reply button below it for all of it. The quote goes to the agent with what you write, and touching it later goes back to where it was said. On a phone too.
+- An access level above full access for workflows: Unrestricted. Sessions then also edit files outside their worktree without asking. Only you can choose it, after a warning; an agent that asks for it is refused, and a phone cannot raise a workflow to it.
+- A third access level for phones: Full access. The changes page then also commits, pushes, pulls, creates pull requests and merges, and asks before each. Plyfold warns you before you give it. The other two are now called Read-only and Read and write, and phones you paired keep what they had.
+
+### Changed
+
+- The phone page is rebuilt to work like an app of its own ([docs/remote.md](docs/remote.md)):
+  - Three tabs: Home with what waits for you and what is working, all sessions, and settings. Screens slide in and keep their place, and the page opens at once with the last list while it connects.
+  - Rename, pin and trash sessions by pulling or holding a row, with undo. Restore them from the trash.
+  - Start without a folder, or choose the workspace and the branch to start from.
+  - Comment on lines of a diff and send the comments to the agent together. Diffs have syntax colors.
+  - Open photos full screen and zoom, share text, and reuse a message you sent.
+  - The message box is one line until you touch it, with a button to add something and one to send. It then grows into the full box.
+  - See the usage of each profile, choose the language, and have the text follow the size set on an iPhone.
+- Repositories and Plyfold Remote are screens of their own, opened from the icons at the left edge or from search, and no longer sections of Settings. Repositories lists them beside the settings of the one you pick. What goes for all of them, the folder for clones and the worktrees to clean up, is under All repositories. The shared MCP servers stay in Settings, under MCP.
+- The main screen, with the sidebar and the panes, is now Home, the first icon at the left edge. The icons switch between Home, repositories, Plyfold Remote, plugins, profiles and settings, so those screens no longer have a Back button. Esc still goes Home, now in full screen too. Picking a view in the title bar, or anything that opens in a pane, goes Home as well. Shortcuts for the panes, such as ⌘W, no longer act on them while another screen is open.
+- Settings → Keyboard is now called Key bindings.
+- Settings → Info no longer lists how each agent is started. Profiles shows it, and changes it.
+- Plyfold Remote guides you through setting up and adding devices. It lists this computer, your phones and your computers, each with its own page: what a phone may do, when it last connected, whether a computer is connected, and a button to start a session there. Setting up and adding a phone go step by step, and the pairing code shows how long it is still good. A dot on the icon tells you that a device waits for your approval.
+- An Ultra Workflow has a row of its own in the sidebar, with its state and how many of its tasks are done, in place of the session that was started for it. Its menu renames, pins, stops and deletes it, and opens that session's conversation. One asked for in an ongoing session is listed below that session.
+- An Ultra Workflow you start yourself runs at once, with the limits you set on the start screen. One that an agent asks for still waits for you to allow it.
+- An Ultra Workflow can be carried on after it ends. Write a change or more work below its result, and the same orchestrator goes on with the plan and what was built. One that failed or was stopped resumes from where it was. The limits you allowed stay, and count anew.
+- The new session screen is laid out anew. What to start is a row of tabs, the message box is in the middle, and below it are labelled rows for the profile, the repository and the workspace, each showing what is set and opening when you click it. A comparison, an Ultra Workflow and a session to continue use the same rows, and the sessions you can continue are listed right on the screen.
+- The hints in empty fields are rewritten: they say what to write, searches name what they search, and examples are marked as examples.
+- An Ultra Workflow opens in a tab of its own, built around its plan. The tasks stand in a map in the order they can run, with lines for what each waits on. Questions to you, the goal and the result are above the map. A side column, which you can close, has the limits and usage, or the conversation of the task or orchestrator you select.
+- A session started with `delegate` edits files in its own worktree but runs no commands unless the agent asks for full access. Tests and builds need full access.
+- Before a delegated session starts with full access, Plyfold asks you once for each call, on the computer and on a linked phone. It does not ask when the session already runs commands without asking, or when the repository's settings allow commands. If you decline or do not answer in time, nothing starts and the agent is told.
+- Long conversations, Ultra Workflow tabs and the phone page respond faster, and the phone page has less to load when it opens.
+- Codex's `agent-full-access` mode now also allows the requests that were already waiting when you switch to it, as other modes that never ask do.
+
+### Fixed
+
+- The orchestrator of an Ultra Workflow has its tools with agents that list tools while they start, such as Claude Code. Without them it could not plan or finish. Sessions of other workflows get their shared-state tools the same way.
+- In the folder, GitHub, profile and branch pickers, and in the notification lists, only the list scrolls: the heading and the search field stay in view. Where little room is left below, they open upward.
+- Stopping a workflow just as it ends no longer shows an error.
+- A permission you allow always disappears before the agent's turn ends, also when the agent finishes at once.
+- While an Ultra Workflow starts, its tab shows the goal and limits instead of an empty conversation. If it cannot start, the goal and settings are kept.
+
+### Security
+
+- A session that starts from a pull request of a fork shows the setup commands and asks before it runs them on that pull request's files, each time and also when they are allowed for the repository. Such a pull request can come from anyone, and commands like `npm ci` run what its files say. See [docs/repository-setup.md](docs/repository-setup.md#allowing-the-setup-commands).
+- A workflow's session that goes on from the work of another one is set up only when one of the two may run commands.
+- Files copied into a new worktree, and long prompts written there, stay in it: a link in the branch that leads elsewhere is not followed, and the session says which file was not copied.
+- A workflow's or delegated session that may run no commands writes messages only to the session it works for, to others started for the same one that run none either, and to one that wrote to it or that you name with `@`.
+- A push sends the current branch under its own full name, whatever characters the name has.
+- `origin/main` as a start branch always means the remote's branch. A local branch of the same name does not take its place.
+- On a phone, a permission shows a change to a file also when the agent's request only names the file, and the description of a tool that is not a command.
+- `.plyfold.yaml` and `.worktreeinclude` are read only when they are regular files of at most 1 MB.
+- Git in a session's worktree uses the Git directory that was checked, whatever the worktree's `.git` says afterwards.
+- A saved workflow whose limits cannot be read is treated as read-only.
+- Building the app checks the bundled Node.js and Open Artifact files by their contents every time, and reads Open Artifact's texts as data.
+- `plyfold-probe` regrades only the folders of the run itself, and says which overlay file it uses.
+
 ## [0.32.1] - 2026-12-27
 
 ### Added

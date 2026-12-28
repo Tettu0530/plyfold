@@ -1,17 +1,4 @@
-import {
-  Cable,
-  ChevronLeft,
-  CircleArrowUp,
-  ExternalLink,
-  FolderGit2,
-  FolderOpen,
-  Info,
-  Keyboard,
-  MessagesSquare,
-  Palette,
-  RefreshCw,
-  SlidersHorizontal,
-} from "lucide-react";
+import { Cable, CircleArrowUp, ExternalLink, FolderOpen, Info, Keyboard, MessagesSquare, Palette, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
@@ -19,21 +6,19 @@ import { Switch } from "@/components/ui/switch";
 import { useT, LANGS, type Lang, type MessageKey } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { isMac, isWindows } from "@/lib/platform";
-import type { AppInfo, AppSettings, EditorChoice, SettingsView as Paths } from "@/lib/types";
+import type { AppInfo, EditorChoice, SettingsView as Paths } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DEFAULT_QUOTA_SUMMARY_WINDOW, QUOTA_SUMMARY_WINDOWS, type QuotaSummaryWindow } from "@/state/quotaSummary";
 import { useStore } from "@/state/store";
 import { Keys } from "./Keys";
 import { Segmented } from "./Segmented";
 import { ShortcutSettings } from "./ShortcutSettings";
-import { RepoSettings } from "./RepoSettings";
-import { WorktreeCleanup } from "./WorktreeCleanup";
-import { RemoteSettings } from "./RemoteSettings";
+import { Part, Row, SaveError, Screen, useChangeSetting } from "./Screen";
 import { SharedMcp } from "./SharedMcp";
 import { ThemePicker } from "./ThemePicker";
 import { checkForUpdate, downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 import { bytes } from "@/lib/format";
-import { agentName, ModeIcon, modeLabel, ProfileOption, ProviderLogo, Spinner } from "./icons";
+import { ModeIcon, modeLabel, ProfileOption, Spinner } from "./icons";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SCALES } from "@/lib/scale";
 import { isPluginTheme, usePluginThemes } from "@/lib/theme";
@@ -61,8 +46,7 @@ const SECTIONS: { id: string; label: MessageKey; Icon: typeof Info }[] = [
   { id: "appearance", label: "settings.sectionAppearance", Icon: Palette },
   { id: "session", label: "settings.sectionSession", Icon: MessagesSquare },
   { id: "keyboard", label: "settings.sectionKeyboard", Icon: Keyboard },
-  { id: "repos", label: "settings.sectionRepos", Icon: FolderGit2 },
-  { id: "connections", label: "settings.sectionConnections", Icon: Cable },
+  { id: "mcp", label: "settings.sectionMcp", Icon: Cable },
   { id: "info", label: "settings.sectionInfo", Icon: Info },
 ];
 
@@ -74,14 +58,12 @@ const DONE = ["notify_turn_end", "notify_delegate", "notify_workflow"] as const;
 export function SettingsView() {
   const t = useT();
   const view = useStore((s) => s.settingsView);
-  const close = useStore((s) => s.closeSettings);
   const settings = useStore((s) => s.settings);
   const pluginThemes = usePluginThemes();
   const themeMissing = isPluginTheme(settings.theme ?? "") && !pluginThemes.some((p) => p.id === settings.theme);
-  const save = useStore((s) => s.saveSettings);
+  const { change, error, setError } = useChangeSetting();
 
   const [paths, setPaths] = useState<Paths | null>(null);
-  const [error, setError] = useState<string | null>(null);
   // One section at a time; the list on the left picks it (remembered for the next time settings open)
   const [current, setCurrent] = useState<string>(() => {
     try {
@@ -94,22 +76,12 @@ export function SettingsView() {
   });
   const pick = (id: string) => {
     setCurrent(id);
-    setRepo(null);
     try {
       localStorage.setItem(SECTION_KEY, id);
     } catch {
       // Only a convenience
     }
   };
-  // Opened for one section (the sidebar's "Clean up worktrees"): show it
-  const asked = view?.section;
-  useEffect(() => {
-    if (asked && SECTIONS.some((sec) => sec.id === asked)) setCurrent(asked);
-  }, [asked, view]);
-  // The repository whose page is open in its section
-  const [repo, setRepo] = useState<string | null>(null);
-  const askedRepo = view?.repo;
-  useEffect(() => setRepo(askedRepo ?? null), [askedRepo, view]);
   const tabs = useRef<HTMLDivElement>(null);
   // ↑↓ move through the list (like a tab list), focusing and showing the section
   const onTabKey = (e: React.KeyboardEvent) => {
@@ -124,40 +96,16 @@ export function SettingsView() {
 
   useEffect(() => {
     if (!view) return;
-    setError(null);
     void api
       .getSettings()
       .then(setPaths)
       .catch(() => setPaths(null));
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) close();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [view, close]);
+  }, [view]);
 
   if (!view) return null;
-  const change = (patch: Partial<AppSettings>) => {
-    setError(null);
-    save(patch).catch((e) => setError(String(e)));
-  };
 
   return (
-    <div data-settings-view role="dialog" aria-label={t("settings.title")} className="absolute inset-0 z-40 flex flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-2">
-        <button
-          type="button"
-          onClick={close}
-          className="flex h-7 items-center gap-1 rounded-lg pr-2 pl-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <ChevronLeft className="size-4" aria-hidden />
-          {t("settings.back")}
-          <Keys keys={["esc"]} />
-        </button>
-        <span className="text-muted-foreground">/</span>
-        <span className="font-medium">{t("settings.title")}</span>
-      </div>
-
+    <Screen title={t("settings.title")}>
       <div className="flex min-h-0 grow">
         {/* Section list: picks the one section shown on the right */}
         <div
@@ -166,7 +114,7 @@ export function SettingsView() {
           aria-orientation="vertical"
           aria-label={t("settings.title")}
           onKeyDown={onTabKey}
-          className="flex w-44 shrink-0 flex-col gap-0.5 overflow-y-auto border-r px-2 py-4"
+          className="flex w-52 shrink-0 flex-col gap-0.5 overflow-y-auto border-r px-2 py-4"
         >
           {SECTIONS.map((sec) => (
             <button
@@ -383,23 +331,8 @@ export function SettingsView() {
                 <ShortcutSettings onError={setError} />
               </Section>
 
-              <Section id="repos" title={t("settings.sectionRepos")}>
-                <RepoSettings open={repo} onOpen={setRepo} onError={setError} />
-                {repo === null && (
-                  <Part title={t("settings.sectionWorktrees")}>
-                    <Row label={t("settings.cleanup")} htmlFor="st-cleanup" detail={t("settings.cleanupDetail")}>
-                      <Switch id="st-cleanup" checked={settings.cleanup_after_merge} onCheckedChange={(v) => change({ cleanup_after_merge: v })} />
-                    </Row>
-                    <WorktreeCleanup />
-                  </Part>
-                )}
-              </Section>
-
-              <Section id="connections" title={t("settings.sectionConnections")}>
-                <RemoteSettings enabled={settings.remote ?? false} onChange={(remote) => change({ remote })} />
-                <Part title={t("settings.sectionMcp")}>
-                  <SharedMcp />
-                </Part>
+              <Section id="mcp" title={t("settings.sectionMcp")}>
+                <SharedMcp />
               </Section>
 
               <Section id="info" title={t("settings.sectionInfo")}>
@@ -411,12 +344,12 @@ export function SettingsView() {
                 </Part>
               </Section>
 
-              {error && <p className="text-xs whitespace-pre-wrap text-error">{t("settings.saveFailed", { error })}</p>}
+              <SaveError error={error} />
             </div>
           </CurrentSection.Provider>
         </div>
       </div>
-    </div>
+    </Screen>
   );
 }
 
@@ -430,33 +363,6 @@ function Section({ id, title, children }: { id: string; title: string; children:
       <h2 className="text-base font-medium">{title}</h2>
       <div className="flex flex-col gap-5">{children}</div>
     </section>
-  );
-}
-
-/** A titled part of a section that holds more than one subject */
-function Part({ title, detail, children }: { title: string; detail?: string; children: React.ReactNode }) {
-  return (
-    <section aria-label={title} className="flex flex-col gap-5 border-t pt-6 first:border-t-0 first:pt-0">
-      <div className="flex flex-col gap-1">
-        <h3 className="font-medium">{title}</h3>
-        {detail && <p className="text-xs leading-relaxed text-muted-foreground">{detail}</p>}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Row({ label, detail, htmlFor, children }: { label: string; detail?: React.ReactNode; htmlFor?: string; children: React.ReactNode }) {
-  return (
-    <div className={cn("flex gap-6", detail ? "items-start" : "items-center")}>
-      <div className="flex min-w-0 grow flex-col gap-1">
-        <label htmlFor={htmlFor} className="font-medium">
-          {label}
-        </label>
-        {detail && <div className="text-xs leading-relaxed text-muted-foreground">{detail}</div>}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
   );
 }
 
@@ -561,7 +467,7 @@ function ProfilePicker({ value, onChange }: { value: string; onChange: (v: strin
   );
 }
 
-/** Settings → Info: what this app is, its version and license, where the source is, and how the agents are started */
+/** Settings → Info: what this app is, its version and license, and where the source is */
 function InfoSection() {
   const t = useT();
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -617,21 +523,6 @@ function InfoSection() {
           </button>
         </div>
       )}
-      <div className="flex flex-col gap-2">
-        <span className="font-medium">{t("settings.infoAgents")}</span>
-        {(info?.agents ?? []).map((a) => (
-          <div key={a.id} className="flex items-center gap-3">
-            <span className="flex w-28 shrink-0 items-center gap-1.5">
-              <ProviderLogo agent={a.id} className="size-3 text-muted-foreground" />
-              {agentName(a.id)}
-            </span>
-            <code className="min-w-0 truncate font-mono text-xs text-muted-foreground select-text" title={a.command}>
-              {a.command}
-            </code>
-          </div>
-        ))}
-        {!info && <span className="text-xs text-muted-foreground">—</span>}
-      </div>
     </>
   );
 }

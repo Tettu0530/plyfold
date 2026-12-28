@@ -1,9 +1,8 @@
-// Settings → Connections → Add a computer: choose it, enter the code it shows, wait for the approval there
+// Plyfold Remote → Add a computer: choose it, enter the code it shows, wait for the approval there
 import { ArrowLeft, Check, Monitor } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
 import { PLAIN_TEXT } from "@/lib/fields";
@@ -18,7 +17,8 @@ const FIELD = "h-8 rounded-md border border-input bg-transparent px-2 font-mono 
 
 type Target = Pick<FoundComputer, "address" | "name">;
 
-export function LinkWizard({ onClose }: { onClose: () => void }) {
+/** `children` go below the first step only: another way to do the same */
+export function LinkWizard({ onDone, children }: { onDone: (device: string) => void; children?: React.ReactNode }) {
   const t = useT();
   const [target, setTarget] = useState<Target | null>(null);
   const [link, setLink] = useState<LinkedComputer | null>(null);
@@ -56,23 +56,23 @@ export function LinkWizard({ onClose }: { onClose: () => void }) {
         ? t("remote.pcEnterCodeHint", { name })
         : t("remote.pcApproveThereHint", { name });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader className="text-left">
-          <DialogTitle className="flex items-center gap-2 pr-6 text-base">
+    <>
+      <section aria-label={title} className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          <h3 className="flex items-center gap-2 font-medium">
             {connected && <Check className="size-4 shrink-0 text-working" aria-hidden />}
             <span className="min-w-0 truncate">{title}</span>
             {!connected && <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{step} / 3</span>}
-          </DialogTitle>
-          <DialogDescription className="text-xs leading-relaxed">{hint}</DialogDescription>
-        </DialogHeader>
+          </h3>
+          <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>
+        </div>
         {error && step === 1 && (
           <p role="alert" className="m-0 text-xs text-error">
             {error}
           </p>
         )}
-        {connected ? (
-          <Button size="sm" className="justify-self-end" onClick={onClose} autoFocus>
+        {link && connected ? (
+          <Button size="sm" className="self-start" onClick={() => onDone(link.device)} autoFocus>
             {t("remote.pcFinish")}
           </Button>
         ) : step === 1 ? (
@@ -90,13 +90,14 @@ export function LinkWizard({ onClose }: { onClose: () => void }) {
               <Spinner className="size-3.5" aria-hidden />
               {t("remote.awaitingApproval")}
             </p>
-            <Button variant="outline" size="sm" onClick={onClose}>
+            <Button variant="outline" size="sm" onClick={() => link && onDone(link.device)}>
               {t("remote.close")}
             </Button>
           </div>
         )}
-      </DialogContent>
-    </Dialog>
+      </section>
+      {step === 1 && children}
+    </>
   );
 }
 

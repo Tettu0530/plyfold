@@ -1,6 +1,7 @@
 //! Relays messages between Plyfold sessions: one the person addressed with @, or one an agent addressed itself. Any
-//! running session may message any other open one, with no grant or approval; the recipient can always answer.
-use std::collections::{HashMap, VecDeque};
+//! running session may message any other open one, with no grant or approval; the recipient can always answer. Only one
+//! held to an access that runs no commands is limited to those it works with (see may_write_to).
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::path::PathBuf;
@@ -28,9 +29,10 @@ const MAX_MESSAGE: usize = 12_000;
 /// delivery whose recipient never becomes free.
 const DELIVERY_WAIT: Duration = Duration::from_secs(24 * 3600);
 const SOCKET_WAIT: Duration = Duration::from_secs(3);
-/// A delegate call starts an agent and waits for part of its turn (see delegate::MAX_WAIT)
-const DELEGATE_WAIT: Duration = Duration::from_secs(120);
-/// A run_workflow call waits for the person to allow the workflow (see workflow::APPROVAL_WAIT_LONG)
+/// A call that only looks something up, with room for a busy computer
+const LOOKUP_WAIT: Duration = Duration::from_secs(120);
+/// A run_workflow call waits for the person to allow the workflow, and a delegate call for them to agree to full access
+/// (see workflow::APPROVAL_WAIT_LONG)
 const WORKFLOW_WAIT: Duration = Duration::from_secs(660);
 
 pub struct Mailbox {
@@ -45,6 +47,8 @@ pub struct Mailbox {
     /// (who owes an answer, to whom): a request makes the next message back its reply, delivered as information, so
     /// two agents do not keep answering each other
     owed: Mutex<HashMap<(String, String), Instant>>,
+    /// (session, whom the person had it write to with @)
+    named: Mutex<HashSet<(String, String)>>,
     /// Each recipient's messages in the order they were sent: only the first is delivered, so they arrive in order
     order: Mutex<HashMap<String, VecDeque<String>>>,
 }
@@ -247,6 +251,7 @@ impl Engine {
             clients: Mutex::default(),
             waiting: Mutex::default(),
             owed: Mutex::default(),
+            named: Mutex::default(),
             order: Mutex::default(),
         });
         let engine = std::sync::Arc::downgrade(&self.inner);
@@ -275,6 +280,9 @@ impl Engine {
         let recipient = self.store().get_session(to)?;
         if from == to || !available(&sender) || !available(&recipient) || instruction.len() > MAX_MESSAGE {
             return Err(unavailable());
+        }
+        if let Some(mailbox) = self.inner.mailbox.read().unwrap().as_ref() {
+            mailbox.named.lock().unwrap().insert((from.into(), to.into()));
         }
         Ok(format!(
             "Plyfold session handoff. The user selected this recipient: {}. Use the send_message tool from plyfold-mailbox with session {:?}. Compose and send a message to that session based on the user's instruction below, then finish this turn. If the tool succeeds, confirm briefly using the recipient's title. Keep session IDs and tool status out of user-facing text. The recipient can reply to this session.\n\nUser instruction:\n{}",
@@ -307,7 +315,7 @@ impl Engine {
             ""
         };
         Ok(format!(
-            "Plyfold profile handoff. The user selected these profiles: {}. Use the delegate tool from plyfold-mailbox once for each of them, with its name as profile and wait_seconds 0. The instruction below names each by its address after @: give it the part meant for it, or the whole when it is not divided, and do any part meant for you yourself. Write each prompt so it stands alone: the new session sees neither this conversation nor uncommitted changes. Set access to read_only when it only has to read.{} Then finish this turn: each answer arrives later in this session as a message. Keep session IDs and tool status out of user-facing text.\n\nUser instruction:\n{}",
+            "Plyfold profile handoff. The user selected these profiles: {}. Use the delegate tool from plyfold-mailbox once for each of them, with its name as profile and wait_seconds 0. The instruction below names each by its address after @: give it the part meant for it, or the whole when it is not divided, and do any part meant for you yourself. Write each prompt so it stands alone: the new session sees neither this conversation nor uncommitted changes. Set access to read_only when it only has to read, and to full_access when it has to run commands, as tests and builds do; without access it can edit files but run no commands.{} Then finish this turn: each answer arrives later in this session as a message. Keep session IDs and tool status out of user-facing text.\n\nUser instruction:\n{}",
             json!(profiles),
             elsewhere,
             instruction,
@@ -316,7 +324,9 @@ impl Engine {
 
     /// The sessions `from` may message: open ones other than itself, most recently active first
     pub(crate) fn message_recipients(&self, from: &str) -> Result<Vec<Value>, CoreError> {
-        let mut sessions: Vec<SessionRecord> = self.store().list_sessions()?.into_iter().filter(|r| r.id != from && available(r)).collect();
+        let sender = self.store().get_session(from)?;
+        let mut sessions: Vec<SessionRecord> =
+            self.store().list_sessions()?.into_iter().filter(|r| r.id != from && available(r) && self.may_write_to(&sender, r)).collect();
         sessions.sort_by_key(|r| std::cmp::Reverse(r.updated_at));
         Ok(sessions
             .into_iter()
@@ -328,6 +338,25 @@ impl Engine {
             .collect())
     }
 
+    /// Whether a session may send another one a message. One held to an access that runs no commands could have any other
+    /// session run them for it, so it writes only to the one it works for, those started for the same one that run none
+    /// either, one that waits for its answer, and one the person named to it
+    fn may_write_to(&self, from: &SessionRecord, to: &SessionRecord) -> bool {
+        let runs_nothing = |id: &str| self.inner.workflow_access.lock().unwrap().get(id).is_some_and(|(access, _)| !access.runs_commands());
+        if !runs_nothing(&from.id) {
+            return true;
+        }
+        let same_lead = || from.delegate_of.is_some() && from.delegate_of == to.delegate_of;
+        if from.delegate_of.as_deref() == Some(to.id.as_str()) || (same_lead() && runs_nothing(&to.id)) {
+            return true;
+        }
+        self.inner.mailbox.read().unwrap().as_ref().is_some_and(|mailbox| {
+            let pair = (from.id.clone(), to.id.clone());
+            let owes = mailbox.owed.lock().unwrap().get(&pair).is_some_and(|since| since.elapsed() < OWED_FOR);
+            owes || mailbox.named.lock().unwrap().contains(&pair)
+        })
+    }
+
     /// A message to a session the agent chose: sent at once. It answers a request that session sent this one, or is a
     /// new request the recipient answers
     pub(crate) fn send_chosen_message(&self, from: &str, to: &str, text: &str) -> Result<Value, CoreError> {
@@ -335,6 +364,11 @@ impl Engine {
         let recipient = self.store().get_session(to).map_err(|_| unavailable())?;
         if from == to || text.trim().is_empty() || text.len() > MAX_MESSAGE {
             return Err(unavailable());
+        }
+        if !self.may_write_to(&sender, &recipient) {
+            return Err(CoreError::SessionMessage(
+                "This session may run no commands, so it can write only to the session it works for, to those started for the same one that run none either, and to one that wrote to it. Say what you need in your answer instead.".into(),
+            ));
         }
         self.send_now(sender, recipient, text.to_string())?;
         Ok(json!({"status":"queued","session_id":to}))
@@ -589,7 +623,9 @@ async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, C
         // Both must be there: a session without a mailbox (a reviewer) has no token to match
         matches!((mailbox.clients.lock().unwrap().get(session), request["token"].as_str()), (Some(known), Some(sent)) if known == sent)
     };
-    if !known || !engine.is_running(session) {
+    // An agent lists its tools while its session is still being opened, before the session counts as running. The token
+    // alone answers for it: it is known only while the agent it was made for lives
+    if !known || (op != "role" && !engine.is_running(session)) {
         return Err(unavailable());
     }
     match op {
@@ -689,6 +725,7 @@ const RUN_ULTRA_WORKFLOW_DESCRIPTION: &str = "Run an Ultra Workflow: give Plyfol
 fn orchestrator_tools() -> Vec<Value> {
     let access =
         json!({"type":"string","enum":["read_only","workspace_write","full_access"],"description":"At most the workflow's access; more is lowered to it"});
+    let files = json!({"type":"array","items":{"type":"string"},"description":"Names of files the person attached to this workflow, for this session to read"});
     let workspace = json!({"type":"string","enum":["worktree","shared","none"],"description":"worktree (default): its own git worktree; shared: your folder, read only; none: an empty folder, read only"});
     vec![
         json!({
@@ -706,7 +743,7 @@ fn orchestrator_tools() -> Vec<Value> {
         }),
         json!({
             "name":"task_start",
-            "description":"Start a session for a planned task whose dependencies are all done (it refuses with the ids that are not). Beyond the concurrency it waits for a free place (status \"queued\"). The session sees neither this conversation nor the plan: write a prompt that stands alone. from_task starts its worktree from a task's finished work. schema asks for a typed result (JSON Schema: type, properties, required, items, enum, additionalProperties: false, description); retries (0 to 3) continues after a failed turn. Returns at once; use task_wait for the result.",
+            "description":"Start a session for a planned task whose dependencies are all done (it refuses with the ids that are not). Beyond the concurrency it waits for a free place (status \"queued\"). The session sees neither this conversation nor the plan: write a prompt that stands alone. from_task starts its worktree from a task's finished work. files hands over files the person attached. schema asks for a typed result (JSON Schema: type, properties, required, items, enum, additionalProperties: false, description); retries (0 to 3) continues after a failed turn. Returns at once; use task_wait for the result.",
             "inputSchema":{"type":"object","properties":{
                 "id":{"type":"string"},
                 "prompt":{"type":"string"},
@@ -716,6 +753,7 @@ fn orchestrator_tools() -> Vec<Value> {
                 "access":access,
                 "workspace":workspace,
                 "from_task":{"type":"string","description":"A task whose run ended: the new worktree starts from its work"},
+                "files":files,
                 "schema":{"type":"object"},
                 "retries":{"type":"integer","minimum":0,"maximum":3}
             },"required":["id","prompt"]}
@@ -732,7 +770,7 @@ fn orchestrator_tools() -> Vec<Value> {
         json!({
             "name":"task_reply",
             "description":"Send a follow-up to a task's session once its run ended and before you judged it, for example what a check found missing. Returns at once; use task_wait for the result.",
-            "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"prompt":{"type":"string"},"schema":{"type":"object"}},"required":["id","prompt"]}
+            "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"prompt":{"type":"string"},"files":files,"schema":{"type":"object"}},"required":["id","prompt"]}
         }),
         json!({
             "name":"task_done",
@@ -828,7 +866,7 @@ pub fn run_stdio(port: u16, session: String, token: String, key_file: PathBuf) -
                     "inputSchema":{"type":"object","properties":{}}
                 },{
                     "name":"delegate",
-                    "description":"Hand a task to another Plyfold profile, which may be a different agent (for example Codex from Claude Code). It starts a new session in its own git worktree of this repository, from the repository's current commit (it does not see this session's uncommitted changes), and sends it the prompt. The call waits up to wait_seconds (default 40, at most 55) for the session's turn to end and returns its final answer, branch and change counts. If it is still working then, status is \"running\", and its answer arrives later in this session as a message from that session. It never asks the person for permission: Plyfold answers by access and declines the rest. The person can open the session in Plyfold. Write the prompt so it stands alone: the session does not see this conversation. A prompt longer than 60,000 bytes is delivered as a file: Plyfold writes it whole to a Markdown file the session can read and sends it a short prompt that points to the file (at most 4 MiB).",
+                    "description":"Hand a task to another Plyfold profile, which may be a different agent (for example Codex from Claude Code). It starts a new session in its own git worktree of this repository, from the repository's current commit (it does not see this session's uncommitted changes), and sends it the prompt. The call waits up to wait_seconds (default 40, at most 55) for the session's turn to end and returns its final answer, branch and change counts. If it is still working then, status is \"running\", and its answer arrives later in this session as a message from that session. The session never asks the person for permission: Plyfold answers by access and declines the rest. By default it can edit files in its worktree but run no commands: set access to full_access when the task needs commands, as tests and builds do. The person may be asked to agree to full_access first, once for each call; if they decline, nothing starts. The person can open the session in Plyfold. Write the prompt so it stands alone: the session does not see this conversation. A prompt longer than 60,000 bytes is delivered as a file: Plyfold writes it whole to a Markdown file the session can read and sends it a short prompt that points to the file (at most 4 MiB).",
                     "inputSchema":{
                         "type":"object",
                         "properties":{
@@ -839,7 +877,7 @@ pub fn run_stdio(port: u16, session: String, token: String, key_file: PathBuf) -
                             "effort":{"type":"string","description":"Optional: a reasoning effort the profile offers"},
                             "wait_seconds":{"type":"integer","minimum":0,"maximum":55},
                             "computer":{"type":"string","description":"Only when a Plyfold profile handoff gives one for the profile: that value, exactly. It works once. Leave it out otherwise; you cannot choose a computer yourself"},
-                            "access":{"type":"string","enum":["read_only","workspace_write","full_access"],"description":"The sandbox the session runs in, without asking anyone: read_only (read and search files), workspace_write (also edit files in its own worktree) or full_access (also run commands; default). Plyfold answers its requests by this and declines the rest"}
+                            "access":{"type":"string","enum":["read_only","workspace_write","full_access"],"description":"The sandbox the session runs in, without asking anyone: read_only (read and search files), workspace_write (also edit files in its own worktree, but run no commands; default) or full_access (also run commands). Tests, builds, git and package managers are commands: a task with them needs full_access, which the person may have to agree to. A session with a limit of its own hands on at most that. Plyfold answers its requests by this and declines the rest"}
                         },
                         "required":["profile","prompt"]
                     }
@@ -894,7 +932,7 @@ pub fn run_stdio(port: u16, session: String, token: String, key_file: PathBuf) -
                     }
                 }]);
                 // Only a session a workflow started gets the shared state
-                let role = relay(port, &json!({"op":"role","session":session,"token":token}), SOCKET_WAIT).unwrap_or_default();
+                let role = relay(port, &json!({"op":"role","session":session,"token":token}), LOOKUP_WAIT).unwrap_or_default();
                 if let Some(tools) = list.as_array_mut() {
                     // The orchestrator reads and sets the same values with its own state tools
                     if role["orchestrator"] == true {
@@ -938,7 +976,7 @@ pub fn run_stdio(port: u16, session: String, token: String, key_file: PathBuf) -
                     _ => "profiles",
                 };
                 let frame = json!({"op":op,"session":session,"token":token,"request":params["arguments"]});
-                let wait = if op == "workflow" || op == "ultra_workflow" { WORKFLOW_WAIT } else { DELEGATE_WAIT };
+                let wait = if matches!(op, "delegate" | "workflow" | "ultra_workflow") { WORKFLOW_WAIT } else { LOOKUP_WAIT };
                 let answer = relay(port, &frame, wait).unwrap_or_else(|_| json!({"error":"Plyfold did not answer the request."}));
                 json!({"content":[{"type":"text","text":answer.to_string()}],"isError":answer.get("error").is_some()})
             }
@@ -986,6 +1024,7 @@ mod tests {
             clients: Mutex::default(),
             waiting: Mutex::default(),
             owed: Mutex::default(),
+            named: Mutex::default(),
             order: Mutex::default(),
         };
         let (server, old) = mailbox.server("s", Policy::Coding).unwrap();
@@ -1017,6 +1056,7 @@ mod order_tests {
             clients: Mutex::default(),
             waiting: Mutex::default(),
             owed: Mutex::default(),
+            named: Mutex::default(),
             order: Mutex::default(),
         };
         mailbox.enqueue("b", "1");

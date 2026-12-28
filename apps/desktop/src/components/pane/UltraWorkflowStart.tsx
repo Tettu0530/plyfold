@@ -1,14 +1,15 @@
-// Starting an Ultra Workflow from the window: the goal, the orchestrator's profile, and (one click away) the same
-// limits the approval card shows. Sending it asks for approval exactly as run_ultra_workflow does, so the card above
-// the composer follows
+// Starting an Ultra Workflow from the window: the goal, and a row each for the orchestrator, the tasks and the checks,
+// which together are the limits it runs under. It starts at once: the person has just set them
 import { useProfilesOf } from "@/state/store/links";
-import { useState } from "react";
-import { ChevronRight, Send, Workflow, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { Check, Play, SlidersHorizontal, SquareTerminal, Users, Workflow, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverList, PopoverTrigger } from "@/components/ui/popover";
 import { useT, type MessageKey } from "@/i18n";
 import { api } from "@/lib/api";
+import type { Attached } from "@/lib/attachments";
+import { computerOf } from "@/lib/computerMark";
 import { PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import type { ProfileSummary } from "@/lib/types";
@@ -16,6 +17,9 @@ import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import { profileTitle, ProviderLogo } from "../icons";
 import { Keys } from "../Keys";
+import { AddMenu, AttachedChips } from "./Attachments";
+import { MentionMenu } from "./Mention";
+import { useFileInput } from "./useFileInput";
 import {
   checkUltraForm,
   commandLines,
@@ -29,7 +33,8 @@ import {
   type UltraField,
   type UltraForm,
 } from "./ultraForm";
-import { AccessPicker } from "./workflowParts";
+import { ProfilePicker, ProfileValue, SETUP_BUTTON, SETUP_POPOVER, SetupChevron, SetupRow, SetupRows } from "./DraftSetup";
+import { ACCESS_ICON, ACCESS_LABEL, AccessPicker } from "./workflowParts";
 
 function FieldError({ field, errors }: { field: UltraField; errors: Partial<Record<UltraField, string>> | null }) {
   const message = errors?.[field];
@@ -65,76 +70,115 @@ function NumberField({
   );
 }
 
+/** A list of profiles its tasks may use; none picked means any */
+function TaskProfiles({ form, onChange, profiles }: { form: UltraForm; onChange: (next: Partial<UltraForm>) => void; profiles: readonly ProfileSummary[] }) {
+  const t = useT();
+  const any = form.profiles.length === 0;
+  const only = form.profiles.length === 1 ? profiles.find((p) => p.name === form.profiles[0]) : undefined;
+  const toggle = (name: string) => onChange({ profiles: form.profiles.includes(name) ? form.profiles.filter((p) => p !== name) : [...form.profiles, name] });
+  const row = "flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-accent";
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={t("subagent.ultraTaskProfiles")} className={SETUP_BUTTON}>
+          {only ? (
+            <ProviderLogo agent={only.agent} className="size-3.5 shrink-0 text-muted-foreground" />
+          ) : (
+            <Users className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          )}
+          <span className="truncate">
+            {any ? t("subagent.ultraAllProfiles") : only ? profileTitle(only) : t("subagent.ultraProfileCount", { count: form.profiles.length })}
+          </span>
+          <SetupChevron />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent inset="compact" align="start" className={cn(SETUP_POPOVER, "w-72 gap-0.5")}>
+        <span className="px-2 py-1 text-xs text-muted-foreground">{t("subagent.ultraTaskProfiles")}</span>
+        <button type="button" role="checkbox" aria-checked={any} onClick={() => onChange({ profiles: [] })} className={cn(row, any && "bg-accent")}>
+          <Users className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 grow truncate">{t("subagent.ultraAllProfiles")}</span>
+          <Check className={cn("size-3.5 shrink-0", !any && "invisible")} aria-hidden />
+        </button>
+        <PopoverList className="flex max-h-64 flex-col gap-0.5">
+          {profiles.map((p) => {
+            const on = form.profiles.includes(p.name);
+            return (
+              <button key={p.name} type="button" role="checkbox" aria-checked={on} onClick={() => toggle(p.name)} className={cn(row, on && "bg-accent")}>
+                <ProviderLogo agent={p.agent} className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 grow truncate">{profileTitle(p)}</span>
+                <Check className={cn("size-3.5 shrink-0", !on && "invisible")} aria-hidden />
+              </button>
+            );
+          })}
+        </PopoverList>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 /**
- * What a workflow may do besides its goal and orchestrator: the profiles its tasks may use, the access ceiling, the
- * commands its checks may run, and the limits. Folded by default; the summary line says what is set
+ * What an Ultra Workflow runs with, in the order it works: the orchestrator, the tasks it hands out (their profiles,
+ * their access, how many) and the commands its checks may run. Each shows what is set and opens on click
  */
-export function UltraSettings({
+export function UltraRows({
   form,
   onChange,
   errors,
   profiles,
+  pc,
+  onPicked,
 }: {
   form: UltraForm;
   onChange: (next: Partial<UltraForm>) => void;
   errors: Partial<Record<UltraField, string>> | null;
   profiles: readonly ProfileSummary[];
+  /** The computer the profiles are on; null for this one */
+  pc: string | null;
+  onPicked?: () => void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  const commands = commandLines(form.commands).length;
-  const hasError = !!errors && (["profiles", "commands", "maxSessions", "concurrency", "budget"] as const).some((f) => errors[f]);
-  const toggleProfile = (name: string) =>
-    onChange({ profiles: form.profiles.includes(name) ? form.profiles.filter((p) => p !== name) : [...form.profiles, name] });
+  const commands = commandLines(form.commands);
+  const AccessIcon = ACCESS_ICON[form.access];
   return (
-    <div className="flex flex-col gap-2">
-      <button
-        type="button"
-        aria-expanded={open || hasError}
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-fit items-center gap-1 rounded-md px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <ChevronRight className={cn("size-3.5 transition-transform motion-reduce:transition-none", (open || hasError) && "rotate-90")} aria-hidden />
-        {t("subagent.ultraSettings")}
-        <span className="flex gap-x-2 font-mono tabular">
-          <span>{t("subagent.wfMaxSessions", { count: form.maxSessions.trim() || "—" })}</span>
-          <span>{t("subagent.wfConcurrency", { count: form.concurrency.trim() || "—" })}</span>
-          {commands > 0 && <span>{t("subagent.ultraCommandCount", { count: commands })}</span>}
-        </span>
-      </button>
-      {(open || hasError) && (
-        <div className="flex flex-col gap-3 pl-5">
-          <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
-            <legend className="mb-1 text-xs text-muted-foreground">{t("subagent.ultraTaskProfiles")}</legend>
-            <ul className="m-0 flex max-h-32 list-none flex-col gap-0.5 overflow-y-auto p-0">
-              {profiles.map((p) => (
-                <li key={p.name}>
-                  <label className="flex h-6 items-center gap-2 rounded-md px-1 text-xs hover:bg-accent">
-                    <input type="checkbox" checked={form.profiles.includes(p.name)} onChange={() => toggleProfile(p.name)} className="accent-foreground" />
-                    <ProviderLogo agent={p.agent} className="size-3 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{profileTitle(p)}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-            <span className="text-xs text-muted-foreground">{form.profiles.length === 0 ? t("subagent.ultraAnyProfile") : null}</span>
-            <FieldError field="profiles" errors={errors} />
-          </fieldset>
-          <AccessPicker value={form.access} onChange={(access) => onChange({ access })} />
-          <label className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">{t("subagent.ultraCommands")}</span>
-            <textarea
-              {...PLAIN_TEXT}
-              rows={2}
-              value={form.commands}
-              placeholder={t("subagent.ultraCommandsPlaceholder")}
-              aria-invalid={!!errors?.commands}
-              onChange={(e) => onChange({ commands: e.target.value })}
-              className="min-h-12 w-full resize-y rounded-md border border-input bg-transparent px-2 py-1 font-mono text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring aria-invalid:border-error"
-            />
-            <FieldError field="commands" errors={errors} />
-          </label>
-          <div className="grid grid-cols-3 gap-2">
+    <>
+      <SetupRow label={t("subagent.wfOrchestratorRow")} error={errors?.profile}>
+        <ProfilePicker
+          label={t("subagent.ultraOrchestratorProfile")}
+          pc={pc}
+          profiles={profiles}
+          value={form.profile}
+          onSelect={(profile) => onChange({ profile })}
+          onPicked={onPicked}
+        >
+          <ProfileValue profile={profiles.find((p) => p.name === form.profile)} name={form.profile || null} />
+        </ProfilePicker>
+      </SetupRow>
+      <SetupRow label={t("subagent.ultraTasks")} error={errors?.profiles ?? errors?.maxSessions ?? errors?.concurrency ?? errors?.budget}>
+        <TaskProfiles form={form} onChange={onChange} profiles={profiles} />
+        <Popover>
+          <PopoverTrigger asChild>
+            <button type="button" aria-label={t("subagent.wfAccess")} className={SETUP_BUTTON}>
+              <AccessIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="truncate">{t(ACCESS_LABEL[form.access])}</span>
+              <SetupChevron />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent inset="normal" align="start" className={cn(SETUP_POPOVER, "w-fit max-w-[calc(100vw-2rem)]")}>
+            <AccessPicker value={form.access} onChange={(access) => onChange({ access })} />
+          </PopoverContent>
+        </Popover>
+        <Popover>
+          <PopoverTrigger asChild>
+            <button type="button" aria-label={t("subagent.ultraSettings")} className={SETUP_BUTTON}>
+              <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="flex gap-x-2 whitespace-nowrap tabular">
+                <span>{t("subagent.wfMaxSessions", { count: form.maxSessions.trim() || "—" })}</span>
+                <span>{t("subagent.wfConcurrency", { count: form.concurrency.trim() || "—" })}</span>
+              </span>
+              <SetupChevron />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent inset="normal" align="start" className={cn(SETUP_POPOVER, "w-64 gap-3")}>
             <NumberField
               label={t("subagent.ultraMaxSessions", { max: MAX_SESSIONS })}
               value={form.maxSessions}
@@ -154,13 +198,39 @@ export function UltraSettings({
               onChange={(budget) => onChange({ budget })}
               invalid={!!errors?.budget}
             />
-          </div>
-          <FieldError field="maxSessions" errors={errors} />
-          <FieldError field="concurrency" errors={errors} />
-          <FieldError field="budget" errors={errors} />
-        </div>
-      )}
-    </div>
+          </PopoverContent>
+        </Popover>
+      </SetupRow>
+      <SetupRow label={t("subagent.ultraChecks")} error={errors?.commands}>
+        <Popover>
+          <PopoverTrigger asChild>
+            <button type="button" aria-label={t("subagent.ultraCommands")} className={SETUP_BUTTON}>
+              <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              {commands.length === 1 ? (
+                <span className="truncate font-mono">{commands[0]}</span>
+              ) : (
+                <span>{commands.length ? t("subagent.ultraCommandCount", { count: commands.length }) : t("subagent.ultraNoCommands")}</span>
+              )}
+              <SetupChevron />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent inset="normal" align="start" className={cn(SETUP_POPOVER, "w-[min(24rem,calc(100vw-2rem))]")}>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-xs text-muted-foreground">{t("subagent.ultraCommands")}</span>
+              <textarea
+                {...PLAIN_TEXT}
+                rows={3}
+                value={form.commands}
+                placeholder={t("subagent.ultraCommandsPlaceholder")}
+                aria-invalid={!!errors?.commands}
+                onChange={(e) => onChange({ commands: e.target.value })}
+                className="w-full resize-y rounded-md border border-input bg-transparent px-2 py-1 font-mono text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring aria-invalid:border-error"
+              />
+            </label>
+          </PopoverContent>
+        </Popover>
+      </SetupRow>
+    </>
   );
 }
 
@@ -184,7 +254,18 @@ export function ultraErrorText(t: ReturnType<typeof useT>, errors: Partial<Recor
 }
 
 /** The form above a session's composer, opened from its "/" menu */
-export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: string; goal: string; onClose: () => void }) {
+export function UltraWorkflowStart({
+  sessionId,
+  goal,
+  attachments,
+  onClose,
+}: {
+  sessionId: string;
+  goal: string;
+  /** What was attached in the composer when the form was opened */
+  attachments: Attached[];
+  onClose: () => void;
+}) {
   const t = useT();
   const profiles = useProfilesOf(sessionId);
   const own = useStore((s) => s.records[sessionId]?.profile ?? "");
@@ -198,6 +279,9 @@ export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: st
   );
   const errors = ultraErrorText(t, checked ? check.errors : null);
   const change = (next: Partial<UltraForm>) => setForm((f) => ({ ...f, ...next }));
+  const goalRef = useRef<HTMLTextAreaElement>(null);
+  const root = useStore((s) => s.records[sessionId]?.worktree_path ?? s.records[sessionId]?.repo_path ?? null);
+  const { att, mention } = useFileInput({ root, text: form.goal, setText: (goal) => change({ goal }), textRef: goalRef, initialItems: attachments });
 
   const submit = () => {
     setChecked(true);
@@ -205,15 +289,24 @@ export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: st
     setBusy(true);
     setError(null);
     api
-      .requestUltraWorkflow(sessionId, check.request)
-      .then(onClose)
+      .requestUltraWorkflow(
+        sessionId,
+        check.request,
+        att.items.map((a) => a.wire),
+      )
+      .then((workflow) => {
+        onClose();
+        useStore.getState().openUltra(sessionId, workflow.id);
+      })
       .catch((e: unknown) => setError(String(e)))
       .finally(() => setBusy(false));
   };
 
   return (
     <form
-      className="flex w-full flex-col gap-2.5 nested-surface-3 border bg-card"
+      // Files dropped on the form are its own, not the composer's below
+      data-drop-scope
+      className={cn("flex w-full flex-col gap-2.5 nested-surface-3 border bg-card", att.over && "border-ring")}
       aria-label={t("subagent.ultraTitle")}
       onSubmit={(e) => {
         e.preventDefault();
@@ -240,51 +333,51 @@ export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: st
             <X className="size-3.5" aria-hidden />
           </button>
         </div>
-        <label className="flex flex-col gap-1">
-          <span className="text-xs text-muted-foreground">{t("subagent.wfGoal")}</span>
-          <textarea
-            {...PLAIN_TEXT}
-            autoFocus
-            rows={3}
-            value={form.goal}
-            placeholder={t("subagent.ultraGoalPlaceholder")}
-            aria-invalid={!!errors?.goal}
-            onChange={(e) => change({ goal: e.target.value })}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isImeKey(e)) {
-                e.preventDefault();
-                submit();
-              }
-            }}
-            className="max-h-48 min-h-16 w-full resize-y rounded-md border border-input bg-transparent px-2 py-1.5 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:border-ring aria-invalid:border-error"
-          />
-          <FieldError field="goal" errors={errors} />
-        </label>
-        <div className="flex flex-col gap-1">
-          <span id={`${sessionId}-orchestrator`} className="text-xs text-muted-foreground">
-            {t("subagent.ultraOrchestratorProfile")}
-          </span>
-          <Select value={form.profile} onValueChange={(profile) => change({ profile })}>
-            <SelectTrigger aria-labelledby={`${sessionId}-orchestrator`} className="h-7 w-full max-w-64 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper" align="start" className="z-[58]">
-              {profiles.map((p) => (
-                <SelectItem key={p.name} value={p.name} className="text-xs">
-                  <ProviderLogo agent={p.agent} className="size-3 shrink-0 text-muted-foreground" />
-                  {profileTitle(p)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <FieldError field="profile" errors={errors} />
+        <MentionMenu m={mention} boxRef={att.boxRef} />
+        <div ref={att.boxRef} onPaste={att.onPaste} className="flex flex-col gap-2">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">{t("subagent.wfGoal")}</span>
+            <textarea
+              {...PLAIN_TEXT}
+              ref={goalRef}
+              autoFocus
+              rows={3}
+              value={form.goal}
+              placeholder={t("subagent.ultraGoalPlaceholder")}
+              aria-invalid={!!errors?.goal}
+              onChange={(e) => {
+                change({ goal: e.target.value });
+                mention.syncCaret();
+              }}
+              onSelect={mention.syncCaret}
+              onKeyDown={(e) => {
+                if (mention.onKeyDown(e)) {
+                  // Esc closes the list, not the form
+                  e.stopPropagation();
+                  return;
+                }
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isImeKey(e)) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+              className="max-h-48 min-h-16 w-full resize-y rounded-md border border-input bg-transparent px-2 py-1.5 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:border-ring aria-invalid:border-error"
+            />
+            <FieldError field="goal" errors={errors} />
+          </label>
+          <div className="flex items-start gap-2">
+            <AddMenu att={att} />
+            <AttachedChips att={att} />
+          </div>
         </div>
-        <UltraSettings form={form} onChange={change} errors={errors} profiles={profiles} />
+        <SetupRows>
+          <UltraRows form={form} onChange={change} errors={errors} profiles={profiles} pc={computerOf(sessionId)} />
+        </SetupRows>
         {error && <p className="m-0 text-xs wrap-anywhere text-error">{error}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <Button type="submit" size="sm" disabled={busy} className="h-7 gap-1.5 px-2.5">
-          <Send className="size-3.5" aria-hidden />
+          <Play className="size-3.5" aria-hidden />
           {t("subagent.ultraSend")}
           <Keys keys={["cmd", "enter"]} onPrimary />
         </Button>

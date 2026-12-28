@@ -149,6 +149,8 @@ struct Inner {
     errands: Mutex<errand::Errands>,
     /// Tool calls counted so far, by session (a workflow's activity)
     tool_tallies: Mutex<HashMap<String, plyfold_store::ToolTally>>,
+    /// Cached tool activity of finished workflow sessions, keyed by session with its last counted event id
+    finished_activity: Mutex<HashMap<String, (i64, plyfold_store::ToolActivity)>>,
     /// A delegated session's last answer, by session, with the log position it was read at (see delegate::full_answer)
     answers: Mutex<HashMap<String, delegate::CachedAnswer>>,
     /// Sessions a running workflow started: what they may do, and the workflow. Plyfold answers their tool requests
@@ -334,6 +336,7 @@ impl Engine {
                 workflows: Mutex::new(HashMap::new()),
                 errands: Mutex::default(),
                 tool_tallies: Mutex::new(HashMap::new()),
+                finished_activity: Mutex::new(HashMap::new()),
                 answers: Mutex::new(HashMap::new()),
                 workflow_access: Mutex::new(HashMap::new()),
                 hook_prompts: Mutex::new(HashSet::new()),

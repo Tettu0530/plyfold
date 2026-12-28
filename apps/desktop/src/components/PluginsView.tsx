@@ -1,5 +1,5 @@
 // Plugins screen, opened from the rail: the official plugins as cards, and the installed ones
-import { ChevronLeft, PackagePlus, RefreshCw, Search, Shield } from "lucide-react";
+import { PackagePlus, RefreshCw, Search, Shield } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Input } from "@/components/ui/input";
@@ -10,22 +10,13 @@ import { usePluginPackage } from "@/state/pluginPackage";
 import { usePluginsVersion } from "@/state/plugins";
 import { listedRecords, useStore } from "@/state/store";
 import { InstalledPlugins } from "./InstalledPlugins";
-import { Keys } from "./Keys";
 import { PluginManualInstall } from "./PluginManualInstall";
 import { PluginMarket } from "./PluginMarket";
+import { Screen } from "./Screen";
 import { Segmented } from "./Segmented";
 
 export function PluginsView() {
   const t = useT();
-  const close = useStore((s) => s.closePlugins);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) close();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
-
   const records = useStore((s) => s.records);
   const repoKey = useMemo(() => [...new Set(listedRecords(records).flatMap((r) => (r.repo_path ? [r.repo_path] : [])))].sort().join("\n"), [records]);
   // Bumping makes this screen and open composers read the plugins again; installs elsewhere (a drop, a double-click) do it too
@@ -68,20 +59,7 @@ export function PluginsView() {
   const busy = usePluginPackage((s) => s.busy);
   const waiting = (plugins ?? []).some((p) => p.state.kind === "needs_approval");
   return (
-    <div data-plugins-view role="dialog" aria-label={t("settings.sectionPlugins")} className="absolute inset-0 z-40 flex flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-2">
-        <button
-          type="button"
-          onClick={close}
-          className="flex h-7 items-center gap-1 rounded-lg pr-2 pl-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <ChevronLeft className="size-4" aria-hidden />
-          {t("settings.back")}
-          <Keys keys={["esc"]} />
-        </button>
-        <span className="text-muted-foreground">/</span>
-        <span className="font-medium">{t("settings.sectionPlugins")}</span>
-      </div>
+    <Screen title={t("settings.sectionPlugins")}>
       <div className="min-h-0 grow overflow-y-auto">
         <div className="mx-auto flex max-w-[1040px] flex-col gap-6 px-6 py-6">
           <div className="flex flex-wrap items-center gap-2">
@@ -107,8 +85,8 @@ export function PluginsView() {
             <div className="relative w-56">
               <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <Input
-                aria-label={t("profiles.registrySearch")}
-                placeholder={t("profiles.registrySearch")}
+                aria-label={t("settings.pluginsSearch")}
+                placeholder={t("settings.pluginsSearch")}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 className="h-8 pl-7"
@@ -145,6 +123,6 @@ export function PluginsView() {
         </div>
         {manual && <PluginManualInstall onClose={closeManual} />}
       </div>
-    </div>
+    </Screen>
   );
 }

@@ -10,11 +10,11 @@
 //! session limit, the concurrency and a wall-clock limit, and notes every tool call in the record. It also keeps the
 //! orchestrator going: it restarts it once after a failed turn, wakes it when a task ends while its turn is over, and
 //! asks it once to continue or finish when nothing is running.
-use plyfold_store::{UltraState, UltraTask, UltraTaskStatus, WorkflowAgent};
+use plyfold_store::{UltraFollowUp, UltraState, UltraTask, UltraTaskStatus, WorkflowAgent};
 use tokio::sync::watch;
 
 use super::calls::{Workspace, agent_call, reply_call};
-use super::sessions::{Spawn, session_limit, task_sessions};
+use super::sessions::{Spawn, session_limit, sessions_used, tokens_used};
 use super::*;
 use crate::Category;
 use crate::delegate::title_of;
@@ -29,6 +29,8 @@ const MAX_DETAIL: usize = 4_000;
 const MAX_NOTE: usize = 2_000;
 const MAX_SUMMARY: usize = 20_000;
 const MAX_BRANCHES: usize = 20;
+/// Times one Ultra Workflow may be carried on
+const MAX_FOLLOW_UPS: usize = 50;
 /// Times Plyfold restarts an orchestrator whose turn failed
 const RESTARTS: u32 = 1;
 /// How long the orchestrator's turn may go on after finish before Plyfold stops it
@@ -42,9 +44,9 @@ pub const ORCHESTRATOR_INSTRUCTIONS: &str = "You are the orchestrator of a Plyfo
 
 Tools:
 - plan_set({ tasks: [{ id, title, detail, depends_on: [ids], profile?, access?, workspace? }] }) replaces the plan the person sees. Keep ids stable when you revise it. A task that was started cannot be removed.
-- task_start({ id, prompt, profile?, model?, effort?, access?, workspace?, from_task?, schema?, retries? }) starts a session for a planned task once every task it depends on is done. Beyond the concurrency it waits for a free place. The session sees neither this conversation nor the plan, so write a prompt that stands alone.
+- task_start({ id, prompt, profile?, model?, effort?, access?, workspace?, from_task?, files?, schema?, retries? }) starts a session for a planned task once every task it depends on is done. Beyond the concurrency it waits for a free place. The session sees neither this conversation nor the plan, so write a prompt that stands alone. files names files the person attached that the task needs.
 - task_wait({ ids?, any?, timeout_seconds }) waits for started tasks to end and returns each one's status, answer (or answer_file, a file holding a long answer: read it), data, branch and changes. With any: true it returns as soon as one ends.
-- task_reply({ id, prompt, schema? }) sends a follow-up to a task's session after its run ended.
+- task_reply({ id, prompt, files?, schema? }) sends a follow-up to a task's session after its run ended.
 - run_check({ command, task? }) runs one of the declared commands, exactly as written, in a task's worktree once its run ended, or in your own.
 - task_done({ id, outcome: \"done\" | \"skipped\", note }) records your judgment of a task. Only done tasks count as met dependencies.
 - state_get({ key? }) and state_set({ key, value }) read and set values the task sessions share through their workflow_state tools.
@@ -188,6 +190,8 @@ struct TaskStart {
     #[serde(default)]
     from_task: Option<String>,
     #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
     schema: Option<Value>,
     #[serde(default)]
     retries: Option<u32>,
@@ -209,6 +213,8 @@ struct TaskWait {
 struct TaskReply {
     id: String,
     prompt: String,
+    #[serde(default)]
+    files: Vec<String>,
     #[serde(default)]
     schema: Option<Value>,
 }
@@ -337,6 +343,22 @@ fn brief(tool: &str, args: &Value) -> String {
 impl Engine {
     /// Record an agent's request for an Ultra Workflow; nothing runs until the person allows it
     pub async fn request_ultra_workflow(&self, parent: &str, req: UltraRequest) -> Result<WorkflowRecord, CoreError> {
+        self.record_ultra_request(parent, req, None).await
+    }
+
+    /// The person starts an Ultra Workflow from the window, with limits they set there: it runs at once, without the
+    /// question an agent's request waits for. The files go to the orchestrator with the goal (see files)
+    pub async fn request_ultra_workflow_by_person(
+        &self,
+        parent: &str,
+        req: UltraRequest,
+        attachments: Vec<crate::Attachment>,
+    ) -> Result<WorkflowRecord, CoreError> {
+        self.record_ultra_request(parent, req, Some(attachments)).await
+    }
+
+    /// `by_person` holds the files they attached; None for an agent's request
+    async fn record_ultra_request(&self, parent: &str, req: UltraRequest, by_person: Option<Vec<crate::Attachment>>) -> Result<WorkflowRecord, CoreError> {
         let asking = self.store().get_session(parent)?;
         self.check_asking(&asking)?;
         let goal = req.goal.trim();
@@ -352,10 +374,19 @@ impl Engine {
             max_sessions: req.max_sessions,
             budget_tokens: req.budget_tokens,
             commands: req.commands.clone(),
+            by_person: by_person.is_some(),
         };
         let governance = self.proposed_governance(parent, proposed)?;
+        let id = format!("w{}", crate::mailbox::token().unwrap_or_default());
+        let kept_in = self.ultra_files(&id);
+        let started = by_person.is_some();
+        let files = {
+            let dir = kept_in.clone();
+            tokio::task::spawn_blocking(move || files::keep(&dir, &by_person.unwrap_or_default(), Vec::new())).await.map_err(std::io::Error::other)?
+        }
+        .map_err(|e: String| refused(&e))?;
         let record = WorkflowRecord {
-            id: format!("w{}", crate::mailbox::token().unwrap_or_default()),
+            id,
             session_id: parent.to_string(),
             title: req.title.filter(|t| !t.trim().is_empty()).map(|t| t.chars().take(MAX_TITLE).collect()).unwrap_or_else(|| title_of(goal)),
             script: String::new(),
@@ -375,16 +406,123 @@ impl Engine {
             tokens: 0,
             question: None,
             state: Default::default(),
-            ultra: Some(UltraState { goal: goal.to_string(), orchestrator_profile: req.profile.unwrap_or(asking.profile), ..Default::default() }),
+            ultra: Some(UltraState { goal: goal.to_string(), files, orchestrator_profile: req.profile.unwrap_or(asking.profile), ..Default::default() }),
         };
-        self.store().insert_workflow(&record)?;
+        if let Err(e) = self.store().insert_workflow(&record) {
+            let _ = std::fs::remove_dir_all(&kept_in);
+            return Err(e.into());
+        }
+        if started {
+            // Who set the limits has allowed them by starting it
+            self.approve_workflow(&record.id, None)?;
+            return Ok(shown(self.store().get_workflow(&record.id)?));
+        }
         self.inner.emit(EngineEvent::Workflow { workflow: Arc::new(shown(record.clone())) });
         Ok(record)
     }
 
-    /// Run an allowed Ultra Workflow: start the orchestrator, keep it going until it finishes or something stops it,
-    /// then finish the workflow as a script's would
-    pub(super) async fn run_ultra(&self, running: Arc<Running>) {
+    /// The person carries on an Ultra Workflow that ended: with something more to do, or (after a failure or a stop)
+    /// from where it was. Its orchestrator goes on in the same conversation, under the limits it was allowed with, which
+    /// count anew. The files go to it with the request
+    pub fn continue_ultra_workflow(&self, id: &str, prompt: &str, attachments: &[crate::Attachment]) -> Result<(), CoreError> {
+        let mut record = self.store().get_workflow(id)?;
+        let ended = record.status;
+        if !matches!(ended, WorkflowStatus::Done | WorkflowStatus::Failed | WorkflowStatus::Stopped) || self.inner.workflows.lock().unwrap().contains_key(id) {
+            return Err(refused("Only a workflow that has ended can be continued."));
+        }
+        self.check_asking(&self.store().get_session(&record.session_id)?)?;
+        let used = sessions_used(&record) as u32 + record.ultra.as_ref().and_then(|u| u.follow_ups.last()).map_or(0, |f| f.sessions_before);
+        let Some(u) = record.ultra.as_mut() else { return Err(refused("Only an Ultra Workflow can be continued.")) };
+        // Set when the person allowed it: one that never was has no limits they agreed to
+        if u.deadline_at.is_none() {
+            return Err(refused("This workflow was never allowed, so it cannot be continued."));
+        }
+        let prompt = prompt.trim();
+        if prompt.len() > MAX_GOAL {
+            return Err(refused(&format!("The request is longer than {MAX_GOAL} bytes.")));
+        }
+        if prompt.is_empty() && attachments.is_empty() && ended == WorkflowStatus::Done {
+            return Err(refused("Say what to do next."));
+        }
+        if u.follow_ups.len() >= MAX_FOLLOW_UPS {
+            return Err(refused(&format!("A workflow can be continued {MAX_FOLLOW_UPS} times. Start a new one.")));
+        }
+        // The orchestrator it had, unless it is gone. The person may be talking to it
+        let orchestrator = u.orchestrator.as_ref().and_then(|o| self.store().get_session(o).ok()).filter(|o| o.trashed_at.is_none());
+        if orchestrator
+            .as_ref()
+            .is_some_and(|o| matches!(o.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission | SessionStatus::Stalled))
+        {
+            return Err(refused("The orchestrator is still answering in its own session. Continue once it is done."));
+        }
+        let kept_in = self.ultra_files(id);
+        let files = files::keep(&kept_in, attachments, files::all_names(u)).map_err(|e| refused(&e))?;
+        let moved = self.store().transition_workflow(id, ended, WorkflowStatus::Running);
+        if !matches!(moved, Ok(true)) {
+            files::drop_kept(&kept_in, &files);
+            moved?;
+            return Err(refused("Only a workflow that has ended can be continued."));
+        }
+
+        let result = record.result.take().unwrap_or(Value::Null);
+        u.follow_ups.push(UltraFollowUp {
+            prompt: prompt.to_string(),
+            files,
+            at: now_ms(),
+            before: ended.as_str().to_string(),
+            summary: result["summary"].as_str().map(str::to_string),
+            branches: result["branches"].as_array().map(|b| b.iter().filter_map(|b| b.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+            error: record.error.take(),
+            sessions_before: used,
+            tokens_before: record.tokens,
+        });
+        u.orchestrator = orchestrator.map(|o| o.id);
+        u.deadline_at = Some(now_ms() + TIME_LIMIT.as_millis() as i64);
+        u.restarts = 0;
+        // Runs that were cut off when it ended: to be looked at again, or started if they never got a session
+        for t in u.tasks.iter_mut().filter(|t| t.status == UltraTaskStatus::Running) {
+            if t.session.is_some() {
+                t.status = UltraTaskStatus::Ended;
+                t.outcome = Some("stopped".into());
+            } else {
+                t.status = UltraTaskStatus::Planned;
+            }
+        }
+        let resume = u.orchestrator.clone();
+        // Sessions the orchestrator may send follow-ups to, as task_start would have given them access
+        let ceiling = record.governance.access;
+        let mut access: Vec<(String, Access)> = resume.iter().map(|o| (o.clone(), ceiling)).collect();
+        for t in u.tasks.iter().filter(|t| t.status == UltraTaskStatus::Ended) {
+            let Some(session) = t.session.as_ref().and_then(|s| self.store().get_session(s).ok()) else { continue };
+            let own = session.worktree_path.is_some() && !matches!(t.workspace.as_deref(), Some("shared" | "none"));
+            access.push((session.id, if own { t.access.unwrap_or(ceiling).at_most(ceiling) } else { Access::ReadOnly }));
+        }
+        record.status = WorkflowStatus::Running;
+        let ended_at = record.finished_at.take();
+        record.question = None;
+        record.agents.retain(|a| !a.queued());
+        for a in record.agents.iter_mut().filter(|a| a.finished_at.is_none()) {
+            a.finished_at = ended_at;
+        }
+        push_audit(&mut record, "continued", None, prompt.to_string());
+
+        let running = Arc::new(Running::new(record.clone()));
+        self.inner.workflows.lock().unwrap().insert(id.to_string(), running.clone());
+        {
+            let mut map = self.inner.workflow_access.lock().unwrap();
+            for (session, access) in access {
+                map.insert(session, (access, Some(id.to_string())));
+            }
+        }
+        self.save_workflow(record);
+        let engine = self.clone();
+        tokio::spawn(async move { engine.run_ultra(running, resume).await });
+        Ok(())
+    }
+
+    /// Run an allowed Ultra Workflow: start the orchestrator (or go on with `resume`, the one it had), keep it going
+    /// until it finishes or something stops it, then finish the workflow as a script's would
+    pub(super) async fn run_ultra(&self, running: Arc<Running>, resume: Option<String>) {
         // Whatever stops it (the Stop button, the budget, the time limit) stops every session it started
         {
             let (engine, running) = (self.clone(), running.clone());
@@ -407,11 +545,57 @@ impl Engine {
                 }
             });
         }
-        let outcome = match self.start_orchestrator(&running).await {
-            Ok(id) => self.supervise(&running, &id).await,
-            Err(e) => Outcome::Failed(e),
+        let follow_up = self.follow_up_prompt(&running);
+        if follow_up.is_some() {
+            // The budget counts from here, whatever the person did in its sessions since
+            self.add_up_tokens(&running).await;
+            self.change_workflow(&running, |w| {
+                let tokens = w.tokens;
+                if let Some(f) = w.ultra.as_mut().and_then(|u| u.follow_ups.last_mut()) {
+                    f.tokens_before = tokens;
+                }
+            });
+        }
+        let resumed = match resume {
+            Some(id) => self.resume_orchestrator(&id).await.then_some(id),
+            None => None,
+        };
+        let outcome = match (resumed, follow_up) {
+            (Some(id), Some(prompt)) => {
+                let files: Vec<String> = {
+                    let w = running.record.lock().unwrap();
+                    w.ultra.as_ref().and_then(|u| u.follow_ups.last()).map(|f| f.files.iter().map(|f| f.name.clone()).collect()).unwrap_or_default()
+                };
+                self.supervise(&running, &id, prompt + &files::note(&files), files).await
+            }
+            (_, follow_up) => match self.start_orchestrator(&running).await {
+                Ok(id) => {
+                    let first = self.first_prompt(&running);
+                    let prompt = match follow_up {
+                        Some(more) => format!("{first}\n\nAnother orchestrator worked on this goal before you.\n\n{more}"),
+                        None => first,
+                    };
+                    // One that took over has seen none of them
+                    let files = running.record.lock().unwrap().ultra.as_ref().map(files::all_names).unwrap_or_default();
+                    self.supervise(&running, &id, prompt + &files::note(&files), files).await
+                }
+                Err(e) => Outcome::Failed(e),
+            },
         };
         self.finish_workflow(&running, outcome).await;
+    }
+
+    /// The orchestrator an ended workflow had, ready for another turn. False when its conversation cannot be opened again
+    async fn resume_orchestrator(&self, id: &str) -> bool {
+        // An agent the person talked to since was started without the orchestrator's tools: start it again with them
+        if self.is_running(id) {
+            let _ = self.close_session(id).await;
+        }
+        if let Err(e) = self.reopen_session(id).await {
+            tracing::warn!("cannot reopen the orchestrator, so another takes over: {e}");
+            return false;
+        }
+        true
     }
 
     /// The orchestrator's session: in a worktree of its own, a child of the asking session, under the workflow's access
@@ -436,6 +620,10 @@ impl Engine {
                 None,
                 |rec| {
                     let _ = store.set_delegate_of(&rec.id, &parent);
+                    // Before its agent starts: it lists its tools while it does, and gets the orchestrator's only by this
+                    if let Some(u) = running.record.lock().unwrap().ultra.as_mut() {
+                        u.orchestrator = Some(rec.id.clone());
+                    }
                     // Before its agent can ask anything, so no request reaches the person
                     access_map.lock().unwrap().insert(rec.id.clone(), (access, Some(workflow_id.clone())));
                 },
@@ -456,9 +644,6 @@ impl Engine {
                 reasks: 0,
                 retries: 0,
             });
-            if let Some(u) = w.ultra.as_mut() {
-                u.orchestrator = Some(child.id.clone());
-            }
             push_audit(w, "started", Some(&child.id), format!("orchestrator on {profile}"));
         });
         if running.stop.stopped() {
@@ -474,26 +659,27 @@ impl Engine {
 
     /// One turn of the orchestrator: its status ("done", "failed" or "stopped") and error. None when the workflow
     /// was stopped before it could run
-    async fn orchestrator_turn(&self, running: &Arc<Running>, id: &str, prompt: &str) -> Option<(String, Option<String>)> {
+    async fn orchestrator_turn(&self, running: &Arc<Running>, id: &str, prompt: &str, files: &[String]) -> Option<(String, Option<String>)> {
         // Its agent stops between turns
         if !self.is_running(id)
             && let Err(e) = self.reopen_session(id).await
         {
             return Some(("failed".into(), Some(format!("The orchestrator could not be reopened: {e}"))));
         }
-        let value = self.run_child_turn(running, id, prompt, Vec::new(), None).await.ok()?;
+        self.enter_workflow_mode(id).await;
+        let value = self.run_child_turn(running, id, prompt, files, Vec::new(), None).await.ok()?;
         Some((value["status"].as_str().unwrap_or("failed").to_string(), value["error"].as_str().map(str::to_string)))
     }
 
-    /// Keep the orchestrator going until it finishes, fails twice, gives up, or the workflow is stopped
-    async fn supervise(&self, running: &Arc<Running>, orchestrator: &str) -> Outcome {
-        let mut prompt = self.first_prompt(running);
+    /// Keep the orchestrator going until it finishes, fails twice, gives up, or the workflow is stopped. `files` go with
+    /// its first prompt, and again after a turn that failed
+    async fn supervise(&self, running: &Arc<Running>, orchestrator: &str, mut prompt: String, mut files: Vec<String>) -> Outcome {
         let mut nudged = false;
         loop {
             if running.stop.stopped() {
                 return Outcome::Stopped;
             }
-            let turn = self.orchestrator_turn(running, orchestrator, &prompt).await;
+            let turn = self.orchestrator_turn(running, orchestrator, &prompt, &files).await;
             if let Some(result) = running.ultra.finished.lock().unwrap().clone() {
                 return Outcome::Done(result);
             }
@@ -519,6 +705,7 @@ impl Engine {
                 prompt = self.restart_prompt(running, &error);
                 continue;
             }
+            files.clear();
             // Its turn ended without finish: wait for something to tell it, if something is under way
             if !self.has_news(running) && self.busy(running) {
                 self.wait_for_news(running).await;
@@ -572,6 +759,29 @@ impl Engine {
             w.concurrency,
             TIME_LIMIT.as_secs() / 3600,
         )
+    }
+
+    /// What the orchestrator is told when the person carried the workflow on; None the first time it runs
+    fn follow_up_prompt(&self, running: &Running) -> Option<String> {
+        let w = running.record.lock().unwrap();
+        let u = w.ultra.as_ref()?;
+        let f = u.follow_ups.last()?;
+        let g = &w.governance;
+        let error = f.error.as_ref().map(|e| format!(" ({})", clip(e, 500))).unwrap_or_default();
+        let asked = match (f.prompt.is_empty(), f.files.is_empty()) {
+            (false, _) => f.prompt.as_str(),
+            (true, false) => "What the attached files call for.",
+            (true, true) => "Go on from where it stopped, and meet the goal.",
+        };
+        let branches = if f.branches.is_empty() { String::new() } else { format!("\nIts work ended on: {}.", f.branches.join(", ")) };
+        let budget = g.budget_tokens.map(|b| format!(", {b} tokens")).unwrap_or_default();
+        Some(format!(
+            "Plyfold: the person carries this Ultra Workflow on. It had ended as {}{error}.{branches}\n\nWhat they ask for now:\n{asked}\n\nThe plan and the state of each task:\n{}\n\nThe limits are as before and count anew: {} more sessions{budget}, {} hours from now. Keep the tasks of the plan, add what this needs with plan_set, and build on finished work with from_task. If a task's worktree is gone, its work may have been merged: look at the repository. When this is met, call finish again; its summary takes the place of the last one.",
+            f.before,
+            serde_json::to_string_pretty(&plan_view(u)).unwrap_or_default(),
+            session_limit(g),
+            TIME_LIMIT.as_secs() / 3600,
+        ))
     }
 
     /// The prompt that restarts the orchestrator after a failed turn: the error, the plan and each task's state
@@ -641,7 +851,14 @@ impl Engine {
             if let Some(data) = &t.data {
                 v["data"] = data.clone();
             }
-            if let Some(answer) = t.session.as_deref().and_then(|s| crate::delegate::full_answer(self, s)) {
+            let answer = match t.session.clone() {
+                Some(session) => {
+                    let engine = self.clone();
+                    tokio::task::spawn_blocking(move || crate::delegate::full_answer(&engine, &session)).await.ok().flatten()
+                }
+                None => None,
+            };
+            if let Some(answer) = answer {
                 if answer.len() <= crate::delegate::MAX_ANSWER {
                     v["answer"] = json!(answer);
                 } else if let Some(place) = place.clone() {
@@ -754,7 +971,7 @@ impl Engine {
     /// task_start: a session for a planned task whose dependencies are done, queued beyond the concurrency
     fn task_start(&self, running: &Arc<Running>, args: &Value) -> Result<Value, String> {
         let req: TaskStart = parse("task_start", args)?;
-        let (request, access, governance, started, orchestrator_profile, tokens, count) = {
+        let (request, access, governance, started, orchestrator_profile, tokens, count, files) = {
             let w = running.record.lock().unwrap();
             let u = ultra_of(&w)?;
             let task =
@@ -781,6 +998,7 @@ impl Engine {
                     }
                 }
             };
+            let files = files::checked_names(u, req.files)?;
             let ceiling = w.governance.access;
             let access = req.access.or(task.access).unwrap_or(ceiling).at_most(ceiling);
             let request = json!({
@@ -795,7 +1013,7 @@ impl Engine {
                 "retries": req.retries,
             });
             let started: Vec<String> = w.agents.iter().map(|a| a.session.clone()).collect();
-            (request, access, w.governance.clone(), started, u.orchestrator_profile.clone(), w.tokens, task_sessions(&w))
+            (request, access, w.governance.clone(), started, u.orchestrator_profile.clone(), tokens_used(&w), sessions_used(&w), files)
         };
         // The same checks a script's call gets, before anything is marked
         let default = (governance.profiles.is_empty() || governance.profiles.contains(&orchestrator_profile)).then(|| orchestrator_profile.clone());
@@ -828,7 +1046,7 @@ impl Engine {
         });
         let (engine, r, task) = (self.clone(), running.clone(), id.clone());
         tokio::spawn(async move {
-            let result = engine.workflow_agent_as(&r, request, Spawn { access: Some(access), task: Some(task.clone()) }).await;
+            let result = engine.workflow_agent_as(&r, request, Spawn { access: Some(access), task: Some(task.clone()), files }).await;
             engine.task_ended(&r, &task, result);
         });
         Ok(json!({ "id": id, "status": if queued { "queued" } else { "started" }, "profile": call.profile, "access": access.as_str() }))
@@ -924,12 +1142,13 @@ impl Engine {
     /// task_reply: a follow-up in a task's session once its run ended
     fn task_reply(&self, running: &Arc<Running>, args: &Value) -> Result<Value, String> {
         let req: TaskReply = parse("task_reply", args)?;
-        let (session, started) = {
+        let (session, started, files) = {
             let w = running.record.lock().unwrap();
             let u = ultra_of(&w)?;
+            let files = files::checked_names(u, req.files)?;
             let task = u.tasks.iter().find(|t| t.id == req.id).ok_or_else(|| format!("There is no task {} in the plan.", req.id))?;
             match (&task.session, task.status) {
-                (Some(session), UltraTaskStatus::Ended) => (session.clone(), w.agents.iter().map(|a| a.session.clone()).collect::<Vec<_>>()),
+                (Some(session), UltraTaskStatus::Ended) => (session.clone(), w.agents.iter().map(|a| a.session.clone()).collect::<Vec<_>>(), files),
                 _ => return Err(format!("Task {} is {}; only a task whose run ended and was not judged yet takes a reply.", task.id, task.status.as_str())),
             }
         };
@@ -946,7 +1165,7 @@ impl Engine {
         });
         let (engine, r, task, prompt) = (self.clone(), running.clone(), id.clone(), req.prompt);
         tokio::spawn(async move {
-            let result = engine.workflow_reply(&r, session, prompt, options).await;
+            let result = engine.workflow_reply(&r, session, prompt, options, files).await;
             engine.task_ended(&r, &task, result);
         });
         Ok(json!({ "id": id, "status": if queued { "queued" } else { "started" } }))
@@ -1061,17 +1280,21 @@ impl Engine {
                 .map(|u| u.tasks.iter().filter(|t| t.status == UltraTaskStatus::Running).filter_map(|t| t.session.clone()).collect())
                 .unwrap_or_default()
         };
-        let (engine, orchestrator) = (self.clone(), orchestrator.to_string());
+        let (engine, orchestrator, run) = (self.clone(), orchestrator.to_string(), running.clone());
         tokio::spawn(async move {
             for session in working {
                 let _ = engine.cancel(&session).await;
             }
             // The orchestrator was told to end its turn; one that goes on is stopped
             tokio::time::sleep(FINISH_GRACE).await;
-            if engine
-                .store()
-                .get_session(&orchestrator)
-                .is_ok_and(|r| matches!(r.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission))
+            let id = run.record.lock().unwrap().id.clone();
+            // Unless this run is over by now: the person may have carried the workflow on since
+            let current = engine.inner.workflows.lock().unwrap().get(&id).is_some_and(|now| Arc::ptr_eq(now, &run));
+            if current
+                && engine
+                    .store()
+                    .get_session(&orchestrator)
+                    .is_ok_and(|r| matches!(r.status, SessionStatus::Starting | SessionStatus::Working | SessionStatus::AwaitingPermission))
             {
                 let _ = engine.cancel(&orchestrator).await;
             }

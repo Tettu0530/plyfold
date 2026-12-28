@@ -41,7 +41,7 @@ pub fn target(wt: &Worktree) -> Option<String> {
 }
 
 fn is_ancestor(dir: &std::path::Path, commit: &str, of: &str) -> bool {
-    crate::git_command().args(["merge-base", "--is-ancestor", commit, of]).current_dir(dir).status().is_ok_and(|s| s.success())
+    crate::git_in(dir).args(["merge-base", "--is-ancestor", commit, of]).status().is_ok_and(|s| s.success())
 }
 
 pub fn status(wt: &Worktree) -> Result<WtStatus, WorktreeError> {
@@ -54,16 +54,16 @@ pub fn status(wt: &Worktree) -> Result<WtStatus, WorktreeError> {
     };
     let on_branch = crate::on_session_branch(wt);
     let other = wt.base_branch.as_deref().or(target.as_deref());
-    let base = if on_branch { wt.base.as_str() } else { other.unwrap_or(&wt.base) };
+    let base = if on_branch { wt.base.clone() } else { other.map_or(wt.base.clone(), |b| crate::start::rev(&wt.repo, b)) };
     let commits = git(&wt.path, &["rev-list", "--count", &format!("{base}..HEAD")])?.trim().parse().unwrap_or(0);
     // In the local target, or (once a pull request was merged and fetched) in the remote branch it started from
-    let local_target = target.as_ref().filter(|t| git(&wt.path, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{t}")]).is_ok());
+    let local_target = target.as_ref().map(|t| format!("refs/heads/{t}"));
     let merged = on_branch
         && commits > 0
         && local_target
             .into_iter()
-            .chain(wt.base_branch.as_ref())
-            .any(|t| git(&wt.path, &["rev-parse", "--verify", "--quiet", t]).is_ok() && is_ancestor(&wt.path, "HEAD", t));
+            .chain(wt.base_branch.as_ref().map(|b| crate::start::rev(&wt.repo, b)))
+            .any(|t| git(&wt.path, &["rev-parse", "--verify", "--quiet", &t]).is_ok() && is_ancestor(&wt.path, "HEAD", &t));
     Ok(WtStatus { dirty, commits, target, checked_out, merged, on_session_branch: on_branch })
 }
 
@@ -187,7 +187,9 @@ fn session_branch_error() -> WorktreeError {
 /// Merges the session branch into its target (see [`target`]) in the original repository, which must have that branch
 /// checked out. Returns the target's name. On a conflict, aborts the merge and restores the original repository to its
 /// previous state
-pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
+///
+/// `shown` is the target the person was asked about: with another one by now, nothing is merged
+pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError> {
     let st = status(wt)?;
     if !st.on_session_branch {
         return Err(session_branch_error());
@@ -228,6 +230,19 @@ pub fn merge(wt: &Worktree) -> Result<String, WorktreeError> {
             "В оригинальном репозитории не установлена версия HEAD, поэтому нет цели для слияния."
         ))
     })?;
+    if let Some(shown) = shown.filter(|s| *s != target) {
+        let now = &target;
+        return Err(fail(plyfold_i18n::tr!(
+            "マージ先が {shown} から {now} に変わっています。確認してからもう一度マージしてください",
+            "The branch to merge into changed from {shown} to {now}. Check it, then merge again",
+            "合并目标已从 {shown} 变为 {now}。请确认后再次合并",
+            "La rama de destino cambió de {shown} a {now}. Compruébala y vuelve a fusionar",
+            "A branch de destino mudou de {shown} para {now}. Confira e faça o merge novamente",
+            "La branche cible est passée de {shown} à {now}. Vérifiez-la, puis fusionnez à nouveau",
+            "병합 대상이 {shown}에서 {now}(으)로 바뀌었습니다. 확인한 뒤 다시 병합하세요",
+            "Целевая ветка сменилась с {shown} на {now}. Проверьте её и выполните слияние ещё раз"
+        )));
+    }
     // A session that started from a branch merges into that branch only: with another branch checked out in the
     // original folder, the merge would land somewhere unexpected
     if wt.base_branch.is_some() && st.checked_out.as_deref() != Some(target.as_str()) {
@@ -346,7 +361,7 @@ pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<Strin
             )));
         }
     }
-    git(&wt.path, &["push", "-q", "-u", "origin", &wt.branch])?;
+    git(&wt.path, &["push", "-q", "-u", "origin", &crate::remote::branch_ref(&wt.branch)])?;
     let default_body = plyfold_i18n::tr!(
         "Plyfold のセッションで作った変更です。",
         "Changes made in a Plyfold session.",
@@ -362,7 +377,7 @@ pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<Strin
     if let Some(t) = st.target.as_deref() {
         args.extend(["--base", t]);
     }
-    let out = crate::command("gh").args(&args).current_dir(&wt.path).output()?;
+    let out = crate::pinned::command_in("gh", &wt.path).args(&args).output()?;
     if !out.status.success() {
         return Err(fail(plyfold_i18n::tr!(
             "PR を作成できませんでした（ブランチは push 済みです）: {}",
@@ -620,7 +635,7 @@ mod tests {
 
         assert!(crate::diff(&wt).unwrap().files.is_empty());
         assert_eq!(status(&wt).unwrap().commits, 0);
-        assert!(merge(&wt).is_err());
+        assert!(merge(&wt, None).is_err());
         assert!(create_pr(&wt, "test", None).is_err());
         assert!(discard(&wt).is_err());
         std::fs::write(wt.path.join("a.txt"), "uncommitted\n").unwrap();
@@ -641,15 +656,18 @@ mod tests {
         std::fs::write(wt.path.join("a.txt"), "one\ntwo\n").unwrap();
         std::fs::write(wt.path.join("new.txt"), "n\n").unwrap();
         assert!(status(&wt).unwrap().dirty);
-        assert!(merge(&wt).is_err(), "dirty");
+        assert!(merge(&wt, None).is_err(), "dirty");
         commit(&wt, "add two").unwrap();
         let st = status(&wt).unwrap();
         assert!(!st.dirty && st.commits == 1 && !st.merged);
-        assert_eq!(merge(&wt).unwrap(), "main");
+        // Nor when the person was asked about another branch
+        assert!(merge(&wt, Some("release")).is_err());
+        assert!(!status(&wt).unwrap().merged);
+        assert_eq!(merge(&wt, Some("main")).unwrap(), "main");
         assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "one\ntwo\n");
         assert!(repo.join("new.txt").exists());
         assert!(status(&wt).unwrap().merged);
-        assert!(merge(&wt).is_err(), "already merged");
+        assert!(merge(&wt, None).is_err(), "already merged");
     }
 
     #[test]
@@ -659,7 +677,7 @@ mod tests {
         commit(&wt, "theirs").unwrap();
         std::fs::write(repo.join("a.txt"), "ours\n").unwrap();
         g(&repo, &["commit", "-qam", "ours"]);
-        assert!(merge(&wt).is_err());
+        assert!(merge(&wt, None).is_err());
         assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "ours\n");
         assert!(!repo.join(".git/MERGE_HEAD").exists());
     }
@@ -686,11 +704,11 @@ mod tests {
         g(&repo, &["checkout", "-q", "-b", "elsewhere"]);
         let st = status(&wt).unwrap();
         assert_eq!((st.target.as_deref(), st.checked_out.as_deref()), (Some("main"), Some("elsewhere")));
-        let refused = merge(&wt).unwrap_err().to_string();
+        let refused = merge(&wt, None).unwrap_err().to_string();
         assert!(refused.contains("elsewhere") && refused.contains("main"), "{refused}");
         assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "one\n");
         g(&repo, &["checkout", "-q", "main"]);
-        assert_eq!(merge(&wt).unwrap(), "main");
+        assert_eq!(merge(&wt, None).unwrap(), "main");
         assert!(status(&wt).unwrap().merged);
     }
 }

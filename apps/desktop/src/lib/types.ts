@@ -430,6 +430,8 @@ export interface UltraRequest {
 /** What an Ultra Workflow keeps besides a workflow's record */
 export interface UltraState {
   goal: string;
+  /** Files the person attached to it */
+  files?: UltraFile[];
   /** The profile the orchestrator runs on */
   orchestrator_profile: string;
   /** The orchestrator's session, once it started */
@@ -441,6 +443,46 @@ export interface UltraState {
   restarts: number;
   wakes: number;
   nudges: number;
+  /** Times the person carried it on after it had ended, oldest first */
+  follow_ups?: UltraFollowUp[];
+}
+
+/** An Ultra Workflow as one row of the list of sessions */
+export interface UltraRun {
+  id: string;
+  session_id: string;
+  title: string;
+  status: WorkflowStatus;
+  /** It has a question for the person */
+  asks: boolean;
+  created_at: number;
+  finished_at: number | null;
+  /** Tasks settled, of those in the plan */
+  done: number;
+  total: number;
+  /** Its session was started for it: nothing had been said there before */
+  own: boolean;
+}
+
+/** A file the person attached; the engine keeps a copy of it */
+export interface UltraFile {
+  name: string;
+  bytes: number;
+}
+
+export interface UltraFollowUp {
+  /** Empty: to go on from where it stopped, or what the files say */
+  prompt: string;
+  files?: UltraFile[];
+  at: number;
+  /** How it had ended, and with what */
+  before: "done" | "failed" | "stopped";
+  summary: string | null;
+  branches: string[];
+  error: string | null;
+  /** Sessions and tokens used by then: the limits count from here */
+  sessions_before: number;
+  tokens_before: number;
 }
 
 export type UltraTaskStatus = "planned" | "running" | "ended" | "done" | "skipped";
@@ -480,7 +522,7 @@ export interface WorkflowQuestion {
 }
 
 /** What a workflow's sessions may do without asking */
-export type WorkflowAccess = "read_only" | "workspace_write" | "full_access";
+export type WorkflowAccess = "read_only" | "workspace_write" | "full_access" | "unrestricted";
 
 export interface WorkflowGovernance {
   access: WorkflowAccess;
@@ -535,6 +577,8 @@ export type EditorChoice = "auto" | "zed" | "cursor" | "code" | "finder";
 export interface AppSettings {
   /** Plyfold Remote: let paired phones view the sessions */
   remote: boolean;
+  /** The folder repositories are cloned into from a GitHub link ("" = ~/Plyfold) */
+  clone_dir?: string;
   editor: EditorChoice;
   cleanup_after_merge: boolean;
   stall_seconds: number;
@@ -604,7 +648,6 @@ export interface AppInfo {
   os_name: string;
   os: string | null;
   arch: string;
-  agents: { id: string; command: string }[];
 }
 
 export interface SettingsView {
@@ -625,6 +668,49 @@ export interface WtStatus {
 }
 
 /** The branches a new session can start from (crates/plyfold-worktree/src/start.rs) */
+/** What a GitHub link points at, and where its repository is or would go on this computer */
+export interface GithubLink {
+  owner: string;
+  repo: string;
+  target: { kind: "repo" } | { kind: "branch"; path: string } | { kind: "pull" | "issue"; number: number };
+  /** A clone that is already here */
+  existing: string | null;
+  dest: string;
+  /** `dest`, written with ~ */
+  dest_label: string;
+}
+
+/** An issue or a pull request */
+export interface GithubItem {
+  title: string;
+  body: string;
+  url: string;
+  /** A pull request's branch, when it is in the repository itself */
+  head: string | null;
+}
+
+export type GithubListKind = "issues" | "pulls" | "branches";
+
+export interface GithubRepo {
+  /** owner/name */
+  name: string;
+  private: boolean;
+}
+
+/** An open issue or pull request, or a branch (without a number) */
+export interface GithubEntry {
+  number: number | null;
+  title: string;
+  link: string;
+}
+
+export interface GithubCloneProgress {
+  /** The draft that asked for the clone */
+  id: string;
+  stage: "receiving" | "resolving" | "checking_out";
+  percent: number;
+}
+
 export interface StartBranches {
   /** Picked unless another is: the remote's default branch, else the branch checked out in the folder */
   default: string | null;
@@ -902,7 +988,7 @@ export interface ProfileUsage {
 
 /** Completion candidates for the repository picker (apps/desktop/src-tauri/src/dirs.rs) */
 /** A file offered for an @-mention (apps/desktop/src-tauri/src/files.rs) */
-/** Per repository (Settings → Repositories): what a new worktree gets, and the kinds allowed without asking */
+/** Per repository (the Repositories screen): what a new worktree gets, and the kinds allowed without asking */
 export interface RepoSettings {
   /** Name of its group in the sidebar ("" = the folder's name) */
   name: string;
@@ -918,9 +1004,10 @@ export interface RepoSettings {
   checks: string[];
 }
 
-/** Where a session's repository setup (the setup commands of .plyfold.yaml) stands */
+/** Where a session's repository setup (the setup commands of .plyfold.yaml) stands. `pull`: the pull request from a fork
+ * whose files the commands would run on; the answer is then for this session only */
 export type SetupProgress =
-  | { state: "asking"; commands: string[] }
+  | { state: "asking"; commands: string[]; pull?: number }
   | { state: "running"; commands: string[]; current: number }
   | { state: "done"; commands: string[]; seconds: number }
   | { state: "failed"; commands: string[]; failed: number; output: string; timed_out: boolean }
@@ -1199,7 +1286,7 @@ export interface CombineOutcome {
   message: string | null;
 }
 
-/** Settings → Connections */
+/** The Plyfold Remote screen */
 /** What a paired device may do */
 /** `full`: another computer, which works here as if someone sat at this one */
 export type RemoteAccess = "view" | "operate" | "full";
@@ -1244,5 +1331,14 @@ export interface RemoteStatus {
   consent: string | null;
   /** What Tailscale said when it refused */
   refused: string | null;
-  devices: { id: string; name: string; created_at: number; last_seen: number; approved: boolean; access: RemoteAccess; computer: boolean }[];
+  devices: {
+    id: string;
+    name: string;
+    created_at: number;
+    last_seen: number;
+    approved: boolean;
+    access: RemoteAccess;
+    computer: boolean;
+    /** It gets notifications */ notifies: boolean;
+  }[];
 }

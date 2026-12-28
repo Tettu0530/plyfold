@@ -1,13 +1,14 @@
 // The side chat: a read-only fork of the session beside it, for questions that should not enter the main conversation.
 // It opens as a column at the pane's right edge
 
-import { useVisible } from "@/lib/visibility";
-import { MessageCircleQuestionMark, Quote, Trash2, X } from "lucide-react";
+import { useHeldSelector, useVisible } from "@/lib/visibility";
+import { MessageCircleQuestionMark, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
-import { quoteBlock } from "@/lib/quote";
 import { Button } from "@/components/ui/button";
+import type { Attached } from "@/lib/attachments";
+import type { ApprovalMode, Category } from "@/lib/types";
 import { useStore } from "@/state/store";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
@@ -28,13 +29,15 @@ function useAge(since: number) {
   return Math.max(0, Math.floor((now - since) / 60_000));
 }
 
+const EMPTY: never[] = [];
+
 export function SideChatBody({ mainId, embedded = false }: { mainId: string; embedded?: boolean }) {
   const t = useT();
   const side = useStore((s) => s.sideChats[mainId]);
-  const view = useStore((s) => (side?.id ? s.sessions[side.id] : undefined));
-  const queue = useStore((s) => (side?.id ? s.queues[side.id] : undefined));
-  const quote = useStore((s) => (side?.id ? s.sideQuotes[side.id] : undefined));
-  const approvalMode = useStore((s) => (side?.id ? (s.approvalModes[side.id] ?? "ask") : "ask"));
+  const sideId = side?.id ?? "";
+  const view = useStore(useHeldSelector((s) => (sideId ? s.sessions[sideId] : undefined)));
+  const queue = useStore((s) => (sideId ? s.queues[sideId] : undefined));
+  const approvalMode = useStore((s) => (sideId ? (s.approvalModes[sideId] ?? "ask") : "ask"));
   const {
     openSideChat,
     closeSideChat,
@@ -45,10 +48,16 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
     setCategory,
     setApprovalMode,
     insertIntoComposer,
-    setSideQuote,
+    replyTo,
     unqueue,
     sendQueuedNow,
   } = useStore.getState();
+  const onSend = useCallback((text: string, attachments: Attached[]) => submitPrompt(sideId, text, attachments), [sideId, submitPrompt]);
+  const onStop = useCallback(() => void cancel(sideId), [sideId, cancel]);
+  const onUnqueue = useCallback((k: string) => unqueue(sideId, k), [sideId, unqueue]);
+  const onSendQueued = useCallback((key: string) => sendQueuedNow(sideId, key), [sideId, sendQueuedNow]);
+  const onApprovalMode = useCallback((mode: ApprovalMode) => void setApprovalMode(sideId, mode), [sideId, setApprovalMode]);
+  const onSet = useCallback((c: Category, v: string) => void setCategory(sideId, c, v), [sideId, setCategory]);
   const age = useAge(side?.openedAt ?? Date.now());
   const focused = useRef<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -184,9 +193,10 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
             streaming={r.status === "working"}
             busy={view.transcript.inTurn}
             compact
-            commands={view.info?.commands ?? []}
+            commands={view.info?.commands ?? EMPTY}
             base={r.worktree_path ?? r.repo_path ?? undefined}
             sessionId={r.id}
+            onReply={(text) => replyTo(r.id, text)}
             onQuote={{ label: t("side.quote"), run: (text) => insertIntoComposer(mainId, text) }}
           />
           <div className="px-3">
@@ -200,24 +210,6 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
             ))}
             <QuestionForms session={r.id} forms={view.forms} />
           </div>
-          {/* Marked as a composer notice so the transcript does not reach under it (index.css lets the transcript run 24px
-              under the composer's controls when nothing sits between them); otherwise it covers the card and takes its
-              clicks, and the remove button did nothing */}
-          {quote && (
-            <div data-composer-notice className="mx-3 mb-1 flex shrink-0 items-start gap-2 rounded-md bg-muted px-2.5 py-1.5">
-              <Quote className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <p className="m-0 line-clamp-3 min-w-0 grow text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-muted-foreground">{quote}</p>
-              <button
-                type="button"
-                aria-label={t("side.removeQuote")}
-                title={t("side.removeQuote")}
-                onClick={() => setSideQuote(r.id, null)}
-                className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <X className="size-3" aria-hidden />
-              </button>
-            </div>
-          )}
           <Composer
             scope={r.id}
             agent={r.agent}
@@ -226,24 +218,19 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
             busy={view.transcript.inTurn}
             placeholder={view.permissions.length ? t("pane.placeholderPermission") : view.forms.length ? t("pane.placeholderQuestion") : t("side.placeholder")}
             // Mid-turn, a question waits in the queue like in the main pane
-            onSend={(text, attachments) => {
-              // The quote goes with this question only
-              const q = useStore.getState().sideQuotes[r.id];
-              if (q) setSideQuote(r.id, null);
-              return submitPrompt(r.id, q ? quoteBlock(q) + text : text, attachments);
-            }}
-            queue={queue ?? []}
-            onUnqueue={(k) => unqueue(r.id, k)}
-            onSendQueued={(key) => sendQueuedNow(r.id, key)}
-            onStop={() => void cancel(r.id)}
+            onSend={onSend}
+            queue={queue ?? EMPTY}
+            onUnqueue={onUnqueue}
+            onSendQueued={onSendQueued}
+            onStop={onStop}
             root={r.worktree_path ?? r.repo_path}
-            commands={view.info?.commands ?? []}
+            commands={view.info?.commands ?? EMPTY}
             noPickers
             noAttachments
             approvalMode={approvalMode}
             approvalHint={approvalMode === "auto" ? t("composer.approvalSideAutoHint") : t("composer.approvalSideAskHint")}
-            onApprovalMode={(mode) => void setApprovalMode(r.id, mode)}
-            onSet={(c, v) => void setCategory(r.id, c, v)}
+            onApprovalMode={onApprovalMode}
+            onSet={onSet}
           />
         </>
       )}

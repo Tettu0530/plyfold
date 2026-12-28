@@ -6,8 +6,8 @@ Both are meant to be committed, so everyone who opens the repository in Plyfold 
 - `.plyfold.yaml`: setup commands, the default start branch, and the default checks for comparisons
 - `.worktreeinclude`: untracked files (such as `.env.local`) copied from the repository folder into each new worktree
 
-Settings → Repositories still works and is kept on your machine only. When both are present, a new worktree gets the
-files listed in Settings, then the files from `.worktreeinclude`, then the setup script from Settings, then the setup
+The Repositories screen still works and is kept on your machine only. When both are present, a new worktree gets the
+files listed there, then the files from `.worktreeinclude`, then the setup script from there, then the setup
 commands from `.plyfold.yaml`.
 
 ## `.plyfold.yaml`
@@ -33,7 +33,7 @@ Every key is optional.
 |---|---|---|
 | `setup` | A list of shell commands (or one command) | Run in each new worktree, in order, from the worktree's root, in your login shell. They stop at the first failure. Each command may run for up to 15 minutes. |
 | `start_branch` | A branch name (`main`, `origin/main`) | The start branch picked by default for a new session. When the branch does not exist, the usual default is used (the remote's default branch, else the branch checked out in the folder). |
-| `checks` | A list of shell commands | The checks a comparison offers. Checks saved in Settings → Repositories (or added in a comparison) take precedence. |
+| `checks` | A list of shell commands | The checks a comparison offers. Checks saved in Repositories (or added in a comparison) take precedence. |
 
 The commands get `PLYFOLD_REPO` (the repository folder), `PLYFOLD_WORKTREE` (the new worktree) and, when the session
 has one, `PLYFOLD_PORT`.
@@ -60,6 +60,11 @@ agent starts after that choice.
 - The `plyfold` CLI never runs a list that was not allowed: it prints the commands and skips them.
 
 Approvals are kept in `setup-approvals.json` in Plyfold's state directory.
+
+A pull request from a fork is different: its author may be anyone, and commands such as `npm ci` run what its files say.
+A session that starts from one (`pull/<number>`) shows all the commands that would run, the setup script of the
+Repositories screen included, and asks "Run this time" or "Skip", also when they are allowed for the repository. The
+answer is not remembered. Sessions started by a workflow or by delegation skip them.
 
 ### Progress and failures
 
@@ -106,3 +111,21 @@ apps/*/.env.local
 
 Only files git does not track are copied (tracked files are already in the worktree). A file the worktree already has
 is left alone. The copied files are listed in the session.
+
+## Starting from a GitHub link
+
+In a new session, open the Repository row and choose the GitHub button beside the path. It lists the open issues, pull requests and branches of the repository the folder is a clone of; the arrow goes to your other repositories. Listing your repositories needs the GitHub CLI signed in (`gh auth login`); typing `owner/repository` or pasting a link does not.
+
+| Link | The session starts from |
+|---|---|
+| Repository | The default branch |
+| Branch (or a file in it) | That branch |
+| Pull request | The pull request's changes. Work on one from a fork is merged into the default branch, as its own branch is not in the repository |
+| Issue | The default branch, with the issue's title, text and link in the message box |
+
+- A repository you already have is used as it is when its `origin` leads to the same place and it is in the folder for clones or has been used in Plyfold. Otherwise it is cloned to `~/Plyfold/<owner>/<repository>`; Repositories → All repositories changes the folder.
+- Nothing is sent to an agent until you send it. Text from an issue may be written by anyone, so read it first.
+- Private repositories use the Git sign-in or SSH key already on this computer, and Plyfold keeps none. If a clone is refused, run `gh auth login` and `gh auth setup-git` in a terminal.
+- Issues and pull requests are read with `gh` when it is signed in, else from GitHub's public API.
+- A lock file such as `package-lock.json` or `uv.lock` makes Plyfold suggest a setup command. It is saved, and run in each new worktree, only when you choose "Add to setup".
+- Links work for github.com, and clones are made on the computer you are using, not on a linked one.

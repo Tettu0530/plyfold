@@ -126,6 +126,12 @@ impl Engine {
         self.inner.errands.lock().unwrap().grants.get(handle).is_some_and(|g| g.from == from && g.place.profile == profile)
     }
 
+    /// The profile and computer session `from` may hand one piece of work to with this handle
+    pub(crate) fn errand_target(&self, from: &str, handle: &str) -> Option<(String, String)> {
+        let errands = self.inner.errands.lock().unwrap();
+        errands.grants.get(handle).filter(|g| g.from == from).map(|g| (g.place.profile.clone(), g.place.computer_name.clone()))
+    }
+
     /// Start `req` on the computer its handle stands for. Its answer comes later, as a message to `parent`
     pub(crate) async fn delegate_elsewhere(&self, parent: &str, handle: &str, mut req: DelegateRequest) -> Result<DelegateResult, CoreError> {
         let (way, grant) = {
@@ -227,6 +233,9 @@ impl Engine {
     /// Start work another computer's session asked for
     pub async fn start_errand(&self, errand: Errand) -> Result<DelegateResult, CoreError> {
         let Errand { asker, repo, request } = errand;
+        if !request.access.agents_may_ask() {
+            return Err(refused(crate::workflow::PERSON_ONLY));
+        }
         let (child, mut events, notes) = self.start_delegated(&format!("{ASKED_FROM}{asker}"), &repo, &request).await?;
         let id = child.id.clone();
         {

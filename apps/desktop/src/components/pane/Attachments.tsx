@@ -16,6 +16,7 @@ import { useT } from "@/i18n";
 import { actionFor } from "@/lib/keymap";
 import { currentBindings, useKeys } from "@/state/keys";
 import { hasMention } from "@/lib/mention";
+import { isImagePath } from "@/lib/paths";
 
 /**
  * onMentionRemoved: called with the path when a chip that came from an @-mention is removed, so the caller can
@@ -160,8 +161,8 @@ function Chip({ a, onRemove }: { a: Attached; onRemove: () => void }) {
 
 const MENU_ITEM = "flex h-8 cursor-default items-center gap-2 rounded-md px-2 text-sm outline-none select-none data-[highlighted]:bg-accent";
 
-/** The + left of the input: attachment menu */
-function AddMenu({ att }: { att: AttachmentsState }) {
+/** The + beside an input: attachment menu */
+export function AddMenu({ att }: { att: AttachmentsState }) {
   const t = useT();
   const attachKeys = useKeys("attach");
   // Where the keys sit in the sentence depends on the language, so split around {keys} and put Keys in between
@@ -206,18 +207,35 @@ function AddMenu({ att }: { att: AttachmentsState }) {
   );
 }
 
+/** What is attached, each removable; nothing when nothing is */
+export function AttachedChips({ att, className }: { att: AttachmentsState; className?: string }) {
+  if (att.items.length === 0) return null;
+  return (
+    <PreviewGroup>
+      <div className={cn("flex flex-wrap items-center gap-2", className)}>
+        {att.items.map((a) => (
+          <Chip key={a.key} a={a} onRemove={() => att.remove(a.key)} />
+        ))}
+      </div>
+    </PreviewGroup>
+  );
+}
+
 /**
  * The input's frame: attachments, the text (children), and a row of controls under it. Highlights when a file is dragged
  * over. The controls give up their labels by the frame's own width (@container)
  */
 export function AttachBox({
   att,
+  head,
   lead,
   tools,
   actions,
   children,
 }: {
   att: AttachmentsState;
+  /** Above everything in the box */
+  head?: React.ReactNode;
   /** Replaces the add button (shell mode puts its own marker there) */
   lead?: React.ReactNode;
   /** Beside the add button, at the start of the row */
@@ -228,27 +246,8 @@ export function AttachBox({
 }) {
   return (
     <div ref={att.boxRef} onPaste={att.onPaste} className={cn(COMPOSER_FRAME, att.over && "border-ring bg-accent")}>
-      {att.items.length > 0 && (
-        <div
-          key="chips"
-
-          className="overflow-hidden"
-        >
-          <PreviewGroup>
-            <div className="flex flex-wrap items-center gap-2 px-2 pt-2.5">
-              {att.items.map((a) => (
-                <span
-                  key={a.key}
-
-                  className="flex"
-                >
-                  <Chip a={a} onRemove={() => att.remove(a.key)} />
-                </span>
-              ))}
-            </div>
-          </PreviewGroup>
-        </div>
-      )}
+      {head}
+      <AttachedChips att={att} className="px-2 pt-2.5" />
 
       <div className="flex flex-col gap-1 p-(--nested-padding)">
         <div className="flex min-w-0 px-1.5 pt-0.5">{children}</div>
@@ -272,6 +271,18 @@ export function AttachBox({
   );
 }
 
+/** Files that went with something sent earlier, by name */
+export function AttachedNames({ names }: { names: readonly string[] }) {
+  if (names.length === 0) return null;
+  return (
+    <div className="flex max-w-full flex-wrap gap-2">
+      {names.map((name) => (
+        <FileName key={name} name={name} image={isImagePath(name)} />
+      ))}
+    </div>
+  );
+}
+
 /** Attachments on the user's own message in the transcript */
 export function SentAttachments({ items }: { items: AttachmentPreview[] }) {
   // Each list gets its own anchor prefix so thumbnails in different messages don't share an animation origin
@@ -290,14 +301,15 @@ export function SentAttachments({ items }: { items: AttachmentPreview[] }) {
 function SentItem({ a, anchor }: { a: AttachmentPreview; anchor: string }) {
   const src = useImageSrc(a);
   if (src) return <Thumb src={src} name={a.name} anchor={anchor} className="max-h-40 max-w-60 rounded-[10px] object-contain" />;
+  return <FileName name={a.name} image={a.kind === "image"} />;
+}
+
+function FileName({ name, image }: { name: string; image: boolean }) {
+  const Icon = image ? ImageIcon : FileText;
   return (
-    <span className="flex h-7 max-w-60 items-center gap-1.5 rounded-md bg-muted px-2 text-xs">
-      {a.kind === "image" ? (
-        <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-      ) : (
-        <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-      )}
-      <span className="min-w-0 truncate">{a.name}</span>
+    <span title={name} className="flex h-7 max-w-60 items-center gap-1.5 rounded-md bg-muted px-2 text-xs">
+      <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 truncate">{name}</span>
     </span>
   );
 }

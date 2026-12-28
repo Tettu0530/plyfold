@@ -59,7 +59,7 @@ export const transcript: Record<keyof typeof source, string> = {
   copyCode: "Копируем код:",
   image: "Изображение: {alt}",
   scrollToBottom: "Перейти к последней версии",
-  findPlaceholder: "Найти в этой дискуссии",
+  findPlaceholder: "Найти в этом разговоре",
   findNone: "Нет соответствий",
   findPrevious: "Предыдущая сессия",
   findNext: "Следующая встреча",

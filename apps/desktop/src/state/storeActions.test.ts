@@ -4,7 +4,8 @@ import { api } from "@/lib/api";
 import type { SessionRecord, ShellEvent, WorkflowRecord } from "@/lib/types";
 import { leaves, preset } from "./layout";
 import { tabsAt } from "./paneTabs";
-import { ARTIFACT_LIBRARY_PANE, openTabs, turnDiffPaneOf, useStore, type SessionView } from "./store";
+import { atHome } from "./store/settings";
+import { ARTIFACT_LIBRARY_PANE, isArtifact, openTabs, turnDiffPaneOf, useStore, type SessionView } from "./store";
 import { emptyTranscript } from "./transcript";
 
 const record = (id: string, patch: Partial<SessionRecord> = {}): SessionRecord => ({
@@ -119,16 +120,40 @@ describe("find", () => {
 });
 
 describe("app screens and settings", () => {
-  it("shows one of profiles, settings and plugins at a time", () => {
+  it("shows one screen over the panes at a time", () => {
     get().openProfiles();
-    get().openSettings("repos", "/r");
-    expect(get()).toMatchObject({ profilesView: null, settingsView: { closing: false, section: "repos", repo: "/r" }, pluginsView: false });
+    get().openSettings();
+    expect(get()).toMatchObject({ profilesView: null, settingsView: { closing: false }, pluginsView: false });
+    get().openRepos("/r");
+    expect(get()).toMatchObject({ settingsView: null, reposView: { repo: "/r" } });
+    get().openRepos();
+    expect(get().reposView).toEqual({ repo: null });
+    get().openRemote();
+    expect(get()).toMatchObject({ reposView: null, remoteView: true });
+    get().goHome();
+    expect(get().remoteView).toBe(false);
+    get().openSettings();
     get().openPlugins();
     expect(get()).toMatchObject({ settingsView: null, pluginsView: true });
-    get().closePlugins();
     get().openProfiles();
-    get().closeProfiles();
+    get().goHome();
     expect(get()).toMatchObject({ profilesView: null, pluginsView: false });
+  });
+
+  it("goes Home when something is opened in a pane", () => {
+    get().openSettings();
+    get().newDraft();
+    expect(atHome(get())).toBe(true);
+    get().openRemote();
+    get().splitFocused("right");
+    expect(atHome(get())).toBe(true);
+  });
+
+  it("stays on the screen when an agent opens an artifact", () => {
+    get().openRepos("/r");
+    get().applyArtifactEvent({ kind: "open_artifact", url: "http://127.0.0.1:1/a/x" } as Parameters<ReturnType<typeof get>["applyArtifactEvent"]>[0]);
+    expect(get().reposView).toEqual({ repo: "/r" });
+    expect(openTabs(get()).some(isArtifact)).toBe(true);
   });
 
   it("puts the settings back when they could not be saved", async () => {
@@ -234,10 +259,10 @@ describe("side chats", () => {
     vi.spyOn(api, "getApprovalMode").mockResolvedValue("ask");
     await get().askSideChat("a", " An answer ");
     expect(get().sideChats.a).toMatchObject({ id: "side1", error: null });
-    expect(get().sideQuotes).toEqual({ side1: "An answer" });
+    expect(get().quotes).toEqual({ side1: "An answer" });
     expect(get().composerInsert).toMatchObject({ scope: "side1", text: "" });
-    get().setSideQuote("side1", null);
-    expect(get().sideQuotes).toEqual({});
+    get().setQuote("side1", null);
+    expect(get().quotes).toEqual({});
     await get().refreshSideChat("a");
     expect(close).toHaveBeenCalledWith("side1");
     expect(open).toHaveBeenCalledTimes(2);

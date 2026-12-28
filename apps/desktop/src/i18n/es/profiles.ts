@@ -6,7 +6,6 @@ export const profiles: Record<keyof typeof source, string> = {
   authLogin: "Inicio de sesión CLI",
   authCustom: "Proveedor personalizado",
   title: "Perfiles",
-  back: "Volver",
   agents: "Agentes",
   keychainNote: "Las claves de API se guardan en el almacén de credenciales del sistema y se ocultan en los registros.",
   agentProfiles: "Perfiles de {agent}",
@@ -70,7 +69,7 @@ export const profiles: Record<keyof typeof source, string> = {
   save: "Guardar",
   addAgent: "Añadir agentes",
   registryTitle: "Registro ACP",
-  registrySearch: "Buscar",
+  registrySearch: "Buscar agentes",
   registryHint:
     "Agentes compatibles con ACP. Al añadir uno se ejecuta su CLI en este dispositivo, así que verifica primero quién lo ofrece. Los agentes añadidos usan el propio inicio de sesión de su CLI.",
   registryLoading: "Cargando",

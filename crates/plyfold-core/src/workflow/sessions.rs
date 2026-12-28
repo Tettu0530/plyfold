@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::calls::{AgentCall, Workspace, agent_call, prompt_with_schema, reply_call};
 use super::{MAX_SESSIONS, PROMPT_SHOWN, Running, clip, push_audit, ultra};
 use crate::delegate::{TurnEnd, turn_end};
+use crate::sessions::StartCommit;
 use crate::{Category, Engine, StartSession};
 
 /// Times a session is asked again for an answer that does not match the schema
@@ -25,6 +26,8 @@ pub(super) struct Deadline {
 /// What a `plyfold.agent` or `plyfold.reply` call sends and how it goes on after a turn ends
 struct Turns {
     prompt: String,
+    /// Files of the workflow that go with the first prompt, by name
+    files: Vec<String>,
     notes: Vec<String>,
     schema: Option<Value>,
     retries: u32,
@@ -36,6 +39,16 @@ fn continue_prompt(error: &str) -> String {
     format!("Your previous turn ended with an error: {}\n\nContinue the task from where you left off.", clip(error, 500))
 }
 
+/// A prompt with files: they are attached, and named in it, since an agent may show the model an image without its path
+fn with_files(prompt: String, paths: Vec<std::path::PathBuf>) -> (String, Vec<crate::Attachment>) {
+    if paths.is_empty() {
+        return (prompt, Vec::new());
+    }
+    let list: Vec<String> = paths.iter().map(|p| format!("- {}", p.display())).collect();
+    let attached = paths.iter().map(|p| crate::Attachment::File { path: p.to_string_lossy().into_owned() }).collect();
+    (format!("{prompt}\n\nAttached files (copies outside git, to read; do not commit them there):\n{}", list.join("\n")), attached)
+}
+
 impl Engine {
     pub(super) async fn workflow_agent(&self, running: &Running, request: Value) -> Result<Value, String> {
         self.workflow_agent_as(running, request, Spawn::default()).await
@@ -45,12 +58,12 @@ impl Engine {
     pub(super) async fn workflow_agent_as(&self, running: &Running, request: Value, spawn: Spawn) -> Result<Value, String> {
         let (parent, default_profile, governance, tokens, started) = {
             let w = running.record.lock().unwrap();
-            (w.session_id.clone(), w.profile.clone(), w.governance.clone(), w.tokens, w.agents.iter().map(|a| a.session.clone()).collect::<Vec<_>>())
+            (w.session_id.clone(), w.profile.clone(), w.governance.clone(), tokens_used(&w), w.agents.iter().map(|a| a.session.clone()).collect::<Vec<_>>())
         };
         let asking = self.store().get_session(&parent).map_err(|e| e.to_string())?;
         let AgentCall { req, workspace, profile, title } =
             agent_call(request, &started, default_profile, &governance, &asking.profile, &|p| self.inner.profile_exists(p))?;
-        if task_sessions(&running.record.lock().unwrap()) >= session_limit(&governance) {
+        if sessions_used(&running.record.lock().unwrap()) >= session_limit(&governance) {
             return Err(format!("This workflow may start at most {} sessions.", session_limit(&governance)));
         }
         if let Some(budget) = governance.budget_tokens
@@ -66,7 +79,7 @@ impl Engine {
         let placeholder = format!("pending:{}", crate::mailbox::token().unwrap_or_default());
         {
             let mut w = running.record.lock().unwrap();
-            if task_sessions(&w) >= session_limit(&w.governance) {
+            if sessions_used(&w) >= session_limit(&w.governance) {
                 return Err(format!("This workflow may start at most {} sessions.", session_limit(&w.governance)));
             }
             let phase = w.phase.clone();
@@ -125,7 +138,11 @@ impl Engine {
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
                 let base = match found {
-                    Ok(base) => base,
+                    Ok(commit) => {
+                        let theirs = req.from.as_ref().and_then(|from| self.inner.workflow_access.lock().unwrap().get(from).map(|(a, _)| *a));
+                        let set_up = access.runs_commands() || theirs.is_some_and(plyfold_store::Access::runs_commands);
+                        commit.map(|commit| StartCommit { commit, set_up })
+                    }
                     Err(e) => {
                         unplace(None);
                         return Err(e);
@@ -196,12 +213,24 @@ impl Engine {
         let deadline = req.timeout_minutes.map(|minutes| Deadline { at: tokio::time::Instant::now() + Duration::from_secs_f64(minutes * 60.0), minutes });
         let turns = Turns {
             prompt: prompt_with_schema(&req.prompt, req.schema.as_ref()),
+            files: spawn.files,
             notes,
             schema: req.schema.clone(),
             retries: req.retries.unwrap_or(0),
             deadline,
         };
         self.run_child_turns(running, &child.id, turns).await
+    }
+
+    /// Back in the mode Plyfold's answers by access apply in: between two runs its mode was the person's to change
+    pub(super) async fn enter_workflow_mode(&self, id: &str) {
+        let Some(info) = self.session_info(id) else { return };
+        let current = info.config.iter().find(|o| o.category == Category::Mode).and_then(|o| o.current.clone()).or_else(|| info.current_mode.clone());
+        if let Some(mode) = crate::options::workflow_mode(&info)
+            && current.as_deref() != Some(mode.as_str())
+        {
+            let _ = self.set_category(id, Category::Mode, &mode).await;
+        }
     }
 
     /// Another session's work as a commit a new worktree can start from
@@ -215,7 +244,8 @@ impl Engine {
         plyfold_worktree::snapshot_commit(&wt).map_err(|e| e.to_string())
     }
 
-    pub(super) async fn workflow_reply(&self, running: &Running, session: String, prompt: String, options: Value) -> Result<Value, String> {
+    /// `files` are files of the workflow to hand over with the prompt, by name
+    pub(super) async fn workflow_reply(&self, running: &Running, session: String, prompt: String, options: Value, files: Vec<String>) -> Result<Value, String> {
         let started: Vec<String> = running.record.lock().unwrap().agents.iter().map(|a| a.session.clone()).collect();
         let schema = reply_call(&started, &session, &prompt, options)?;
         let Ok(_slot) = running.slots.clone().acquire_owned().await else { return Err("The workflow was stopped.".into()) };
@@ -237,7 +267,8 @@ impl Engine {
             }
             return Ok(value);
         }
-        let turns = Turns { prompt: prompt_with_schema(&prompt, schema.as_ref()), notes: Vec::new(), schema, retries: 0, deadline: None };
+        self.enter_workflow_mode(&session).await;
+        let turns = Turns { prompt: prompt_with_schema(&prompt, schema.as_ref()), files, notes: Vec::new(), schema, retries: 0, deadline: None };
         self.run_child_turns(running, &session, turns).await
     }
 
@@ -246,8 +277,8 @@ impl Engine {
     /// MAX_REASKS). Each is counted on the session's row and noted in the record. With a schema the value gets `data`:
     /// the answer's value, or null when there is none
     async fn run_child_turns(&self, running: &Running, id: &str, turns: Turns) -> Result<Value, String> {
-        let Turns { prompt, notes, schema, retries, deadline } = turns;
-        let mut value = self.run_child_turn(running, id, &prompt, notes.clone(), deadline).await?;
+        let Turns { prompt, files, notes, schema, retries, deadline } = turns;
+        let mut value = self.run_child_turn(running, id, &prompt, &files, notes.clone(), deadline).await?;
         let (mut retried, mut reasked) = (0, 0);
         loop {
             if running.stop.stopped() {
@@ -293,7 +324,7 @@ impl Engine {
                 );
                 continue;
             }
-            match self.run_child_turn(running, id, &next, notes.clone(), deadline).await {
+            match self.run_child_turn(running, id, &next, &[], notes.clone(), deadline).await {
                 Ok(next) => value = next,
                 // Stopped: the last turn's value stands
                 Err(_) => break,
@@ -320,12 +351,13 @@ impl Engine {
     }
 
     /// Send `prompt` and wait for the turn to end, or stop it at `deadline`: what one turn of `plyfold.agent` and
-    /// `plyfold.reply` resolves to
+    /// `plyfold.reply` resolves to. `files` are files of the workflow that go with the prompt, by name
     pub(super) async fn run_child_turn(
         &self,
         running: &Running,
         id: &str,
         prompt: &str,
+        files: &[String],
         notes: Vec<String>,
         deadline: Option<Deadline>,
     ) -> Result<Value, String> {
@@ -335,11 +367,15 @@ impl Engine {
         self.mark_agent(running, id, None);
         // A long prompt goes to a file where the session can read it (see prompt_file)
         let mut timed_out = None;
-        let end = match self.prompt_to_send(id, prompt).await {
-            Ok(prompt) => {
+        let sent = match self.hand_files(running, id, files).await {
+            Ok(paths) => self.prompt_to_send(id, prompt).await.map(|prompt| with_files(prompt, paths)),
+            Err(e) => Err(e),
+        };
+        let end = match sent {
+            Ok((prompt, attached)) => {
                 // Listen before sending, so a quick turn cannot end unseen
                 let mut events = self.subscribe();
-                match self.prompt(id, &prompt).await {
+                match self.prompt_with(id, &prompt, &attached).await {
                     Ok(()) => match deadline {
                         None => turn_end(self, &mut events, id).await,
                         Some(deadline) => match tokio::time::timeout_at(deadline.at, turn_end(self, &mut events, id)).await {
@@ -400,12 +436,12 @@ impl Engine {
         })
     }
 
-    /// Add up what the workflow's sessions used; past the budget, stop it
-    async fn count_tokens(&self, running: &Running) {
-        let (since, sessions, budget) = {
+    /// What the workflow's sessions used in all, the record brought up to date with it
+    pub(super) async fn add_up_tokens(&self, running: &Running) -> Option<u64> {
+        let (since, sessions) = {
             let w = running.record.lock().unwrap();
             let sessions: Vec<String> = w.agents.iter().filter(|a| !a.queued()).map(|a| a.session.clone()).collect();
-            (w.created_at, sessions, w.governance.budget_tokens)
+            (w.created_at, sessions)
         };
         let engine = self.clone();
         let counts = running.tokens.clone();
@@ -424,16 +460,23 @@ impl Engine {
             Ok::<u64, plyfold_store::StoreError>(sessions.iter().filter_map(|s| counts.get(s)).map(|(_, t)| *t).fold(0, u64::saturating_add))
         })
         .await;
-        let Ok(Ok(used)) = counted else { return };
-        let over = budget.filter(|b| used >= *b);
-        self.change_workflow(running, |w| {
-            // Counts only grow: one that finished counting earlier but arrives later does not undo a newer one
-            w.tokens = w.tokens.max(used);
-            if let Some(b) = over {
-                push_audit(w, "budget", None, format!("{used} of {b} tokens used"));
-            }
-        });
-        if let Some(b) = over {
+        let Ok(Ok(used)) = counted else { return None };
+        // Counts only grow: one that finished counting earlier but arrives later does not undo a newer one
+        self.change_workflow(running, |w| w.tokens = w.tokens.max(used));
+        Some(used)
+    }
+
+    /// Count the tokens; past the budget, stop the workflow
+    async fn count_tokens(&self, running: &Running) {
+        if self.add_up_tokens(running).await.is_none() {
+            return;
+        }
+        let (used, budget) = {
+            let w = running.record.lock().unwrap();
+            (tokens_used(&w), w.governance.budget_tokens)
+        };
+        if let Some(b) = budget.filter(|b| used >= *b) {
+            self.change_workflow(running, |w| push_audit(w, "budget", None, format!("{used} of {b} tokens used")));
             *running.stopped_because.lock().unwrap() = Some(format!("The workflow's budget of {b} tokens was used up ({used} tokens)."));
             running.stop.stop();
         }
@@ -447,13 +490,27 @@ pub(super) struct Spawn {
     pub(super) access: Option<Access>,
     /// The task the session works on
     pub(super) task: Option<String>,
+    /// Files of the workflow that go with its first prompt, by name
+    pub(super) files: Vec<String>,
 }
 
 /// Sessions a workflow started for its work, and those waiting for a place: an Ultra Workflow's orchestrator does
 /// not count
-pub(super) fn task_sessions(w: &WorkflowRecord) -> usize {
+fn task_sessions(w: &WorkflowRecord) -> usize {
     let orchestrator = w.ultra.as_ref().and_then(|u| u.orchestrator.as_deref());
     w.agents.iter().filter(|a| Some(a.session.as_str()) != orchestrator).count()
+}
+
+/// Of those, the ones that count against the limit: since the person last carried the workflow on
+pub(super) fn sessions_used(w: &WorkflowRecord) -> usize {
+    let before = w.ultra.as_ref().and_then(|u| u.follow_ups.last()).map_or(0, |f| f.sessions_before as usize);
+    task_sessions(w).saturating_sub(before)
+}
+
+/// The tokens that count against the budget: since the person last carried the workflow on
+pub(super) fn tokens_used(w: &WorkflowRecord) -> u64 {
+    let before = w.ultra.as_ref().and_then(|u| u.follow_ups.last()).map_or(0, |f| f.tokens_before);
+    w.tokens.saturating_sub(before)
 }
 
 /// Sessions a workflow may start (a record from before limits has none, so the engine's)

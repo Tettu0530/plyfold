@@ -1,5 +1,5 @@
 import { ArrowUp, ListPlus, Square, Terminal } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ApprovalMode, Category, ProfileSummary, SessionDetails, SessionRecord, SlashCommand } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -22,6 +22,8 @@ import { currentMode, modeChoices, ModelSelect, ModeSelect, option } from "./Ses
 import { ContextMeter, contextShare } from "./ContextMeter";
 import { MailList, QueueList } from "./WaitingMessages";
 import { CommandLayer } from "./CommandLayer";
+import { QuoteCard } from "./QuoteCard";
+import { quoteBlock } from "@/lib/quote";
 
 const EMPTY_QUEUE: Queued[] = [];
 const EMPTY_COMMANDS: SlashCommand[] = [];
@@ -88,7 +90,7 @@ export const Composer = memo(function Composer({
   /** `/cd folder` moves the session to another folder (only for a session working in a folder directly); the error, if any */
   onCd?: (path: string) => Promise<string | null>;
   /** /ultra-workflow opens the form that starts an Ultra Workflow from this session, with what was typed after it */
-  onUltraWorkflow?: (goal: string) => void;
+  onUltraWorkflow?: (goal: string, attachments: Attached[]) => void;
   /** /clear: the agent starts over with an empty context. Resolves to why it could not, or null */
   onReset?: () => Promise<string | null>;
   /** /handoff: the same after the agent has written a note to carry over */
@@ -140,7 +142,16 @@ export const Composer = memo(function Composer({
         return cur.slice(0, lead) + removeMention(cur.slice(lead), path);
       }),
   });
-  useEffect(() => saveComposerDraft(scope, { text, recipients, attachments: att.items }), [scope, text, recipients, att.items]);
+  const attRef = useRef(att);
+  attRef.current = att;
+  // What the message replies to. Set from the conversation, so it is in the store; kept with what is typed
+  const quote = useStore((s) => s.quotes[scope]);
+  const { setQuote } = useStore.getState();
+  useEffect(() => {
+    if (saved?.quote && !useStore.getState().quotes[scope]) setQuote(scope, saved.quote);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => saveComposerDraft(scope, { text, recipients, attachments: att.items, quote }), [scope, text, recipients, att.items, quote]);
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const steer = useStore((s) => s.settings.steer_while_working !== false) && !!info?.supports_steering;
   const textRef = useAutoGrow(text);
@@ -226,7 +237,8 @@ export const Composer = memo(function Composer({
   const runLocal = useCallback(
     (c: SlashCommand, rest: string) => {
       if (!c.local || c.name !== ULTRA_COMMAND || !onUltraWorkflow) return false;
-      onUltraWorkflow(rest);
+      onUltraWorkflow(rest, attRef.current.items);
+      attRef.current.clear();
       return true;
     },
     [onUltraWorkflow],
@@ -285,7 +297,7 @@ export const Composer = memo(function Composer({
     // /ultra-workflow opens its form with the goal typed after it; nothing is sent to the agent
     const ultra = ultraCommand ? ULTRA_LINE.exec(typed) : null;
     if (ultra && onUltraWorkflow) {
-      onUltraWorkflow((ultra[1] ?? "").trim());
+      onUltraWorkflow((ultra[1] ?? "").trim(), att.items);
       updateText("");
       att.clear();
       return;
@@ -301,10 +313,15 @@ export const Composer = memo(function Composer({
         return;
       }
     }
+    // A command has to start the message, so the quote waits for the next one
+    const lead = quote && (plugin || !command) ? quoteBlock(quote) : "";
     if (recipients.length && range?.all && onSendTo) {
       setSendingToSession(true);
       try {
-        const error = await onSendTo(recipients, text, att.items, body);
+        const error = await (lead
+          ? // The addresses stay in the message: after the quote, they do not lead it
+            onSendTo(recipients, lead + text.trim(), att.items, lead + (body === typed ? text.trim() : body))
+          : onSendTo(recipients, text, att.items, body));
         if (error) {
           setRecipientError(error);
           return;
@@ -315,7 +332,8 @@ export const Composer = memo(function Composer({
       } finally {
         setSendingToSession(false);
       }
-    } else onSend(body, att.items);
+    } else onSend(lead + body, att.items);
+    if (lead) setQuote(scope, null);
     updateText("");
     att.clear();
   };
@@ -348,6 +366,7 @@ export const Composer = memo(function Composer({
       )}
       <AttachBox
         att={att}
+        head={quote && !shellMode && <QuoteCard quote={quote} onRemove={() => setQuote(scope, null)} className="mx-2 mt-2" />}
         lead={
           shellMode ? (
             <button

@@ -27,12 +27,12 @@ static DIFF_SNAPSHOTS: LazyLock<single_flight::SingleFlight<(String, Diff)>> = L
 /// The Git pane and the pane header both read a session's git info on focus and on each change
 static GIT_INFOS: LazyLock<single_flight::SingleFlight<plyfold_worktree::remote::GitInfo>> = LazyLock::new(single_flight::SingleFlight::new);
 
-/// Counts the git changes made from the window (commit, push, pull…), so a git info read that starts after one
+/// Counts the git changes made from the window or a phone (commit, push, pull…), so a git info read that starts after one
 /// never joins a read that started before it
 static GIT_WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// Run a command that changes a checkout or its remote, then move GIT_WRITES on
-async fn git_write<T>(work: impl std::future::Future<Output = T>) -> T {
+pub(crate) async fn git_write<T>(work: impl std::future::Future<Output = T>) -> T {
     let out = work.await;
     GIT_WRITES.fetch_add(1, Ordering::SeqCst);
     out
@@ -129,10 +129,11 @@ pub(crate) struct MergeResult {
 
 #[tauri::command]
 pub(crate) async fn merge_session(state: State<'_, AppState>, id: String, comparison: Option<plyfold_store::ComparisonRecord>) -> CmdResult<MergeResult> {
-    git_write(merge(&state, id, comparison)).await
+    git_write(merge(&state, id, None, comparison)).await
 }
 
-async fn merge(state: &AppState, id: String, comparison: Option<plyfold_store::ComparisonRecord>) -> CmdResult<MergeResult> {
+/// `shown`: the target the person was asked about, where that was a while ago
+pub(crate) async fn merge(state: &AppState, id: String, shown: Option<String>, comparison: Option<plyfold_store::ComparisonRecord>) -> CmdResult<MergeResult> {
     if let Some(record) = &comparison {
         let session = state.engine.store().get_session(&id).map_err(err)?;
         if record.taken_session.as_deref() != Some(id.as_str()) || session.run_group.as_deref() != Some(record.run_group.as_str()) {
@@ -149,7 +150,7 @@ async fn merge(state: &AppState, id: String, comparison: Option<plyfold_store::C
         }
     }
     // Plugins' before_merge hooks may stop it
-    let target = state.engine.merge_checked(&id).await.map_err(err)?;
+    let target = state.engine.merge_checked(&id, shown.as_deref()).await.map_err(err)?;
     // Snapshot supplied by Compare before committing or cleaning up the candidate's worktree.
     let history_error = comparison.as_ref().and_then(|record| state.engine.store().save_comparison(record).err()).map(err);
     if let Some(record) = &comparison {
@@ -224,7 +225,7 @@ pub(crate) async fn git_pull(state: State<'_, AppState>, id: String) -> CmdResul
 /// Pull with rebase, then push (a branch both sides moved on). A conflict in a session's worktree is left in place
 #[tauri::command]
 pub(crate) async fn git_sync(state: State<'_, AppState>, id: String) -> CmdResult<plyfold_core::SyncOutcome> {
-    git_write(blocking(&state, move |e| e.git_sync(&id))).await
+    git_write(blocking(&state, move |e| e.git_sync(&id, None))).await
 }
 
 /// Abort the merge or rebase that stopped in the session's folder

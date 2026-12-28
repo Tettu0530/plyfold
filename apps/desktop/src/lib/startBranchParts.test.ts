@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { chosenBase, filterBranches } from "./startBranch";
+import { chosenBase, filterBranches } from "./startBranchParts";
 import type { StartBranches } from "./types";
 
 const branches: StartBranches = {

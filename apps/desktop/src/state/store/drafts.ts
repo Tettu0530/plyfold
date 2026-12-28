@@ -4,18 +4,23 @@ import type { ProfileSummary, SessionRecord } from "@/lib/types";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { profileInstruction, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
+import { ultraTitleOf } from "@/lib/ultraTitle";
 import { computerOf, markFor, plainOf } from "@/lib/computerMark";
 import type { Draft, GetState, SetState, State } from "./types";
 import { storeApi } from "./access";
+import { withoutLeaving } from "./settings";
 import { profilesOn } from "./links";
 import { addNotice, promptItem, type TranscriptItem } from "../transcript";
 import { isListed, isListedRecord, newView } from "./sessions";
-import { dropComposerDrafts } from "../composerDrafts";
+import { dropComposerDrafts, saveComposerDraft } from "../composerDrafts";
+import { forgetGithubStart } from "../githubStart";
 import { openTabs, swapTab } from "./tabs";
 import { paneOf, placeTab, tabsAt } from "../paneTabs";
 import { besideInViews } from "../viewTabs";
 import { applyStartingChoices, draftModelChoice, handoffPrompts, sendStartingPrompt } from "./starting";
-import { isDraft } from "../paneIds";
+import { isDraft, ultraPaneOf } from "../paneIds";
+import { indexWorkflows, mergeWorkflow } from "./reduce";
+import { withRun } from "./ultraRuns";
 import { shownTabs } from "../sessionLayouts";
 import { loadSession } from "./history";
 import { askTrust, mayUse } from "../repoTrust";
@@ -65,6 +70,12 @@ function startOn(pc: string | null): Pick<Draft, "profile" | "repo"> {
   };
 }
 
+/** The session's screen is its own again: the Ultra Workflow it was started for has its tab, or could not be asked for */
+function withoutStartingUltra(s: State, session: string): Pick<State, "sessions"> {
+  const view = s.sessions[session];
+  return { sessions: view ? { ...s.sessions, [session]: { ...view, startingUltra: undefined } } : s.sessions };
+}
+
 export const draftActions = (set: SetState, get: GetState) =>
   ({
     drafts: {},
@@ -108,12 +119,13 @@ export const draftActions = (set: SetState, get: GetState) =>
             const drafts = { ...s.drafts };
             delete drafts[id];
             dropComposerDrafts([id]);
+            forgetGithubStart(id);
             return { sessions, drafts, ...swapTab(s, id, rec.id) };
           });
           if (placed.length > 0) {
             const last = placed[placed.length - 1];
             const slot = paneOf(get(), last);
-            if (slot !== undefined) get().splitPane(slot, "right", rec.id, `session:${rec.id}`);
+            if (slot !== undefined) withoutLeaving(set, get, () => get().splitPane(slot, "right", rec.id, `session:${rec.id}`));
             else {
               // The user went on to another view: the candidates still gather in theirs
               const viewTabs = besideInViews(get().viewTabs, last, rec.id);
@@ -194,17 +206,36 @@ export const draftActions = (set: SetState, get: GetState) =>
 
     updateDraft: (id, patch) => set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : s)),
 
-    startUltraDraft: async (id, request) => {
+    startUltraDraft: async (id, request, form, attachments = []) => {
+      get().updateDraft(id, { startingUltra: attachments.length ? { ...request, attached: attachments } : request, ultraForm: form });
       // Titled by the goal's first line, as a first prompt would title it
-      const session = await get().startDraft(id, "", [], [], request.title ?? request.goal.trim().split("\n")[0].slice(0, 40));
-      if (!session) return;
+      const session = await get().startDraft(id, "", [], [], ultraTitleOf(request));
+      if (!session) {
+        get().updateDraft(id, { startingUltra: undefined });
+        return;
+      }
       try {
-        await api.requestUltraWorkflow(session, request);
+        const workflow = await api.requestUltraWorkflow(
+          session,
+          request,
+          attachments.map((a) => a.wire),
+        );
+        // The workflow's own tab takes the place of its session's, which has nothing to show yet
+        set((s) => ({
+          ...swapTab(s, session, ultraPaneOf(session, workflow.id)),
+          ...withoutStartingUltra(s, session),
+          workflows: { ...s.workflows, [workflow.id]: mergeWorkflow(s.workflows[workflow.id], workflow) },
+          workflowsBySession: indexWorkflows(s.workflowsBySession, [workflow]),
+          ultraRuns: withRun(s.ultraRuns, workflow, true),
+        }));
       } catch (e) {
-        // The session is there: say why nothing waits for approval, where the person now looks
+        // The session is there: say why nothing runs, where the person now looks, with the goal ready to send again
+        saveComposerDraft(session, { text: request.goal, recipients: [], attachments });
         set((s) => {
           const view = s.sessions[session];
-          return view ? { sessions: { ...s.sessions, [session]: { ...view, transcript: addNotice(view.transcript, String(e), "error") } } } : s;
+          return view
+            ? { sessions: { ...s.sessions, [session]: { ...view, startingUltra: undefined, transcript: addNotice(view.transcript, String(e), "error") } } }
+            : s;
         });
       }
     },
@@ -248,7 +279,7 @@ export const draftActions = (set: SetState, get: GetState) =>
           const cur = s.sessions[record.id] ?? { ...newView(record), historyLoaded: true };
           return {
             ...swapTab(s, id, record.id),
-            sessions: { ...s.sessions, [record.id]: { ...cur, sendingFirstPrompt: true, startingPrompt } },
+            sessions: { ...s.sessions, [record.id]: { ...cur, sendingFirstPrompt: true, startingPrompt, startingUltra: s.drafts[id]?.startingUltra } },
           };
         });
       };
@@ -294,6 +325,7 @@ export const draftActions = (set: SetState, get: GetState) =>
           const drafts = { ...s.drafts };
           delete drafts[id];
           dropComposerDrafts([id]);
+          forgetGithubStart(id);
           // The view may already be there from SessionCreated, made before the workspace was set: keep it, with this record
           const cur = s.sessions[rec.id];
           const sessions = { ...s.sessions, [rec.id]: cur ? { ...cur, record: rec } : { ...newView(rec), historyLoaded: true } };
@@ -310,8 +342,16 @@ export const draftActions = (set: SetState, get: GetState) =>
             // Preserve the draft and allow a retry if workspace setup or startup failed.
             return {
               ...swapTab(s, session, id),
-              sessions: { ...s.sessions, [session]: { ...view, sendingFirstPrompt: false, startingPrompt: undefined } },
-              drafts: { ...s.drafts, [id]: { ...d, busy: false, error: String(e), retryInput: { text: prompt, attachments, recipients } } },
+              sessions: { ...s.sessions, [session]: { ...view, sendingFirstPrompt: false, startingPrompt: undefined, startingUltra: undefined } },
+              drafts: {
+                ...s.drafts,
+                [id]: {
+                  ...d,
+                  busy: false,
+                  error: String(e),
+                  retryInput: { text: d.startingUltra?.goal ?? prompt, attachments: d.startingUltra?.attached ?? attachments, recipients },
+                },
+              },
             };
           });
         }
@@ -353,6 +393,7 @@ export const draftActions = (set: SetState, get: GetState) =>
           const drafts = { ...s.drafts };
           delete drafts[draftId];
           dropComposerDrafts([draftId]);
+          forgetGithubStart(draftId);
           return { drafts, sessions: { ...s.sessions, [rec.id]: { ...cur, record: rec, historyLoaded: false } } };
         });
         if (createdId) await loadSession(rec.id);

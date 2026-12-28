@@ -3,34 +3,45 @@
 
 import { useProfilesOf } from "@/state/store/links";
 import { ChevronDown, RefreshCw, ScanSearch, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { Select as SelectPrimitive } from "radix-ui";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
+import type { Attached } from "@/lib/attachments";
+import type { Category } from "@/lib/types";
+import { useHeldSelector } from "@/lib/visibility";
 import { useStore } from "@/state/store";
 import { ProfileOption, ProviderLogo, profileTitle } from "../icons";
 import { Composer } from "./Composer";
 import { Transcript } from "./Transcript";
 
 const OFF = "__off__";
+const EMPTY: never[] = [];
 
 export function ReviewBody({ mainId, embedded = false }: { mainId: string; embedded?: boolean }) {
   const t = useT();
   const reviewer = useStore((s) => s.sessions[mainId]?.record.reviewer ?? null);
   const records = useStore((s) => s.records);
   const review = useMemo(() => Object.values(records).find((r) => r.review && !r.chat && r.side_of === mainId), [mainId, records]);
-  const view = useStore((s) => (review ? s.sessions[review.id] : undefined));
-  const queue = useStore((s) => (view ? s.queues[view.record.id] : undefined));
+  const reviewId = review?.id ?? "";
+  const view = useStore(useHeldSelector((s) => (reviewId ? s.sessions[reviewId] : undefined)));
+  const queue = useStore((s) => (reviewId ? s.queues[reviewId] : undefined));
   const profiles = useProfilesOf(mainId);
   const profile = profiles.find((p) => p.name === reviewer);
-  const { submitPrompt, cancel, setCategory, unqueue, sendQueuedNow, insertIntoComposer } = useStore.getState();
+  const { submitPrompt, cancel, setCategory, unqueue, sendQueuedNow, insertIntoComposer, replyTo } = useStore.getState();
   const [error, setError] = useState<string | null>(null);
   const r = view?.record;
+  const rawItems = view?.transcript.items;
   // The prompts that carry the diff are long; the answers are what matters here
-  const items = view?.transcript.items.filter((i) => !(i.kind === "user" && i.text.includes("~~~~diff"))) ?? [];
+  const items = useMemo(() => rawItems?.filter((i) => !(i.kind === "user" && i.text.includes("~~~~diff"))) ?? EMPTY, [rawItems]);
+  const onSend = useCallback((text: string, attachments: Attached[]) => submitPrompt(reviewId, text, attachments), [reviewId, submitPrompt]);
+  const onStop = useCallback(() => void cancel(reviewId), [reviewId, cancel]);
+  const onUnqueue = useCallback((k: string) => unqueue(reviewId, k), [reviewId, unqueue]);
+  const onSendQueued = useCallback((key: string) => sendQueuedNow(reviewId, key), [reviewId, sendQueuedNow]);
+  const onSet = useCallback((c: Category, v: string) => void setCategory(reviewId, c, v), [reviewId, setCategory]);
 
   // A finding goes to the reviewed session as a follow-up
   const sendBack = (review: string) => {
@@ -142,8 +153,9 @@ export function ReviewBody({ mainId, embedded = false }: { mainId: string; embed
             streaming={r.status === "working"}
             busy={view.transcript.inTurn}
             compact
-            commands={view.info?.commands ?? []}
+            commands={view.info?.commands ?? EMPTY}
             base={r.worktree_path ?? r.repo_path ?? undefined}
+            onReply={(text) => replyTo(r.id, text)}
             onQuote={{ label: t("side.quote"), run: (text) => insertIntoComposer(mainId, text) }}
             onSendBack={{ label: t("side.sendBack"), run: sendBack }}
           />
@@ -154,15 +166,15 @@ export function ReviewBody({ mainId, embedded = false }: { mainId: string; embed
             disabled={r.status === "starting"}
             busy={view.transcript.inTurn}
             placeholder={t("side.reviewPlaceholder")}
-            onSend={(text, attachments) => submitPrompt(r.id, text, attachments)}
-            queue={queue ?? []}
-            onUnqueue={(k) => unqueue(r.id, k)}
-            onSendQueued={(key) => sendQueuedNow(r.id, key)}
-            onStop={() => void cancel(r.id)}
+            onSend={onSend}
+            queue={queue ?? EMPTY}
+            onUnqueue={onUnqueue}
+            onSendQueued={onSendQueued}
+            onStop={onStop}
             root={r.worktree_path ?? r.repo_path}
-            commands={view.info?.commands ?? []}
+            commands={view.info?.commands ?? EMPTY}
             noPickers
-            onSet={(c, v) => void setCategory(r.id, c, v)}
+            onSet={onSet}
           />
         </>
       )}

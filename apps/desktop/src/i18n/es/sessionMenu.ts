@@ -4,6 +4,7 @@ import type { sessionMenu as source } from "../ja/sessionMenu";
 export const sessionMenu: Record<keyof typeof source, string> = {
   openInNewView: "Abrir en una vista nueva",
   rename: "Renombrar",
+  openConversation: "Abrir la conversación",
   stop: "Detener",
   fork: "Bifurcar…",
   forkTitle: "Bifurcar “{title}”",

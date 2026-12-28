@@ -4,9 +4,10 @@
 import { listen } from "@tauri-apps/api/event";
 import { useMemo } from "react";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 
 import { api } from "@/lib/api";
-import { t } from "@/i18n";
+import { t, useT } from "@/i18n";
 import { notify } from "@/lib/notify";
 import { computerOf } from "@/lib/computerMark";
 import { useStore } from "../store";
@@ -45,6 +46,24 @@ interface Links {
 
 export const useLinks = create<Links>(() => ({ computers: [], connected: {}, states: {}, profiles: {}, usage: {}, waiting: [], outcomes: [] }));
 
+/** `away`: it does not answer. `version`: the two are not the same */
+export type LinkStanding = "connected" | "waiting" | "version" | "away";
+
+/** How the link with a computer is, and that in words */
+export function useLinkStanding(pc: string | undefined): { at: LinkStanding; text: string } {
+  const t = useT();
+  const connected = useLinks((l) => !!pc && !!l.connected[pc]);
+  const state = useLinks((l) => (pc ? l.states[pc] : undefined));
+  if (connected) return { at: "connected", text: t("remote.pcConnected") };
+  if (state === "waiting") return { at: "waiting", text: t("remote.pcWaitingThere") };
+  if (typeof state === "object")
+    return { at: "version", text: t(state.version.update_here ? "remote.pcUpdateHere" : "remote.pcUpdateThere", { version: state.version.theirs || "—" }) };
+  return { at: "away", text: t("remote.pcNotConnected") };
+}
+
+/** What a device is called: a computer goes by the name it has in the sidebar */
+export const useDeviceName = (d: { id: string; name: string }) => useLinks((l) => l.computers.find((c) => c.device === d.id)?.name ?? d.name);
+
 const NONE: ProfileSummary[] = [];
 
 /** The profiles on the computer that `of` (a session, a path, a profile) is on */
@@ -59,7 +78,7 @@ export function useProfilesOf(of: string | null | undefined): ProfileSummary[] {
  * the linked computers that answer */
 export function useProfilesToAsk(of: string | null | undefined): ProfileSummary[] {
   const own = useProfilesOf(of);
-  const { computers, connected, profiles } = useLinks();
+  const { computers, connected, profiles } = useLinks(useShallow((l) => ({ computers: l.computers, connected: l.connected, profiles: l.profiles })));
   const here = computerOf(of) === null;
   return useMemo(
     () => (here && computers.length ? [...own, ...computers.flatMap((c) => (connected[c.id] ? (profiles[c.id] ?? NONE) : NONE))] : own),
@@ -132,6 +151,7 @@ async function refresh(pc: string) {
       return { sessions, mail, resumes: { ...kept, ...Object.fromEntries(resumes) } };
     });
     forgetSessions(gone);
+    void storeApi.getState().loadUltraRuns(pc);
     useLinks.setState((l) => ({ connected: { ...l.connected, [pc]: true }, profiles: { ...l.profiles, [pc]: profiles } }));
     remember();
     for (const id of visibleSessions(storeApi.getState()))
@@ -212,6 +232,8 @@ export async function followLinks() {
     }),
     listen("links", () => void reloadLinks().catch(console.error)),
     listen("devices", () => void readWaiting().catch(console.error)),
+    // A phone committed, pushed or merged here
+    listen("git", () => useStore.getState().bumpDiff()),
   ]);
   void readWaiting().catch(console.error);
   await api.linkFollow();

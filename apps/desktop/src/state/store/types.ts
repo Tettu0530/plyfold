@@ -19,8 +19,10 @@ import type {
   WorkflowRecord,
   PendingMail,
   QueuedTask,
+  UltraRun,
 } from "@/lib/types";
 import type { Attached } from "@/lib/attachments";
+import type { UltraForm } from "@/components/pane/ultraForm";
 import type { SessionRecipient } from "@/lib/sessionAddress";
 import type { ArtifactEvent } from "@/lib/api";
 import type { Transcript, PendingPermission, TranscriptItem } from "../transcript";
@@ -31,6 +33,9 @@ import type { ViewTab } from "../viewTabs";
 import type { RecentFile } from "../recentFiles";
 import type { Edge, LayoutNode } from "../layout";
 import type { InfoCache } from "../infoCache";
+
+/** An Ultra Workflow being asked for, with the files that go with its goal */
+export type StartingUltra = UltraRequest & { attached?: Attached[] };
 
 export interface BackgroundNotice {
   sessionId: string;
@@ -73,6 +78,8 @@ export interface SessionView {
   sendingFirstPrompt?: boolean;
   /** The first prompt, shown while the agent starts, until the engine has recorded it */
   startingPrompt?: TranscriptItem;
+  /** The Ultra Workflow this session is started for: its screen shows until the request is recorded */
+  startingUltra?: StartingUltra;
   /** A stopped session is being reopened to take a prompt */
   reopening?: boolean;
   /** model / effort / mode chosen while the agent wasn't running (applied right after the next start) */
@@ -103,6 +110,10 @@ export interface Draft {
   retryInput?: { text: string; attachments: Attached[]; recipients?: SessionRecipient[] };
   /** The first prompt, shown in place of the draft while the session starts */
   startingPrompt?: TranscriptItem;
+  /** The same for an Ultra Workflow, whose screen shows instead of a conversation */
+  startingUltra?: StartingUltra;
+  /** What was filled in for an Ultra Workflow that could not start, to try again */
+  ultraForm?: UltraForm;
   busy: boolean;
   error: string | null;
 }
@@ -193,7 +204,8 @@ export interface State extends PaneTabs {
    * Open a session the way the sidebar does: as a tab of the active pane, or where it is open already, in this view or
    * another. An empty pane that was split off takes it from another view
    */
-  switchToSession: (id: string) => Promise<void>;
+  /** `itself`: its conversation, also when an Ultra Workflow is listed in its place */
+  switchToSession: (id: string, itself?: boolean) => Promise<void>;
   /** Put a session, with its companion tabs, in a view of its own */
   openInNewView: (id: string) => Promise<void>;
   /** The views open as tabs in the title bar (see state/viewTabs.ts); the one with `view: null` is on screen */
@@ -300,8 +312,8 @@ export interface State extends PaneTabs {
   /** Start a draft as a real session (swapped in place in the same pane) */
   /** Start the draft's session (with a first prompt, if any); the new session's id, or null when it did not start */
   startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[], title?: string) => Promise<string | null>;
-  /** Start the draft's session without a prompt and ask it for an Ultra Workflow (the approval card follows) */
-  startUltraDraft: (id: string, request: UltraRequest) => Promise<void>;
+  /** Start the draft's session without a prompt and ask it for an Ultra Workflow, whose tab takes the draft's place */
+  startUltraDraft: (id: string, request: UltraRequest, form: UltraForm, attachments?: Attached[]) => Promise<void>;
   closePane: (pane: number) => void;
   /** Diff screen. With `file`, that file's diff is shown in it */
   openDiff: (id: string, scope?: "working" | "session" | "git", file?: string) => void;
@@ -321,6 +333,8 @@ export interface State extends PaneTabs {
   openTerminal: (id: string, anchor?: string) => void;
   /** The comparison a session belongs to, as a pane beside it (it grows out of that session's compare button) */
   openCompare: (group: string, from: string) => void;
+  /** An Ultra Workflow's own tab */
+  openUltra: (sessionId: string, workflowId: string) => void;
   /** Start one session per chosen profile, each in a worktree of its own, with the same prompt, side by side */
   startCompare: (draftId: string, prompt: string, attachments?: Attached[]) => Promise<void>;
   /** Run a finished session's first instruction again with another profile (and model) in a new worktree, side by side with it */
@@ -332,10 +346,13 @@ export interface State extends PaneTabs {
   refreshComparisonHistory: () => void;
   /** Profiles screen (kept mounted during the close animation, like the diff screen) */
   profilesView: { closing: boolean } | null;
-  /** `section`: the settings section to show on opening (else the one shown last) */
-  settingsView: { closing: boolean; section?: string; repo?: string } | null;
-  /** Plugins screen. Profiles, Settings and Plugins cover the same area, so opening one closes the others */
+  settingsView: { closing: boolean } | null;
+  /** Plugins screen. It covers the same area as the other screens, so opening one closes the others */
   pluginsView: boolean;
+  /** Repositories screen, and the repository whose settings it shows (null: what goes for all of them) */
+  reposView: { repo: string | null } | null;
+  /** Plyfold Remote's screen */
+  remoteView: boolean;
   /** Per-profile config options from the last session (used by drafts) */
   infoCache: InfoCache;
   effort: EffortPreferences;
@@ -344,18 +361,19 @@ export interface State extends PaneTabs {
   backgroundNotices: BackgroundNotice[];
   readAttention: Record<string, { status: SessionRecord["status"]; at: number }>;
   markNotificationsRead: (targets: NotificationReadTarget[]) => void;
-  /** `repo`: the repository whose settings to show, in the "repos" section */
-  openSettings: (section?: string, repo?: string) => void;
-  closeSettings: () => void;
+  openSettings: () => void;
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
   reloadSessions: () => Promise<void>;
   /** Move a session working in a folder directly to another folder (/cd); the error, if any */
   changeFolder: (id: string, path: string) => Promise<string | null>;
   openProfiles: () => void;
-  closeProfiles: () => void;
   openPlugins: () => void;
-  closePlugins: () => void;
+  /** `repo`: the path of the repository whose settings to show */
+  openRepos: (repo?: string) => void;
+  openRemote: () => void;
+  /** To the panes, from whichever screen is open. Opening something in a pane goes there too */
+  goHome: () => void;
   refreshProfiles: () => Promise<void>;
   focusPane: (pane: number) => void;
   setSearchOpen: (open: boolean) => void;
@@ -392,9 +410,11 @@ export interface State extends PaneTabs {
   refreshProfileOptions: (profile: string) => void;
   /** Open the side chat and put a quote of an answer in its input, ready for a question about it */
   askSideChat: (mainId: string, answer: string) => Promise<void>;
-  /** The answer the next side-chat question is about, by side chat session id */
-  sideQuotes: Record<string, string>;
-  setSideQuote: (sideId: string, text: string | null) => void;
+  /** What the next message of a session replies to (in a side chat, the answer the question is about), by session id */
+  quotes: Record<string, string>;
+  setQuote: (id: string, text: string | null) => void;
+  /** Quote a message, or a part of it, in the session's input */
+  replyTo: (id: string, text: string) => void;
   /** Hide the side chat while keeping its conversation */
   closeSideChat: (mainId: string) => Promise<void>;
   /** Clear the side conversation and fork again from the main conversation */
@@ -448,6 +468,11 @@ export interface State extends PaneTabs {
   failedWorkflows: Record<string, number>;
   dismissFailedWorkflow: (id: string) => void;
   loadWorkflows: (sessionId: string) => Promise<void>;
+  /** Every Ultra Workflow by id, as the sidebar lists it (see ultraRuns.ts) */
+  ultraRuns: Record<string, UltraRun>;
+  /** Read them again, from this computer or a linked one */
+  loadUltraRuns: (pc?: string | null) => Promise<void>;
+  renameUltra: (run: UltraRun, title: string) => Promise<void>;
   reopen: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Stop the agent (the log and worktree remain) */

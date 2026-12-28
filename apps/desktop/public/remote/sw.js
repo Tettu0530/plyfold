@@ -2,7 +2,8 @@
 // the page for when the computer it is from is asleep: the others can still be reached then
 const PAGE = "plyfold-page";
 const COUNTS = "plyfold-counts";
-const ANSWER_MS = 3000;
+/** Longer than this and it opens as it last was: an app does not start with a blank screen */
+const ANSWER_MS = 1000;
 
 /** The computer this registration is for. Empty: the one the page is from */
 const scope = new URL(self.registration.scope).pathname;
@@ -30,17 +31,34 @@ async function kept(request) {
   return answer;
 }
 
-/** From the computer, or as it last was when nothing comes back. A sleeping computer does not refuse, it is silent */
+/** The files a page names */
+const named = (text) => [...text.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(([, path]) => new URL(path, self.location.origin).href);
+
+/** Drop what the version before used. `now`: the page that is opened */
+async function tidy(cache, now) {
+  const wanted = new Set(named(now));
+  for (const old of await cache.keys()) if (built(new URL(old.url)) && !wanted.has(old.url)) await cache.delete(old);
+}
+
+/** From the computer, or as it last was when nothing comes back in time. A sleeping computer does not refuse, it is silent */
 async function fresh(request, url) {
   const cache = await caches.open(PAGE);
   const page = url.pathname;
+  /** The page as it last was is on the screen */
+  let gave = false;
   const asked = fetch(request).then(async (answer) => {
     // Tailscale answers for a computer whose Plyfold is not running
     if (!answer.ok) throw new Error(String(answer.status));
-    const text = page === "/" ? await answer.clone().text() : null;
-    const before = text === null ? null : await (await cache.match(page, { ignoreVary: true }))?.text();
-    // A new version: the files of the one before are no longer asked for
-    if (before && before !== text) for (const old of await cache.keys()) if (built(new URL(old.url))) await cache.delete(old);
+    if (page === "/") {
+      const text = await answer.clone().text();
+      const before = await (await cache.match(page, { ignoreVary: true }))?.text();
+      if (before && before !== text) {
+        // A new version. While the one before is on the screen it still loads its own files, so both are kept, and the
+        // new one has to be whole before it is what opens next
+        if (gave) await Promise.all(named(text).map((file) => kept(new Request(file))));
+        else await tidy(cache, text);
+      }
+    }
     await cache.put(page, answer.clone());
     return answer;
   });
@@ -48,7 +66,11 @@ async function fresh(request, url) {
   try {
     return await Promise.race([asked, late]);
   } catch {
-    return (await cache.match(page, { ignoreVary: true })) ?? asked;
+    const last = await cache.match(page, { ignoreVary: true });
+    if (!last) return asked;
+    gave = true;
+    asked.catch(() => {});
+    return last;
   }
 }
 

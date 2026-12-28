@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elapsedShare } from "./QuotaSection";
+import { elapsedShare } from "./quotaParts";
 
 const w = (minutes: number | null, resets_at: number | null) => ({ minutes, resets_at, used_percent: 10, name: null });
 

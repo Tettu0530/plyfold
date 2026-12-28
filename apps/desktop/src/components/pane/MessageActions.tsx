@@ -12,14 +12,17 @@ import {
   MessageCircleQuestionMark,
   MessagesSquare,
   Pencil,
+  Reply,
   RotateCcw,
   SendHorizontal,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { POPOVER_FIT, Popover, PopoverContent, PopoverList, PopoverTrigger } from "@/components/ui/popover";
 import { Keys } from "../Keys";
 import { isSendKey, sendKeys } from "@/lib/keys";
+import { quotable } from "@/lib/quote";
+import { cn } from "@/lib/utils";
 import { COMPARE_MAX, useStore } from "@/state/store";
 import { useT } from "@/i18n";
 import { ProfileOption } from "../icons";
@@ -30,6 +33,16 @@ export function QuoteButton({ text, label, onQuote }: { text: string; label: str
   return (
     <button type="button" aria-label={label} title={label} onClick={() => onQuote(text)} className={ICON_BUTTON}>
       <ArrowLeftToLine className="size-3.5" aria-hidden />
+    </button>
+  );
+}
+
+/** Quote this message in the session's own input */
+export function ReplyButton({ text, onReply }: { text: string; onReply: (text: string) => void }) {
+  const t = useT();
+  return (
+    <button type="button" aria-label={t("message.reply")} title={t("message.reply")} onClick={() => onReply(quotable(text))} className={ICON_BUTTON}>
+      <Reply className="size-3.5" aria-hidden />
     </button>
   );
 }
@@ -148,9 +161,9 @@ export function ForkButton({
           <GitFork className="size-3.5" aria-hidden />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" inset="compact" className="flex w-72 flex-col gap-2">
+      <PopoverContent align="start" inset="compact" className={cn(POPOVER_FIT, "w-72 gap-2")}>
         <p className="px-2 pt-1 text-xs text-muted-foreground">{t("message.forkHint")}</p>
-        <div role="group" aria-label={t("message.forkProfiles")} className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
+        <PopoverList role="group" aria-label={t("message.forkProfiles")} className="flex max-h-48 flex-col gap-0.5">
           {profiles.map((p) => {
             const picked = picks.includes(p.name);
             const full = !picked && compare && picks.length >= COMPARE_MAX;
@@ -162,7 +175,7 @@ export function ForkButton({
                 aria-checked={picked}
                 disabled={full}
                 onClick={() => toggle(p.name)}
-                className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent disabled:pointer-events-none disabled:opacity-40"
+                className="flex h-7 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left hover:bg-accent disabled:pointer-events-none disabled:opacity-40"
               >
                 <span className="flex size-3.5 shrink-0 items-center justify-center">{picked && <Check className="size-3.5" aria-hidden />}</span>
                 <ProfileOption profile={p} className="grow" />
@@ -170,7 +183,7 @@ export function ForkButton({
               </button>
             );
           })}
-        </div>
+        </PopoverList>
         {compare && <p className="px-2 text-xs text-muted-foreground">{t("message.forkProfilesHint")}</p>}
         <textarea
           aria-label={t("message.forkPrompt")}
@@ -184,13 +197,13 @@ export function ForkButton({
               start();
             }
           }}
-          className="resize-none rounded-md border border-input bg-transparent px-2 py-1.5 leading-relaxed outline-none placeholder:text-muted-foreground focus:border-ring"
+          className="shrink-0 resize-none rounded-md border border-input bg-transparent px-2 py-1.5 leading-relaxed outline-none placeholder:text-muted-foreground focus:border-ring"
         />
         <button
           type="button"
           disabled={!ready}
           onClick={start}
-          className="flex h-7 items-center justify-center gap-1.5 rounded-md bg-primary px-2 text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+          className="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-2 text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
         >
           <GitFork className="size-3.5" aria-hidden />
           {comparing ? t("message.forkCompare") : t("message.forkStart")}
@@ -205,18 +218,21 @@ export function UserActions({
   busy,
   onEdit,
   onResend,
+  onReply,
   rewind,
 }: {
   text: string;
   busy: boolean;
   onEdit: () => void;
   onResend: () => void;
+  onReply?: (text: string) => void;
   rewind?: RewindOptions;
 }) {
   const t = useT();
   return (
     <ActionRow align="end">
       <CopyButton text={text} />
+      {onReply && <ReplyButton text={text} onReply={onReply} />}
       {rewind && <RewindButton busy={busy} {...rewind} />}
       <button type="button" aria-label={t("message.editAndSend")} title={t("message.editAndSendHint")} disabled={busy} onClick={onEdit} className={ICON_BUTTON}>
         <Pencil className="size-3.5" aria-hidden />

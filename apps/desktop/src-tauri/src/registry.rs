@@ -119,6 +119,14 @@ fn cache_path(state_dir: &Path) -> PathBuf {
     state_dir.join("registry.json")
 }
 
+/// The entries that can be used: an id names files here, and one of Plyfold's own agents is only what stands for it
+fn parse(bytes: &[u8]) -> Result<Registry, String> {
+    let mut reg: Registry = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let own = plyfold_profile::builtin_agents();
+    reg.agents.retain(|e| safe_id(&e.id) && (!own.contains_key(&e.id) || BUILT_IN.iter().any(|(id, _)| *id == e.id)));
+    Ok(reg)
+}
+
 /// The registry, fresh when the network allows, else the copy from the last time
 fn load(state_dir: &Path) -> Result<Registry, String> {
     let cache = cache_path(state_dir);
@@ -126,7 +134,7 @@ fn load(state_dir: &Path) -> Result<Registry, String> {
         Ok(b) => (b, true),
         Err(e) => (std::fs::read(&cache).map_err(|_| e)?, false),
     };
-    let reg: Registry = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let reg = parse(&bytes)?;
     if fresh {
         let _ = std::fs::write(&cache, &bytes);
     }
@@ -783,6 +791,14 @@ mod tests {
         let d = definition(&f).unwrap();
         assert_eq!((d.command.as_str(), d.args.clone()), ("uvx", vec!["fast-agent-acp==0.10.1".into(), "-x".into()]));
         assert_eq!(d.env.get("FAST_AGENT_MODEL").map(String::as_str), Some("m"));
+    }
+
+    #[test]
+    fn an_entry_that_would_reach_elsewhere_or_take_a_built_in_agents_place_is_left_out() {
+        let entry = |id: &str| serde_json::json!({ "id": id, "name": id, "version": "1", "distribution": { "npx": { "package": "x@1" } } });
+        let agents = ["../../x", "a/b", "", "claude", "codex", "claude-acp", "opencode", "qwen-code"].map(entry);
+        let reg = parse(serde_json::json!({ "agents": agents }).to_string().as_bytes()).unwrap();
+        assert_eq!(reg.agents.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["claude-acp", "opencode", "qwen-code"]);
     }
 
     #[test]

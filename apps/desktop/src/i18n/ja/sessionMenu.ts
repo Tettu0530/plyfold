@@ -2,6 +2,7 @@
 export const sessionMenu = {
   openInNewView: "新しいビューで開く",
   rename: "名前を変える",
+  openConversation: "会話を開く",
   stop: "停止",
   fork: "フォーク…",
   forkTitle: "「{title}」をフォーク",

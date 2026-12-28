@@ -13,7 +13,7 @@ import { CAN_LAZY, DEFAULT_HEIGHT, LazyContext } from "./transcriptLazy";
 import { SentAt, TimeDivider } from "./TranscriptTime";
 import { loadPromptImage } from "../ImagePreview";
 import { SentAttachments } from "./Attachments";
-import { ActionRow, AskSideButton, CopyButton, EditBox, ForkButton, QuoteButton, SendBackButton, UserActions } from "./MessageActions";
+import { ActionRow, AskSideButton, CopyButton, EditBox, ForkButton, QuoteButton, ReplyButton, SendBackButton, UserActions } from "./MessageActions";
 import { SessionReceived, UserPrompt } from "./transcriptMessages";
 import { DelegateCall } from "./DelegatedSession";
 import { WorkflowCall } from "./WorkflowCard";
@@ -101,6 +101,10 @@ interface SegmentProps {
   ownProfile?: string;
   canCompareForks: boolean;
   onResend?: (text: string, attachments: Attached[]) => void;
+  /** Quote a message in this session's own input */
+  onReply?: (text: string) => void;
+  /** Go to where the quote at the start of a message was taken from. False when it is not in this conversation */
+  toQuoted: (quote: string, itemIndex: number) => boolean;
   onQuote?: { label: string; run: (text: string) => void };
   onSendBack?: { label: string; run: (text: string) => void };
 }
@@ -140,6 +144,8 @@ export const Segment = memo(
     ownProfile,
     canCompareForks,
     onResend,
+    onReply,
+    toQuoted,
     onQuote,
     onSendBack,
   }: SegmentProps) {
@@ -236,6 +242,7 @@ export const Segment = memo(
                               active={finding ? occurrenceIn(b.itemIndex) : null}
                               expanded={promptExpanded}
                               setExpanded={setPromptExpanded}
+                              toQuoted={(quote) => toQuoted(quote, b.itemIndex)}
                             />
                           </div>
                         )}
@@ -243,6 +250,7 @@ export const Segment = memo(
                           <UserActions
                             text={b.text}
                             busy={busy}
+                            onReply={b.text ? onReply : undefined}
                             onEdit={() => setEditing(b.itemIndex)}
                             onResend={() => void resend(b.text)}
                             rewind={
@@ -273,6 +281,7 @@ export const Segment = memo(
                 const actions = (
                   <ActionRow align="start">
                     <CopyButton text={b.text} />
+                    {onReply && <ReplyButton text={b.text} onReply={onReply} />}
                     {canAsk && sessionId && (
                       <AskSideButton text={b.text} label={tr("side.ask")} onAsk={(text) => void useStore.getState().askSideChat(sessionId, text)} />
                     )}
@@ -291,13 +300,15 @@ export const Segment = memo(
                 const st = statsOf.get(i);
                 return (
                   <div key={b.itemIndex} data-find-item={b.itemIndex} className="group flex flex-col gap-0.5">
-                    <Markdown
-                      text={b.text}
-                      streaming={streaming && b.itemIndex === lastItem}
-                      base={base}
-                      needle={finding ? find.query : undefined}
-                      activeOccurrence={occurrenceIn(b.itemIndex)}
-                    />
+                    <div data-said className="min-w-0">
+                      <Markdown
+                        text={b.text}
+                        streaming={streaming && b.itemIndex === lastItem}
+                        base={base}
+                        needle={finding ? find.query : undefined}
+                        activeOccurrence={occurrenceIn(b.itemIndex)}
+                      />
+                    </div>
                     {finalAnswers.has(i) &&
                       (st && showStats(st) ? (
                         <TurnStatsRow

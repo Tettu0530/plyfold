@@ -6,6 +6,7 @@ import type { ArtifactPage, FilePage, GetState, SessionSidePanel, SetState, Stat
 import {
   ARTIFACT_LIBRARY_PANE,
   comparePaneOf,
+  ultraPaneOf,
   diffPaneOf,
   filePaneOf,
   gitPaneOf,
@@ -20,11 +21,12 @@ import {
 } from "../paneIds";
 import { paneOf, tabsAt } from "../paneTabs";
 import { putAway, viewWith } from "../viewTabs";
-import { openTabs, swapTab } from "./tabs";
+import { markTabRead, openTabs, swapTab } from "./tabs";
 import { canonicalSubagentId } from "../transcript";
 import { leaves } from "../layout";
 import { shownTabs } from "../sessionLayouts";
 import { loadSession } from "./history";
+import { standsForUltra } from "./ultraRuns";
 
 function readRecentFiles(): RecentFile[] {
   try {
@@ -149,6 +151,15 @@ export const pageActions = (set: SetState, get: GetState) =>
       const beside = paneOf(s, from) ?? s.focusedPane;
       const slot = get().splitPane(beside, "right", null);
       void get().openInPane(pane, slot, `compare:${group}`);
+    },
+
+    openUltra: (sessionId, workflowId) => {
+      const pane = ultraPaneOf(sessionId, workflowId);
+      const s = get();
+      // Shown already, here or in another view: go there. Else a tab next to the session that asked, when it is on screen
+      const known = paneOf(s, pane) !== undefined || !!viewWith(s.viewTabs, pane);
+      void s.openInPane(pane, known ? undefined : paneOf(s, sessionId));
+      if (standsForUltra(s.ultraRuns, sessionId)) markTabRead(get(), sessionId);
     },
 
     openSidePanel: (sessionId, panel) => {

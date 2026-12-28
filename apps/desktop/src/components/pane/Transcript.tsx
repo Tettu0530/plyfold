@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronUp, X } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, Reply, X } from "lucide-react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
 import { useT } from "@/i18n";
@@ -7,6 +7,7 @@ import { money } from "@/lib/format";
 import { isImeKey } from "@/lib/keys";
 import { useReducedMotion } from "@/lib/reducedMotion";
 import type { SessionDetails, SlashCommand } from "@/lib/types";
+import { findQuoted } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 import { findMatches, MIN_QUERY } from "@/state/find";
 import { lastConversationItemIndex, type TranscriptItem, type TurnChanges } from "@/state/transcript";
@@ -15,12 +16,17 @@ import { Working, workingLabel } from "./MessageActions";
 import { WindowToolText } from "./ToolCall";
 import { ToolText } from "./ToolCalls";
 import { type State, useStore } from "@/state/store";
-import { useHeldSelector } from "@/lib/visibility";
+import { useHeldSelector, useVisible } from "@/lib/visibility";
 import { dayOf } from "./TranscriptTime";
 import { updateSegments, type SegmentsCache } from "@/state/toolGroups";
 import { ToBottomButton, TurnChangesContext, TurnStatsRow } from "./transcriptParts";
 import { LazyContext, type Stick, useLazyApi } from "./transcriptLazy";
 import { type Block, Segment } from "./TranscriptSegment";
+import { useSaidSelection } from "./useSaidSelection";
+
+/** The reply button of a selection: how tall it is with the gap to the text, and how near the edges it may come */
+const REPLY_ROOM = 36;
+const REPLY_EDGE = 72;
 
 const LiveTurnStats = memo(function LiveTurnStats({ sessionId, writing }: { sessionId: string; writing: boolean }) {
   // Held while the tab is hidden, so a background stream does not redraw it
@@ -54,6 +60,7 @@ export function Transcript({
   startup,
   startingPrompt,
   onResend,
+  onReply,
   onQuote,
   onSendBack,
   compact = false,
@@ -74,6 +81,8 @@ export function Transcript({
   busy?: boolean;
   /** Send the user's own message (possibly edited) as a new turn */
   onResend?: (text: string, attachments: Attached[]) => void;
+  /** Quote a message, or the part of it that is selected, in this session's input */
+  onReply?: (text: string) => void;
   /** Put an answer into another input; shown as a button under each answer, with this label */
   onQuote?: { label: string; run: (text: string) => void };
   /** Send an answer to another session as an instruction; shown next to the quote button */
@@ -168,15 +177,25 @@ export function Transcript({
     lastInput.current = performance.now();
     if (e.deltaY < 0) leave();
   };
+  const clearPointer = useRef<(() => void) | null>(null);
+  useEffect(() => () => clearPointer.current?.(), []);
   const onPointerDown = () => {
     pointerDown.current = true;
     lastInput.current = performance.now();
+    clearPointer.current?.();
     const up = () => {
       pointerDown.current = false;
       lastInput.current = performance.now();
+      clearPointer.current?.();
     };
-    window.addEventListener("pointerup", up, { once: true });
-    window.addEventListener("pointercancel", up, { once: true });
+    const cleanup = () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (clearPointer.current === cleanup) clearPointer.current = null;
+    };
+    clearPointer.current = cleanup;
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
   const onTouchMove = () => {
     lastInput.current = performance.now();
@@ -217,6 +236,23 @@ export function Transcript({
     leave();
     (hit ?? item)?.scrollIntoView({ block: "center" });
   }, [find?.token, hasCurrent]);
+
+  // The message a quote was taken from: drawn wherever it is, then scrolled to
+  const [quoted, setQuoted] = useState<{ index: number; n: number } | null>(null);
+  const itemsNow = useRef(items);
+  itemsNow.current = items;
+  const toQuoted = useCallback((quote: string, before: number) => {
+    const index = findQuoted(itemsNow.current, quote, before);
+    if (index !== null) setQuoted((cur) => ({ index, n: (cur?.n ?? 0) + 1 }));
+    return index !== null;
+  }, []);
+  useEffect(() => {
+    const item = quoted && scroller.current?.querySelector<HTMLElement>(`[data-find-item="${quoted.index}"]`);
+    if (!item) return;
+    leave();
+    item.scrollIntoView({ block: item.offsetHeight > (scroller.current?.clientHeight ?? 0) ? "start" : "center" });
+    item.animate?.([{ opacity: 0.35 }, { opacity: 1 }], { duration: 600, easing: "ease-out" });
+  }, [quoted]);
 
   // Follow new output (a new item, or the last one growing while it streams). Not while a find result is being shown
   const last = items[items.length - 1];
@@ -315,8 +351,8 @@ export function Transcript({
   }, [segmented, segments]);
   const work = startup ? (startup === "reopening" ? "status.reopening" : "status.starting") : streaming ? workingLabel(items, quiet) : null;
   // The callbacks come from the parent as new closures on every render; the segments see steady ones
-  const handlers = useRef({ onResend, onQuote, onSendBack });
-  handlers.current = { onResend, onQuote, onSendBack };
+  const handlers = useRef({ onResend, onReply, onQuote, onSendBack });
+  handlers.current = { onResend, onReply, onQuote, onSendBack };
   const hasResend = !!onResend;
   const quoteLabel = onQuote?.label;
   const sendBackLabel = onSendBack?.label;
@@ -324,6 +360,23 @@ export function Transcript({
     () => (hasResend ? (text: string, attachments: Attached[]) => handlers.current.onResend?.(text, attachments) : undefined),
     [hasResend],
   );
+  const canReply = !!onReply;
+  const reply = useMemo(() => (canReply ? (text: string) => handlers.current.onReply?.(text) : undefined), [canReply]);
+  const visible = useVisible();
+  const selection = useSaidSelection(root, canReply && visible);
+  const area = selection && root?.parentElement?.getBoundingClientRect();
+  const scrolled = selection && root?.getBoundingClientRect();
+  // Gone once the text is scrolled out of view
+  const replyAt =
+    selection && area && scrolled && selection.bottom > scrolled.top && selection.y < scrolled.bottom
+      ? {
+          left: Math.min(Math.max(selection.x - area.left, REPLY_EDGE), Math.max(REPLY_EDGE, area.width - REPLY_EDGE)),
+          top:
+            selection.y - REPLY_ROOM >= scrolled.top
+              ? selection.y - REPLY_ROOM - area.top
+              : Math.min(selection.bottom + 8, scrolled.bottom - REPLY_ROOM) - area.top,
+        }
+      : null;
   const quote = useMemo(
     () => (quoteLabel !== undefined ? { label: quoteLabel, run: (text: string) => handlers.current.onQuote?.run(text) } : undefined),
     [quoteLabel],
@@ -417,7 +470,7 @@ export function Transcript({
                     blocks={slice.blocks}
                     isLast={isLast}
                     eager={s >= segments.length - 3}
-                    pinned={inside(editing) != null || inside(current?.itemIndex) != null}
+                    pinned={inside(editing) != null || inside(current?.itemIndex) != null || inside(quoted?.index) != null}
                     live={isLast && (busy || streaming)}
                     streaming={isLast && streaming}
                     busy={busy}
@@ -437,6 +490,8 @@ export function Transcript({
                     ownProfile={ownProfile}
                     canCompareForks={canCompareForks}
                     onResend={resend}
+                    onReply={reply}
+                    toQuoted={toQuoted}
                     onQuote={quote}
                     onSendBack={sendBack}
                   />
@@ -457,6 +512,22 @@ export function Transcript({
 
         {info?.cost && <span className="sr-only">{tr("transcript.sessionCost", { cost: money(info.cost.amount, info.cost.currency) })}</span>}
       </div>
+      {replyAt && (
+        <button
+          type="button"
+          // The text stays selected until the click
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            reply?.(selection!.text);
+            document.getSelection()?.removeAllRanges();
+          }}
+          style={replyAt}
+          className="absolute z-10 flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-md border bg-popover px-2 text-xs whitespace-nowrap text-popover-foreground shadow-md hover:bg-accent"
+        >
+          <Reply className="size-3.5" aria-hidden />
+          {tr("message.reply")}
+        </button>
+      )}
       {/* Shown only while scrolled up; a dot means new output arrived below */}
 
       {awayFromBottom && (

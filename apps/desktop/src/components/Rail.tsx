@@ -1,6 +1,6 @@
-// The strip of icons at the window's left edge: the places the app always offers, whatever the sidebar shows. It stays
-// when the sidebar is closed, and beside Profiles, Settings and Plugins
-import { History, KeyRound, Puzzle, Search, Settings, Trash2 } from "lucide-react";
+// The strip of icons at the window's left edge: it switches between Home (the sidebar and the panes) and the other
+// screens, and is always there
+import { FolderGit2, History, House, KeyRound, MonitorSmartphone, Puzzle, Search, Settings, Trash2 } from "lucide-react";
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -9,7 +9,9 @@ import { useT } from "@/i18n";
 import { keysOf } from "@/lib/keymap";
 import { cn } from "@/lib/utils";
 import { useBindings } from "@/state/keys";
-import { COMPARISON_HISTORY_PANE, isTrashedRecord, openTabs, useStore } from "@/state/store";
+import { COMPARISON_HISTORY_PANE, isTrashedRecord, useStore } from "@/state/store";
+import { atHome } from "@/state/store/settings";
+import { useLinks } from "@/state/store/links";
 import { Keys } from "./Keys";
 import { TrashList } from "./TrashList";
 
@@ -41,59 +43,77 @@ function Tip({ label, keys, children }: { label: string; keys?: string[]; childr
   );
 }
 
+/** A screen to switch to. The one on view is marked, and clicking it again changes nothing */
+function Place({
+  label,
+  name = label,
+  keys,
+  on,
+  open,
+  children,
+}: {
+  label: string;
+  name?: string;
+  keys?: string[];
+  on: boolean;
+  open: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tip label={label} keys={keys}>
+      <RailButton label={name} on={on} aria-current={on ? "page" : undefined} onClick={() => !on && open()} className="relative">
+        {children}
+      </RailButton>
+    </Tip>
+  );
+}
+
 export function Rail() {
   const t = useT();
   const bindings = useBindings();
   const searchOpen = useStore((s) => s.searchOpen);
-  const historyOpen = useStore((s) => openTabs(s).includes(COMPARISON_HISTORY_PANE));
+  const home = useStore(atHome);
   const profilesOpen = useStore((s) => !!s.profilesView);
   const settingsOpen = useStore((s) => !!s.settingsView);
   const pluginsOpen = useStore((s) => s.pluginsView);
-  const { setSearchOpen, openInPane, openProfiles, closeProfiles, openSettings, closeSettings, openPlugins, closePlugins } = useStore.getState();
+  const reposOpen = useStore((s) => !!s.reposView);
+  const remoteOpen = useStore((s) => s.remoteView);
+  const asking = useLinks((l) => l.waiting.length > 0);
+  const { setSearchOpen, openInPane, openProfiles, openSettings, openPlugins, openRepos, openRemote, goHome } = useStore.getState();
   return (
     <nav aria-label={t("sidebar.rail")} className="flex w-11 shrink-0 flex-col items-center gap-1 border-r bg-sidebar py-1.5">
+      <Place label={t("sidebar.home")} keys={home ? undefined : ["esc"]} on={home} open={goHome}>
+        <House className="size-4" aria-hidden />
+      </Place>
       <Tip label={t("sidebar.search")} keys={keysOf(bindings.search)}>
         <RailButton label={t("sidebar.search")} on={searchOpen} aria-haspopup="dialog" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}>
           <Search className="size-4" aria-hidden />
         </RailButton>
       </Tip>
       <Tip label={t("compare.history")}>
-        <RailButton
-          label={t("compare.history")}
-          on={historyOpen && !profilesOpen && !settingsOpen && !pluginsOpen}
-          onClick={() => {
-            // It opens in a pane, which these screens cover
-            closeProfiles();
-            closeSettings();
-            closePlugins();
-            void openInPane(COMPARISON_HISTORY_PANE, undefined, COMPARISON_HISTORY_PANE);
-          }}
-        >
+        {/* It opens as a tab at Home, so Home is what is marked */}
+        <RailButton label={t("compare.history")} on={false} onClick={() => void openInPane(COMPARISON_HISTORY_PANE, undefined, COMPARISON_HISTORY_PANE)}>
           <History className="size-4" aria-hidden />
         </RailButton>
       </Tip>
-      <Tip label={t("settings.sectionPlugins")}>
-        <RailButton label={t("settings.sectionPlugins")} on={pluginsOpen} aria-pressed={pluginsOpen} onClick={pluginsOpen ? closePlugins : openPlugins}>
-          <Puzzle className="size-4" aria-hidden />
-        </RailButton>
-      </Tip>
+      <Place label={t("settings.sectionRepos")} on={reposOpen} open={openRepos}>
+        <FolderGit2 className="size-4" aria-hidden />
+      </Place>
+      <Place label={t("remote.title")} name={asking ? `${t("remote.title")}, ${t("remote.awaitingApproval")}` : undefined} on={remoteOpen} open={openRemote}>
+        <MonitorSmartphone className="size-4" aria-hidden />
+        {asking && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-permission" aria-hidden />}
+      </Place>
+      <Place label={t("settings.sectionPlugins")} on={pluginsOpen} open={openPlugins}>
+        <Puzzle className="size-4" aria-hidden />
+      </Place>
       <span className="grow" />
       <TrashButton />
-      <Tip label={t("sidebar.profiles")}>
-        <RailButton label={t("sidebar.profiles")} on={profilesOpen} aria-pressed={profilesOpen} onClick={profilesOpen ? closeProfiles : openProfiles}>
-          <KeyRound className="size-4" aria-hidden />
-        </RailButton>
-      </Tip>
-      <Tip label={t("sidebar.settings")} keys={keysOf(bindings.settings)}>
-        <RailButton
-          label={t("sidebar.settings")}
-          on={settingsOpen}
-          aria-pressed={settingsOpen}
-          onClick={() => (settingsOpen ? closeSettings() : openSettings())}
-        >
-          <Settings className="size-4" aria-hidden />
-        </RailButton>
-      </Tip>
+      <Place label={t("sidebar.profiles")} on={profilesOpen} open={openProfiles}>
+        <KeyRound className="size-4" aria-hidden />
+      </Place>
+      <Place label={t("sidebar.settings")} keys={keysOf(bindings.settings)} on={settingsOpen} open={openSettings}>
+        <Settings className="size-4" aria-hidden />
+      </Place>
     </nav>
   );
 }

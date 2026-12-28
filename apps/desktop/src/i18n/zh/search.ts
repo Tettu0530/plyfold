@@ -13,7 +13,7 @@ export const search: Record<keyof typeof source, string> = {
   commands: "命令",
   close: "关闭搜索",
   label: "搜索",
-  placeholder: "搜索会话、对比、文件、消息或命令",
+  placeholder: "搜索会话、文件、命令等",
   noResults: "未找到结果",
   navigate: "移动",
   open: "打开",

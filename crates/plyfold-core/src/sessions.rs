@@ -28,6 +28,14 @@ pub struct StartSession {
     pub branch_hint: Option<String>,
 }
 
+/// Another session's work, which a worktree starts from instead of a branch
+pub(crate) struct StartCommit {
+    pub commit: String,
+    /// Run the setup on it. Not when neither that session nor the new one may run commands: the setup runs what the
+    /// files say
+    pub set_up: bool,
+}
+
 impl Engine {
     pub async fn start_session(&self, req: StartSession) -> Result<SessionRecord, CoreError> {
         self.start_session_with_created(req, |_| {}).await
@@ -38,12 +46,12 @@ impl Engine {
         self.start_session_from(req, None, created).await
     }
 
-    /// A session whose worktree starts from `base` (a commit) instead of a start branch (see [`StartSession::base`]).
+    /// A session whose worktree starts from `base` instead of a start branch (see [`StartSession::base`]).
     /// Agents start sessions here: unlike `start_session`, it trusts no repository
     pub(crate) async fn start_session_from(
         &self,
         req: StartSession,
-        base: Option<String>,
+        base: Option<StartCommit>,
         created: impl FnOnce(&SessionRecord) + Send,
     ) -> Result<SessionRecord, CoreError> {
         let inner = &self.inner;
@@ -51,6 +59,7 @@ impl Engine {
         let agent = inner.agent_of(&req.profile);
         let name_from = req.branch_hint.clone().unwrap_or_else(|| req.title.clone());
         let start_branch = req.base.clone();
+        let set_up = base.as_ref().is_none_or(|from| from.set_up);
         let rec = inner.store.create_session(NewSession { title: req.title, profile: req.profile.clone(), agent, ..Default::default() })?;
         inner.emit(EngineEvent::SessionCreated { session: rec.clone() });
         created(&rec);
@@ -62,8 +71,8 @@ impl Engine {
                 if worktree {
                     // From a commit (a workflow's child that continues another session's work), or from a start branch,
                     // fetched first, with a branch named after the session
-                    let wt = match base.as_deref() {
-                        Some(commit) => inner.worktrees.create(&repo, &id, Some(commit))?,
+                    let wt = match base {
+                        Some(from) => inner.worktrees.create(&repo, &id, Some(&from.commit))?,
                         None => inner.worktrees.create_session(&repo, &id, &plyfold_worktree::start::SessionStart { base: start_branch, name_from })?,
                     };
                     inner.store.set_base_branch(&id, wt.base_branch.as_deref())?;
@@ -95,7 +104,7 @@ impl Engine {
         if req.worktree
             && let Some(repo) = inner.store.get_session(&rec.id)?.repo_path
         {
-            self.prepare_worktree(&rec.id, Path::new(&repo), &cwd).await;
+            self.prepare_worktree(&rec.id, Path::new(&repo), &cwd, set_up).await;
         }
         self.apply_default_reviewer(&rec.id).await;
         self.launch(&rec.id, &req.profile, &cwd, Resume::New).await?;
@@ -103,7 +112,7 @@ impl Engine {
         Ok(inner.store.get_session(&rec.id)?)
     }
 
-    /// A repository can name the profile that reviews its sessions from the start (Settings → Repositories)
+    /// A repository can name the profile that reviews its sessions from the start (the Repositories screen)
     async fn apply_default_reviewer(&self, id: &str) {
         let inner = &self.inner;
         let Ok(rec) = inner.store.get_session(id) else { return };
@@ -130,10 +139,10 @@ impl Engine {
         }
     }
 
-    /// A new worktree gets the repository's untracked files it needs (Settings → Repositories, and `.worktreeinclude`)
-    /// and runs its setup script and the setup commands of `.plyfold.yaml`, before the agent starts. Problems are
+    /// A new worktree gets the repository's untracked files it needs (the Repositories screen, and `.worktreeinclude`)
+    /// and, with `set_up`, runs its setup script and the setup commands of `.plyfold.yaml`, before the agent starts. Problems are
     /// reported in the conversation; the session starts anyway
-    async fn prepare_worktree(&self, id: &str, repo: &Path, worktree: &Path) {
+    async fn prepare_worktree(&self, id: &str, repo: &Path, worktree: &Path, set_up: bool) {
         let inner = &self.inner;
         let settings = inner.repos.get(&repo.display().to_string());
         if !settings.copy.is_empty() {
@@ -171,12 +180,13 @@ impl Engine {
             }
         }
         inner.copy_included(id, repo, worktree);
-        self.run_settings_script(id, repo, worktree, settings.setup.trim()).await;
-        self.run_repo_setup(id, repo, worktree).await;
+        if set_up {
+            self.set_up_worktree(id, repo, worktree, settings.setup.trim()).await;
+        }
     }
 
-    /// The setup script saved in Plyfold's settings for the repository (Settings → Repositories)
-    async fn run_settings_script(&self, id: &str, repo: &Path, worktree: &Path, script: &str) {
+    /// The setup script saved in Plyfold's settings for the repository (the Repositories screen)
+    pub(crate) async fn run_settings_script(&self, id: &str, repo: &Path, worktree: &Path, script: &str) {
         let inner = &self.inner;
         if script.is_empty() {
             return;

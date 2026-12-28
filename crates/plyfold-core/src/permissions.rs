@@ -8,6 +8,7 @@ use plyfold_acp::schema::RequestPermissionRequest;
 use plyfold_store::SessionStatus;
 use serde_json::Value;
 
+use crate::delegate::DelegateRequest;
 use crate::live::{Live, Policy};
 use crate::subagents::canonical_subagent_id;
 use crate::{ApprovalMode, CoreError, Engine, EngineEvent, Inner, PermissionChoice, artifact_workspace, elicitation, plugins, workflow};
@@ -70,13 +71,14 @@ impl Engine {
         // cannot leave it asleep on a permission that is gone
         live.touch();
         live.watchdog_changed.notify_one();
-        live.client.respond_permission(pending.request_id, option_id).await?;
+        // Told before the agent hears of it: a quick agent could end its turn first, and the card would outlive the turn
         self.inner.emit(EngineEvent::PermissionResolved {
             session_id: id.into(),
             permission_id: permission_id.into(),
             subagent_id: pending.subagent_id,
             option_id: option_id.map(str::to_string),
         });
+        pending.asked_by.answer(&live, option_id, &pending.options).await?;
         elicitation::continue_if_ready(&self.inner, id, &live);
         Ok(())
     }
@@ -155,10 +157,36 @@ impl Engine {
     }
 }
 
+/// Who waits for the answer to a permission request
+pub(crate) enum AskedBy {
+    /// The agent: its JSON-RPC request ID, and the delegate call with full access it is about, if it is
+    Agent { request_id: Value, delegate: Option<Box<DelegateRequest>> },
+    /// Plyfold itself: whether the person allowed it. Dropped without an answer, it was not allowed
+    Plyfold(tokio::sync::oneshot::Sender<bool>),
+}
+
+impl AskedBy {
+    async fn answer(self, live: &Live, option_id: Option<&str>, options: &[PermissionChoice]) -> Result<(), CoreError> {
+        let allowed = option_id.is_some_and(|id| options.iter().any(|o| o.option_id == id && o.kind.starts_with("allow")));
+        match self {
+            AskedBy::Agent { request_id, delegate } => {
+                // Before the agent hears of it: its call may come at once
+                if allowed && let Some(req) = delegate {
+                    live.agreed_delegates.lock().unwrap().push(*req);
+                }
+                live.client.respond_permission(request_id, option_id).await?;
+            }
+            AskedBy::Plyfold(answer) => {
+                let _ = answer.send(allowed);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A permission request the user has not answered yet
 pub(crate) struct Pending {
-    /// JSON-RPC request ID
-    pub(crate) request_id: Value,
+    pub(crate) asked_by: AskedBy,
     /// Child ACP session ID when this permission request originated from a subagent
     pub(crate) subagent_id: Option<String>,
     /// The option that allows it once (or the first that allows), if the agent offered one
@@ -172,6 +200,19 @@ pub(crate) struct Pending {
     /// The tool call and the answers offered, for a screen that opens after the request came
     pub(crate) tool_call: Value,
     pub(crate) options: Vec<PermissionChoice>,
+}
+
+impl Pending {
+    fn event(&self, session: &str, permission_id: &str) -> EngineEvent {
+        EngineEvent::PermissionRequested {
+            session_id: session.into(),
+            permission_id: permission_id.into(),
+            subagent_id: self.subagent_id.clone(),
+            title: self.title.clone(),
+            tool_call: self.tool_call.clone(),
+            options: self.options.clone(),
+        }
+    }
 }
 
 /// Take the waiting permission requests that match out of the session, to be answered
@@ -191,8 +232,9 @@ pub(crate) async fn answer_permissions(
 ) -> Result<(), CoreError> {
     for (pid, p) in taken {
         let option_id = choose(&p);
-        live.client.respond_permission(p.request_id, option_id.as_deref()).await?;
-        inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid, subagent_id: p.subagent_id, option_id });
+        // Before the agent hears of it, as in respond_permission
+        inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid, subagent_id: p.subagent_id, option_id: option_id.clone() });
+        p.asked_by.answer(live, option_id.as_deref(), &p.options).await?;
     }
     Ok(())
 }
@@ -405,29 +447,38 @@ fn is_workflow_mailbox_tool(v: &Value) -> bool {
     is_mailbox_tool(v, |tool| crate::workflow::ORCHESTRATOR_TOOLS.contains(&tool) || matches!(tool, "workflow_state_get" | "workflow_state_set"))
 }
 
-/// Agents sometimes send the target only in the read tool's input, omitting toolCall.locations.
-fn read_locations(v: &Value, cwd: &Path) -> Option<Vec<PathBuf>> {
-    let paths = locations(v);
-    if !paths.is_empty() {
-        return Some(paths);
-    }
-    let input = &v["toolCall"]["rawInput"];
-    ["file_path", "filePath", "path"]
-        .iter()
-        .filter_map(|key| input[*key].as_str())
-        .map(|raw| {
-            let path = Path::new(raw);
-            let relative = !path.has_root() && !matches!(path.components().next(), Some(std::path::Component::Prefix(_)));
-            (!raw.is_empty() && !raw.starts_with('~') && (path.is_absolute() || relative)).then(|| cwd.join(path))
-        })
-        .collect()
+/// The inputs that name the files a tool is about, one or several, in lowercase and without `_`
+const FILE_INPUTS: [&str; 7] = ["filepath", "path", "absolutepath", "notebookpath", "paths", "filepaths", "files"];
+/// The inputs that say where a tool looks or works, which alone do not say what it is about
+const PLACE_INPUTS: [&str; 7] = ["dirpath", "directory", "dir", "folder", "root", "cwd", "include"];
+
+/// The paths in the fields of a tool's input that `wanted` picks by name (in lowercase and without `_`)
+fn input_paths(v: &Value, wanted: impl Fn(&str) -> bool) -> impl Iterator<Item = &str> {
+    let fields = v["toolCall"]["rawInput"].as_object().into_iter().flatten().filter(move |(key, _)| wanted(&key.replace('_', "").to_ascii_lowercase()));
+    fields.flat_map(|(_, value)| value.as_array().map_or_else(|| std::slice::from_ref(value), Vec::as_slice)).filter_map(Value::as_str)
 }
 
-/// The files an edit, delete or move is about. Like a read, Claude Code may name the file only in its input
-/// (`rawInput.file_path`) and leave `locations` empty; without this, such an edit inside the workspace looked like one
-/// outside it. Empty when nothing names a path, which no policy allows
-fn edit_locations(v: &Value, cwd: &Path) -> Vec<PathBuf> {
-    read_locations(v, cwd).unwrap_or_default()
+/// Every path a request names: agents sometimes send the target only in the tool's input, omitting toolCall.locations,
+/// or name only one of two there. None when one cannot be told
+fn read_locations(v: &Value, cwd: &Path) -> Option<Vec<PathBuf>> {
+    // A pattern is a path when it picks files by name (Glob) rather than by what is in them
+    let by_name = tool_name(v).is_some_and(|name| name.eq_ignore_ascii_case("glob"));
+    let files = input_paths(v, move |key| FILE_INPUTS.contains(&key) || (by_name && key == "pattern"));
+    let places = input_paths(v, |key| PLACE_INPUTS.contains(&key)).filter(|raw| !raw.is_empty());
+    let named = files.chain(places).map(|raw| {
+        let path = Path::new(raw);
+        let relative = !path.has_root() && !matches!(path.components().next(), Some(std::path::Component::Prefix(_)));
+        (!raw.is_empty() && !raw.starts_with('~') && (path.is_absolute() || relative)).then(|| cwd.join(path))
+    });
+    locations(v).into_iter().map(Some).chain(named).collect()
+}
+
+/// The same for a request that is allowed only when it says which files it is about, such as an edit. Claude Code may
+/// name the file only in its input (`rawInput.file_path`) and leave `locations` empty; without this, such an edit
+/// inside the workspace looked like one outside it. Empty when nothing names a file, which no policy allows
+fn target_locations(v: &Value, cwd: &Path) -> Vec<PathBuf> {
+    let says_which = !locations(v).is_empty() || input_paths(v, |key| FILE_INPUTS.contains(&key)).next().is_some();
+    says_which.then(|| read_locations(v, cwd)).flatten().unwrap_or_default()
 }
 
 /// Requests an everyday conversation allows automatically in `ApprovalMode::Auto`.
@@ -437,8 +488,7 @@ fn chat_auto_allows(v: &Value, chat_roots: &[PathBuf]) -> bool {
     }
     match effective_kind(v) {
         Some("fetch" | "think") => true,
-        Some("read" | "search") => chat_roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| inside(&paths, chat_roots)),
-        Some("edit" | "delete" | "move") => chat_roots.first().is_some_and(|cwd| inside(&edit_locations(v, cwd), chat_roots)),
+        Some("read" | "search" | "edit" | "delete" | "move") => chat_roots.first().is_some_and(|cwd| inside(&target_locations(v, cwd), chat_roots)),
         Some("execute") => false,
         _ => CHAT_TOOLS.contains(&tool_name(v).unwrap_or_default()),
     }
@@ -464,22 +514,25 @@ fn access_label(access: plyfold_store::Access) -> String {
         Access::FullAccess => {
             plyfold_i18n::tr!("フルアクセス", "Full access", "完全访问", "Acceso completo", "Acesso total", "Accès complet", "전체 액세스", "Полный доступ")
         }
+        Access::Unrestricted => {
+            plyfold_i18n::tr!("無制限", "Unrestricted", "无限制", "Sin restricciones", "Sem restrições", "Sans restriction", "제한 없음", "Без ограничений")
+        }
     }
 }
 
 /// What a workflow's session may do without the person: reading inside its folders always, and anywhere with
-/// `FullAccess` (its commands can read there already, so declining the read tool only got in the way); editing from
+/// `FullAccess` up (its commands can read there already, so declining the read tool only got in the way); editing from
 /// `WorkspaceWrite`, only in the first of them (its own worktree; the repository after it is the person's) and not in its
-/// `.git`; commands and other tools only with `FullAccess`. `prompts` is the folder Plyfold writes its long prompts to
+/// `.git`; commands and other tools only from `FullAccess`; everything with `Unrestricted`. `prompts` is the folder Plyfold writes its long prompts to
 /// when its own folder is the person's (see prompt_file): read at every level, never edited
 fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], prompts: &Path) -> bool {
     use plyfold_store::Access;
-    if is_artifact_tool(v) {
+    if access == Access::Unrestricted || is_artifact_tool(v) {
         return true;
     }
     match effective_kind(v) {
         Some("fetch" | "think") => true,
-        Some("read" | "search") if access == Access::FullAccess => true,
+        Some("read" | "search") if access.runs_commands() => true,
         Some("read" | "search") => roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| {
             let readable: Vec<PathBuf> = roots.iter().cloned().chain([prompts.to_path_buf()]).collect();
             paths.is_empty() || inside(&paths, &readable)
@@ -487,11 +540,11 @@ fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], 
         Some("edit" | "delete" | "move") => {
             access != Access::ReadOnly
                 && roots.first().is_some_and(|own| {
-                    let paths = edit_locations(v, own);
-                    inside(&paths, std::slice::from_ref(own)) && (access == Access::FullAccess || !in_git_dir(&paths))
+                    let paths = target_locations(v, own);
+                    inside(&paths, std::slice::from_ref(own)) && (access.runs_commands() || !in_git_dir(&paths))
                 })
         }
-        _ => access == Access::FullAccess,
+        _ => access.runs_commands(),
     }
 }
 
@@ -506,7 +559,7 @@ fn side_chat_auto_allows(v: &Value, read_roots: &[PathBuf], artifact_dir: &Path)
             let cwd = read_roots.first().map_or(artifact_dir, PathBuf::as_path);
             read_locations(v, cwd).is_some_and(|paths| paths.is_empty() || inside(&paths, read_roots))
         }
-        Some("edit" | "delete" | "move") => inside(&edit_locations(v, artifact_dir), &[artifact_dir.to_path_buf()]),
+        Some("edit" | "delete" | "move") => inside(&target_locations(v, artifact_dir), &[artifact_dir.to_path_buf()]),
         // ACP agents run commands in their own environment. Command text does not prove
         // that its executable, configuration, or inputs are safe to approve.
         Some("execute") => false,
@@ -514,14 +567,131 @@ fn side_chat_auto_allows(v: &Value, read_roots: &[PathBuf], artifact_dir: &Path)
     }
 }
 
+/// The modes in which the agent runs commands without asking: Claude Code's bypassPermissions, Codex's
+/// agent-full-access (full-access in older versions), Gemini CLI's yolo
+fn never_asks(mode: &str) -> bool {
+    matches!(mode, "bypassPermissions" | "agent-full-access" | "full-access" | "yolo")
+}
+
 /// Which waiting requests a mode would not have asked about: all of them for the modes that never ask
-/// (Claude Code's bypassPermissions, Codex's full-access, Gemini CLI's yolo), file edits for accept-edits modes
+/// (see never_asks), file edits for accept-edits modes
 fn mode_allows(mode: &str) -> Option<fn(Option<&str>) -> bool> {
     match mode {
-        "bypassPermissions" | "full-access" | "yolo" => Some(|_| true),
+        _ if never_asks(mode) => Some(|_| true),
         "acceptEdits" | "autoEdit" | "auto_edit" => Some(|kind| matches!(kind, Some("edit" | "delete" | "move"))),
         _ => None,
     }
+}
+
+/// The delegate call with full access a permission request is about. Some agents (Codex) put the tool's arguments one
+/// level down
+fn full_access_delegate(v: &Value) -> Option<Box<DelegateRequest>> {
+    if !is_mailbox_tool(v, |tool| tool == "delegate") {
+        return None;
+    }
+    let input = &v["toolCall"]["rawInput"];
+    [input, &input["arguments"]]
+        .into_iter()
+        .find_map(|args| serde_json::from_value::<DelegateRequest>(args.clone()).ok())
+        .filter(|req| req.access == plyfold_store::Access::FullAccess)
+        .map(Box::new)
+}
+
+/// What the person is asked before a session starts that may run commands without asking
+fn full_access_title(inner: &Arc<Inner>, id: &str, req: &DelegateRequest) -> String {
+    let target = req.computer.as_deref().and_then(|handle| Engine { inner: inner.clone() }.errand_target(id, handle));
+    let profile = target.map_or_else(|| req.profile.clone(), |(profile, computer)| format!("{profile}, {computer}"));
+    let task = crate::delegate::title_of(req.title.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&req.prompt));
+    plyfold_i18n::tr!(
+        "新しいセッション（{profile}）を始めます。このセッションは確認なしでコマンドを実行できます。許可しますか？ 作業: {task}",
+        "Start a new session ({profile}) that may run commands without asking you? Task: {task}",
+        "要启动一个新会话（{profile}）吗？该会话无需询问即可运行命令。任务：{task}",
+        "¿Iniciar una sesión nueva ({profile}) que podrá ejecutar comandos sin preguntarte? Tarea: {task}",
+        "Iniciar uma nova sessão ({profile}) que poderá executar comandos sem perguntar a você? Tarefa: {task}",
+        "Démarrer une nouvelle session ({profile}) qui pourra exécuter des commandes sans vous demander ? Tâche : {task}",
+        "새 세션({profile})을 시작할까요? 이 세션은 묻지 않고 명령을 실행할 수 있습니다. 작업: {task}",
+        "Запустить новый сеанс ({profile}), который сможет выполнять команды без вашего подтверждения? Задача: {task}"
+    )
+}
+
+impl Engine {
+    /// Whether the person agrees that session `id` starts `req` with full access. Not asked where they already let the
+    /// session run commands without asking (its mode, or the repository's rule), nor again when they allowed this very
+    /// call on the agent's own card. Asked on an ordinary permission card otherwise, once for each call
+    pub(crate) async fn agrees_to_full_access(&self, id: &str, repo: &str, req: &DelegateRequest) -> bool {
+        let (pid, mut answer) = {
+            let Ok(live) = self.inner.live(id) else { return false };
+            {
+                let mut agreed = live.agreed_delegates.lock().unwrap();
+                if let Some(at) = agreed.iter().position(|r| r == req) {
+                    agreed.remove(at);
+                    return true;
+                }
+            }
+            let mode = {
+                let info = live.info.lock().unwrap();
+                info.option(crate::Category::Mode).and_then(|o| o.current.clone()).or_else(|| info.current_mode.clone())
+            };
+            if mode.as_deref().is_some_and(never_asks) || self.inner.repos.get(repo).allows(Some("execute")) {
+                return true;
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let choice = |id: &str, name: &str, kind: &str| PermissionChoice { option_id: id.into(), name: name.into(), kind: kind.into() };
+            let pid = format!("{OWN_CARD}{}", self.inner.perm_seq.fetch_add(1, Ordering::SeqCst));
+            let pending = Pending {
+                asked_by: AskedBy::Plyfold(tx),
+                subagent_id: None,
+                allow: Some("allow".into()),
+                auto_allow_once: None,
+                kind: Some("execute".into()),
+                title: full_access_title(&self.inner, id, req),
+                tool_call: serde_json::json!({ "toolCallId": pid, "kind": "execute", "rawInput": req }),
+                options: vec![choice("allow", "Allow", "allow_once"), choice("reject", "Reject", "reject_once")],
+            };
+            live.touch();
+            let event = {
+                let mut permissions = live.permissions.lock().unwrap();
+                // Under the lock: the turn's end clears what waits, so nothing is left behind by a turn that is over
+                if !live.in_turn.load(Ordering::SeqCst) || live.closing.load(Ordering::SeqCst) {
+                    return false;
+                }
+                let event = pending.event(id, &pid);
+                permissions.insert(pid.clone(), pending);
+                event
+            };
+            live.watchdog_changed.notify_one();
+            show(&self.inner, id, event);
+            (pid, rx)
+        };
+        if let Ok(answer) = tokio::time::timeout(self.approval_wait(id), &mut answer).await {
+            return answer.unwrap_or(false);
+        }
+        // Nobody answered in the time the agent waits for its call: take the card away
+        if let Ok(live) = self.inner.live(id)
+            && let Some(pending) = { live.permissions.lock().unwrap().remove(&pid) }
+        {
+            live.touch();
+            live.watchdog_changed.notify_one();
+            self.inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid, subagent_id: pending.subagent_id, option_id: None });
+            elicitation::continue_if_ready(&self.inner, id, &live);
+            return false;
+        }
+        // It was answered just now
+        answer.try_recv().unwrap_or(false)
+    }
+}
+
+/// The ids of the cards Plyfold shows for itself start with this (the window reads it: declining one ends no turn)
+const OWN_CARD: &str = "plyfold-";
+
+/// Tell the window, the hooks and the session's status about a request that now waits for the person
+fn show(inner: &Arc<Inner>, id: &str, event: EngineEvent) {
+    inner.set_status(id, SessionStatus::AwaitingPermission);
+    if let EngineEvent::PermissionRequested { title, tool_call, subagent_id, .. } = &event {
+        let tool = serde_json::json!({ "title": title, "kind": tool_call["kind"], "subagent": subagent_id.is_some() });
+        Engine { inner: inner.clone() }.spawn_hooks(id, plugins::HookEvent::PermissionRequest, serde_json::json!({ "tool": tool }));
+    }
+    inner.emit(event);
 }
 
 /// A permission request from the agent: answered by Plyfold's policy for the session where it can be, otherwise
@@ -621,7 +791,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
             let artifact_dir = self_artifact_dir(inner, id);
             // Side chats share the active worktree with the main session: never edit workspace files.
             if matches!(effective_kind(&v), Some("edit" | "delete" | "move"))
-                && !inside(&edit_locations(&v, &artifact_dir), std::slice::from_ref(&artifact_dir))
+                && !inside(&target_locations(&v, &artifact_dir), std::slice::from_ref(&artifact_dir))
             {
                 let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
                 inner.notice(
@@ -669,9 +839,9 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
                 let kind = effective_kind(&v);
                 let roots: Vec<PathBuf> = [rec.worktree_path.as_deref(), Some(repo)].into_iter().flatten().map(PathBuf::from).collect();
                 let within = || match kind {
-                    Some("read" | "search") => read_locations(&v, &roots[0]).is_some_and(|paths| inside(&paths, &roots)),
+                    Some("read" | "search") => inside(&target_locations(&v, &roots[0]), &roots),
                     _ => {
-                        let paths = edit_locations(&v, &roots[0]);
+                        let paths = target_locations(&v, &roots[0]);
                         inside(&paths, &roots) && !in_git_dir(&paths)
                     }
                 };
@@ -703,7 +873,9 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
         if modes.get(id) == Some(&ApprovalMode::Auto) && auto_allow_once.is_some() {
             Err((request_id, auto_allow_once))
         } else {
-            let title = v["toolCall"]["title"].as_str().map(str::to_string).unwrap_or_else(|| {
+            let delegate = full_access_delegate(&v);
+            let plain = delegate.as_deref().map(|req| full_access_title(inner, id, req));
+            let title = plain.or_else(|| v["toolCall"]["title"].as_str().map(str::to_string)).unwrap_or_else(|| {
                 plyfold_i18n::tr!(
                     "（タイトルなし）",
                     "(untitled)",
@@ -727,41 +899,26 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
                         .collect()
                 })
                 .unwrap_or_default();
-            live.permissions.lock().unwrap().insert(
-                pid.clone(),
-                Pending {
-                    request_id,
-                    subagent_id: subagent_id.clone(),
-                    allow,
-                    auto_allow_once,
-                    kind,
-                    title: title.clone(),
-                    tool_call: v["toolCall"].clone(),
-                    options: options.clone(),
-                },
-            );
-            Ok(EngineEvent::PermissionRequested {
-                session_id: id.to_string(),
-                permission_id: pid,
+            let pending = Pending {
+                asked_by: AskedBy::Agent { request_id, delegate },
                 subagent_id,
+                allow,
+                auto_allow_once,
+                kind,
                 title,
                 tool_call: v["toolCall"].clone(),
                 options,
-            })
+            };
+            let event = pending.event(id, &pid);
+            live.permissions.lock().unwrap().insert(pid, pending);
+            Ok(event)
         }
     };
     match pending_event {
         Err((request_id, option)) => {
             let _ = live.client.respond_permission(request_id, option.as_deref()).await;
         }
-        Ok(event) => {
-            inner.set_status(id, SessionStatus::AwaitingPermission);
-            if let EngineEvent::PermissionRequested { title, tool_call, subagent_id, .. } = &event {
-                let tool = serde_json::json!({ "title": title, "kind": tool_call["kind"], "subagent": subagent_id.is_some() });
-                Engine { inner: inner.clone() }.spawn_hooks(id, plugins::HookEvent::PermissionRequest, serde_json::json!({ "tool": tool }));
-            }
-            inner.emit(event);
-        }
+        Ok(event) => show(inner, id, event),
     }
 }
 
@@ -807,15 +964,76 @@ mod policy_tests {
         }
         // Reading the repository stays allowed
         assert!(workflow_allows(Access::ReadOnly, &call("read", repo.join("a.rs")), &roots, &base.join("none")));
-        // Reading elsewhere needs the level that could do it with a command; editing there is never allowed
+        // Reading elsewhere needs the level that could do it with a command; editing there, the level above it
         let elsewhere = base.join("elsewhere/a.rs");
         for kind in ["read", "search"] {
             assert!(!workflow_allows(Access::ReadOnly, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
             assert!(!workflow_allows(Access::WorkspaceWrite, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
             assert!(workflow_allows(Access::FullAccess, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
         }
-        assert!(!workflow_allows(Access::FullAccess, &call("edit", elsewhere), &roots, &base.join("none")));
+        for kind in ["edit", "delete", "move"] {
+            assert!(!workflow_allows(Access::FullAccess, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
+            assert!(workflow_allows(Access::Unrestricted, &call(kind, elsewhere.clone()), &roots, &base.join("none")), "{kind}");
+        }
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_read_is_judged_by_every_path_its_input_names() {
+        use plyfold_store::Access;
+        let base = std::env::temp_dir().join(format!("plyfold-read-inputs-{}", std::process::id()));
+        let root = base.join("work");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let (roots, none) = ([root.clone()], base.join("none"));
+        let out = base.join("elsewhere").display().to_string();
+        let allowed = |call: Value| {
+            let by_level = workflow_allows(Access::ReadOnly, &call, &roots, &none);
+            assert_eq!(by_level, side_chat_auto_allows(&call, &roots, &none), "{call}");
+            by_level
+        };
+        let read = |input: Value| json!({ "toolCall": { "kind": "read", "rawInput": input } });
+        for key in ["file_path", "notebook_path", "absolute_path", "dir_path", "directory"] {
+            assert!(!allowed(read(json!({ (key): out }))), "{key}");
+            assert!(!allowed(read(json!({ (key): "../elsewhere/a" }))), "{key}");
+            assert!(allowed(read(json!({ (key): "src/a.rs" }))), "{key}");
+        }
+        assert!(!allowed(read(json!({ "paths": ["src/a.rs", out] }))));
+        assert!(allowed(read(json!({ "paths": ["src/a.rs", "src/*.rs"] }))));
+        // An optional place left empty says nothing; an empty file name cannot be told
+        assert!(allowed(read(json!({ "path": "src/a.rs", "cwd": "", "include": "", "dir_path": "" }))));
+        assert!(!allowed(read(json!({ "path": "", "cwd": "" }))));
+        // A pattern of file names is a path; one of text is not
+        let search = |name: &str, input: Value| json!({ "toolCall": { "kind": "search", "name": name, "rawInput": input } });
+        assert!(!allowed(search("Glob", json!({ "pattern": format!("{out}/*") }))));
+        let mut placed = search("Glob", json!({ "path": root.display().to_string(), "pattern": format!("{out}/*") }));
+        placed["toolCall"]["locations"] = json!([{ "path": root.display().to_string() }]);
+        assert!(!allowed(placed));
+        assert!(allowed(search("Glob", json!({ "pattern": "**/*.rs" }))));
+        assert!(allowed(search("Grep", json!({ "pattern": "/api/../users", "glob": "*.rs" }))));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn where_a_tool_works_does_not_say_which_file_it_is_about() {
+        use plyfold_store::Access;
+        let root = std::env::temp_dir().join(format!("plyfold-where-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let roots = [root.clone()];
+        let at = root.display().to_string();
+        for (key, value) in [("cwd", at.as_str()), ("root", at.as_str()), ("dir", "."), ("include", "*.rs")] {
+            let call = |kind: &str| json!({ "toolCall": { "kind": kind, "rawInput": { (key): value, "patch": "*** Update File: /elsewhere/a" } } });
+            for kind in ["edit", "delete", "move"] {
+                assert!(!workflow_allows(Access::FullAccess, &call(kind), &roots, &root), "{kind} {key}");
+                assert!(!side_chat_auto_allows(&call(kind), &roots, &root), "{kind} {key}");
+                assert!(!chat_auto_allows(&call(kind), &roots), "{kind} {key}");
+            }
+            assert!(!chat_auto_allows(&call("read"), &roots), "read {key}");
+        }
+        // With the file named too, both count
+        let edit = |cwd: &str| json!({ "toolCall": { "kind": "edit", "rawInput": { "cwd": cwd, "file_path": root.join("a").display().to_string() } } });
+        assert!(workflow_allows(Access::WorkspaceWrite, &edit(&at), &roots, &root));
+        assert!(!workflow_allows(Access::WorkspaceWrite, &edit("/elsewhere"), &roots, &root));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

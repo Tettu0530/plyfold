@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use crate::{WorktreeError, git_command};
+use crate::{WorktreeError, git_in};
 
 /// The file's name, at the repository root
 pub const FILE_NAME: &str = ".worktreeinclude";
@@ -35,7 +35,7 @@ impl IncludeRules {
 
     /// Read `.worktreeinclude` at `root`. None when there is no such file (or it has no patterns)
     pub fn load(root: &Path) -> Option<Self> {
-        let text = std::fs::read_to_string(root.join(FILE_NAME)).ok()?;
+        let text = crate::read_settings(&root.join(FILE_NAME)).ok()?;
         let rules = Self::parse(&text);
         (!rules.is_empty()).then_some(rules)
     }
@@ -172,7 +172,7 @@ fn class(p: &[char]) -> Option<(impl Fn(char) -> bool, usize)> {
 /// the file. git lists the untracked files (all of them, ignored ones too), so this stays as fast as `git ls-files`
 pub fn included_files(root: &Path) -> Result<Vec<String>, WorktreeError> {
     let Some(rules) = IncludeRules::load(root) else { return Ok(Vec::new()) };
-    let out = git_command().current_dir(root).args(["ls-files", "--others", "-z"]).output()?;
+    let out = git_in(root).args(["ls-files", "--others", "-z"]).output()?;
     if !out.status.success() {
         return Err(WorktreeError::Git { args: "ls-files --others".into(), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() });
     }
@@ -207,6 +207,10 @@ pub fn copy_included(source: &Path, worktree: &Path) -> Result<Copied, WorktreeE
         let (from, to) = (source.join(&rel), worktree.join(&rel));
         if to.symlink_metadata().is_ok() {
             result.skipped.push(rel);
+            continue;
+        }
+        if !crate::stays_inside(worktree, &to) {
+            result.failed.push(format!("{rel}: a link leads out of the worktree"));
             continue;
         }
         match copy_one(&from, &to) {
@@ -305,7 +309,7 @@ mod tests {
 
     fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let run = |args: &[&str]| assert!(git_command().current_dir(dir.path()).args(args).output().unwrap().status.success());
+        let run = |args: &[&str]| assert!(git_in(dir.path()).args(args).output().unwrap().status.success());
         run(&["init", "-q"]);
         run(&["config", "user.email", "t@example.com"]);
         run(&["config", "user.name", "t"]);
@@ -338,6 +342,21 @@ mod tests {
         assert!(done.failed.is_empty());
         assert_eq!(std::fs::read_to_string(worktree.path().join("apps/web/.env.local")).unwrap(), "B=2");
         assert_eq!(std::fs::read_to_string(worktree.path().join(".env.local")).unwrap(), "mine");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_of_the_branch_does_not_lead_a_copy_elsewhere() {
+        let source = repo();
+        let root = source.path();
+        std::fs::write(root.join(FILE_NAME), ".env.local\n").unwrap();
+        std::fs::create_dir_all(root.join("apps/web")).unwrap();
+        std::fs::write(root.join("apps/web/.env.local"), "B=2").unwrap();
+        let (worktree, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::os::unix::fs::symlink(outside.path(), worktree.path().join("apps")).unwrap();
+        let done = copy_included(root, worktree.path()).unwrap();
+        assert_eq!((done.copied.len(), done.failed.len()), (0, 1), "{done:?}");
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
     #[test]

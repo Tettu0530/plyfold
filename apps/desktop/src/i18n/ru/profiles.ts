@@ -6,7 +6,6 @@ export const profiles: Record<keyof typeof source, string> = {
   authLogin: "Вход через CLI",
   authCustom: "Свой поставщик",
   title: "Профили",
-  back: "Назад",
   agents: "Агенты",
   agentProfiles: "Профили {agent}",
   add: "Добавить",
@@ -68,7 +67,7 @@ export const profiles: Record<keyof typeof source, string> = {
   save: "Сохранить",
   addAgent: "Добавить агентов",
   registryTitle: "Регистрация в ACP-реестре",
-  registrySearch: "Поиск",
+  registrySearch: "Поиск агентов",
   registryHint:
     "Агенты, которые поддерживают ACP. При добавлении такого агента он будет выполнять свои команды на этом устройстве. Необходимо узнать, кто первым предоставит такой агент. Добавленные агенты используют логин, предоставляемый CLI.",
   registryLoading: "Загрузка",

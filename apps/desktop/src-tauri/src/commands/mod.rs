@@ -3,6 +3,7 @@
 
 pub(crate) mod comparisons;
 pub(crate) mod git;
+pub(crate) mod github;
 pub(crate) mod local_files;
 pub(crate) mod plugins;
 pub(crate) mod profiles;

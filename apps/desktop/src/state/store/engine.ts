@@ -15,12 +15,14 @@ import { setSetupProgress } from "../setups";
 import { applyStreamEvents, indexWorkflows, mergeWorkflow, reduceEvent, updateLiveTurn } from "./reduce";
 import { reduceSubagentEvent } from "../subagentViews";
 import { loadSession, maybeUpdateInfoCache } from "./history";
+import { ultraTargetOf } from "../paneIds";
 import { openTabs, visibleSessions } from "./tabs";
 import { readLayout, restoreLayout } from "./savedLayout";
-import { applyLang, applyScale } from "./settings";
+import { applyLang, applyScale, withoutLeaving } from "./settings";
 import { leaves } from "../layout";
 import { changeView } from "./views";
 import { computerOf } from "@/lib/computerMark";
+import { standsForUltra, withRun } from "./ultraRuns";
 import { followLinks, rememberedSessions } from "./links";
 
 /** Engine event listener (only one per window, even if the store is reloaded during development) */
@@ -38,7 +40,8 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
     applyArtifactEvent: (event) => {
       switch (event.kind) {
         case "open_artifact":
-          get().openArtifact(event.url, "app:artifacts");
+          // An agent made it, so it waits at Home when another screen is open
+          withoutLeaving(set, get, () => get().openArtifact(event.url, "app:artifacts"));
           break;
         case "turn_started":
           // Do not flush buffered streaming updates first so the user bubble precedes any chunks from this turn.
@@ -126,10 +129,12 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
             if (e.workflow.status === "done") note(t("store.notifyWorkflowDone", { title: e.workflow.title }), true);
             if (e.workflow.status === "failed") note(t("store.notifyWorkflowFailed", { title: e.workflow.title }));
           }
+          if (e.workflow.ultra && !get().ultraRuns[e.workflow.id]) void get().loadUltraRuns(computerOf(e.workflow.id));
           const failedNow = before?.status === "running" && e.workflow.status === "failed";
           set((s) => ({
             workflows: { ...s.workflows, [e.workflow.id]: mergeWorkflow(s.workflows[e.workflow.id], e.workflow) },
             workflowsBySession: indexWorkflows(s.workflowsBySession, [e.workflow]),
+            ultraRuns: withRun(s.ultraRuns, e.workflow),
             ...(failedNow ? { failedWorkflows: { ...s.failedWorkflows, [e.workflow.id]: e.workflow.finished_at ?? Date.now() } } : {}),
           }));
           return;
@@ -212,7 +217,10 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
           }
           // Record turn ends as notifications for sessions not on screen (or when the app isn't in focus)
           if (e.type === "turn_ended") {
-            const shown = visibleSessions(s).includes(e.session_id) && document.hasFocus();
+            // One that stands for an Ultra Workflow is seen in that workflow's tab
+            const inView = (id: string | null) =>
+              id === e.session_id || (!!id && ultraTargetOf(id)?.sessionId === e.session_id && standsForUltra(s.ultraRuns, e.session_id));
+            const shown = visibleSessions(s).some(inView) && document.hasFocus();
             if (!shown) patch.unread = { ...s.unread, [e.session_id]: { at: Date.now(), error: !!e.error } };
           }
           return Object.keys(patch).length ? patch : s;
@@ -240,7 +248,10 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
       const sessions: Record<string, SessionView> = {};
       for (const r of [...records, ...(await rememberedSessions())]) sessions[r.id] = newView(r);
       // Restore the previous layout and the sessions shown in panes
-      const restored = restoreLayout(readLayout(), (id) => !!sessions[id] && isListed(sessions[id]));
+      const restored = restoreLayout(readLayout(), (id) => {
+        const session = sessions[ultraTargetOf(id)?.sessionId ?? id];
+        return !!session && isListed(session);
+      });
       const layout = restored;
       applyLang(sv.settings.language);
       applyScale(sv.settings.ui_scale);
@@ -263,6 +274,7 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
         if (openTabs({ ...get(), ...back }).length) set(back);
       }
       void get().loadRepoNames();
+      void get().loadUltraRuns();
       void api.scheduledResumes().then(
         (list) => set((s) => ({ resumes: { ...s.resumes, ...Object.fromEntries(list) } })),
         () => {},

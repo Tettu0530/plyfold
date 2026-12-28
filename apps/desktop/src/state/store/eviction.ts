@@ -2,7 +2,18 @@
 
 import { storeApi } from "./access";
 import { openTabs } from "./tabs";
-import { diffSessionOf, filesSessionOf, gitSessionOf, isDiff, isFiles, isGit, isTerminal, subagentTargetOf, terminalSessionOf } from "../paneIds";
+import {
+  diffSessionOf,
+  filesSessionOf,
+  gitSessionOf,
+  isDiff,
+  isFiles,
+  isGit,
+  isTerminal,
+  subagentTargetOf,
+  terminalSessionOf,
+  ultraTargetOf,
+} from "../paneIds";
 import { BUSY } from "./sessions";
 import { emptyTranscript, isBackgroundTaskOutcome } from "../transcript";
 
@@ -42,6 +53,8 @@ export function evictInactiveTranscripts(limit = MAX_LOADED_INACTIVE) {
       else {
         const sub = subagentTargetOf(tab);
         if (sub) keep.add(sub.parentId);
+        const ultra = ultraTargetOf(tab);
+        if (ultra) keep.add(ultra.sessionId);
       }
     }
     for (const [mainId, side] of Object.entries(st.sideChats)) {

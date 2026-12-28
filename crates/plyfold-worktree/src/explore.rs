@@ -8,7 +8,7 @@ use std::process::Stdio;
 
 use serde::Serialize;
 
-use crate::{WorktreeError, git, git_command};
+use crate::{WorktreeError, git, git_in};
 
 /// Entries shown in one folder at most (a generated folder can hold far more)
 const MAX_ENTRIES: usize = 5000;
@@ -69,9 +69,7 @@ fn ignored_names(root: &Path, rel: &str, entries: &[DirEntry]) -> HashSet<String
         let p = if rel.is_empty() { e.name.clone() } else { format!("{rel}/{}", e.name) };
         if e.dir { format!("{p}/") } else { p }
     };
-    let Ok(mut child) =
-        git_command().current_dir(root).args(["check-ignore", "-z", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
-    else {
+    let Ok(mut child) = git_in(root).args(["check-ignore", "-z", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
         return HashSet::new();
     };
     if let Some(mut stdin) = child.stdin.take() {
@@ -129,7 +127,7 @@ pub fn file_patch(root: &Path, rel: &str) -> Result<String, WorktreeError> {
         return git(root, &args);
     }
     // `git diff --no-index` exits 1 when the files differ, which is the whole point here
-    let out = git_command().current_dir(root).args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", &rel]).output()?;
+    let out = git_in(root).args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", &rel]).output()?;
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -145,7 +143,7 @@ mod tests {
     fn repo() -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("plyfold-explore-{}-{}", std::process::id(), next_number()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
-        let run = |args: &[&str]| assert!(git_command().current_dir(&dir).args(args).output().unwrap().status.success(), "{args:?}");
+        let run = |args: &[&str]| assert!(git_in(&dir).args(args).output().unwrap().status.success(), "{args:?}");
         run(&["init", "-q"]);
         run(&["config", "user.email", "t@example.com"]);
         run(&["config", "user.name", "t"]);

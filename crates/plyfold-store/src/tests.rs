@@ -142,6 +142,11 @@ fn workflows_are_saved_updated_and_failed_after_a_restart() {
     store.insert_workflow(&p).unwrap();
     assert!(store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Running).unwrap());
     assert!(!store.transition_workflow("w2", WorkflowStatus::Pending, WorkflowStatus::Denied).unwrap());
+    // Limits left out are the usual ones; limits that cannot be read are the narrowest
+    for (saved, access) in [("{}", Access::FullAccess), ("{\"access\":\"everything\"}", Access::ReadOnly), ("not json", Access::ReadOnly)] {
+        store.conn.lock().unwrap().execute("UPDATE workflows SET governance = ?1 WHERE id = 'w2'", [saved]).unwrap();
+        assert_eq!(store.get_workflow("w2").unwrap().governance.access, access, "{saved}");
+    }
 }
 
 #[test]
@@ -766,10 +771,10 @@ fn history_tail_starts_at_a_prompt_and_the_rest_follows_by_id() {
     // A dropped event still counts as read
     let next = store.append_event(&s.id, EventKind::Note, "next").unwrap();
     let last = store.append_event(&s.id, EventKind::Note, "dropped").unwrap();
-    let since = store.history_since(&s.id, tail.upto, 100, |e| e.payload != "dropped").unwrap();
+    let since = store.history_since_within(&s.id, tail.upto, 100, usize::MAX, |e| e.payload != "dropped").unwrap().unwrap();
     assert_eq!(since.events.iter().map(|e| e.id).collect::<Vec<_>>(), [next]);
     assert_eq!(since.upto, last);
-    assert!(store.history_since(&s.id, last, 100, keep).unwrap().events.is_empty());
+    assert!(store.history_since_within(&s.id, last, 100, usize::MAX, keep).unwrap().unwrap().events.is_empty());
 }
 
 #[test]
@@ -1025,4 +1030,32 @@ fn repositories_with_sessions_are_trusted_after_an_upgrade() {
     assert_eq!(store.unresolved_trusted_repos().unwrap(), Vec::<String>::new());
     assert!(store.is_repo_trusted("/code").unwrap());
     assert!(!store.is_repo_trusted("/code/app").unwrap());
+}
+
+#[test]
+fn ultra_workflows_are_listed_with_whether_their_session_was_started_for_them() {
+    let store = Store::open_in_memory().unwrap();
+    let (fresh, used) = (new(&store, "fresh"), new(&store, "used"));
+    let prompt = r#"{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"a","prompt":[]}}"#;
+    store.append_event(&used.id, EventKind::FrameOut, prompt).unwrap();
+    let later = crate::now_ms() + 1000;
+    let task = |status| UltraTask { status, ..Default::default() };
+    let record = |id: &str, session: &str, ultra: Option<UltraState>| -> WorkflowRecord {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "session_id": session, "title": id, "script": "", "inputs": null, "profile": null, "concurrency": 1, "status": "running",
+            "phase": null, "log": [], "agents": [], "result": null, "error": null, "created_at": later, "finished_at": null, "ultra": ultra,
+        }))
+        .unwrap()
+    };
+    let plan = UltraState { tasks: vec![task(UltraTaskStatus::Done), task(UltraTaskStatus::Skipped), task(UltraTaskStatus::Running)], ..Default::default() };
+    store.insert_workflow(&record("own", &fresh.id, Some(plan))).unwrap();
+    store.insert_workflow(&record("asked", &used.id, Some(UltraState::default()))).unwrap();
+    store.insert_workflow(&record("script", &used.id, None)).unwrap();
+    store.rename_workflow("asked", "Renamed").unwrap();
+    assert!(store.rename_workflow("missing", "x").is_err());
+
+    let runs = store.ultra_runs().unwrap();
+    let mut seen: Vec<_> = runs.iter().map(|r| (r.title.as_str(), r.own, r.done, r.total)).collect();
+    seen.sort();
+    assert_eq!(seen, [("Renamed", false, 0, 0), ("own", true, 2, 3)]);
 }

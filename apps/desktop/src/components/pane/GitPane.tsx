@@ -368,6 +368,7 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
               }}
               placeholder={t("diff.searchPlaceholder")}
               aria-label={t("diff.searchPlaceholder")}
+              title={t("diff.searchHint")}
               spellCheck={false}
               className="h-full min-w-0 grow bg-transparent text-xs outline-none placeholder:text-muted-foreground"
             />

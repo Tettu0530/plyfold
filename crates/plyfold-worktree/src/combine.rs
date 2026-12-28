@@ -8,7 +8,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Worktree, WorktreeError, git, git_command, verify};
+use crate::{Worktree, WorktreeError, git, git_in, verify};
 
 #[derive(Serialize)]
 pub struct Selection {
@@ -127,14 +127,13 @@ fn status_of(head: &[String]) -> &'static str {
 }
 
 fn names(dir: &Path, from: &str, to: &str) -> Result<HashSet<String>, WorktreeError> {
-    let raw = output(git_command().current_dir(dir).args(["diff-tree", "-r", "--no-renames", "--name-only", "-z", from, to]), "diff-tree")?;
+    let raw = output(git_in(dir).args(["diff-tree", "-r", "--no-renames", "--name-only", "-z", from, to]), "diff-tree")?;
     Ok(String::from_utf8_lossy(&raw).split('\0').filter(|p| !p.is_empty()).map(str::to_owned).collect())
 }
 
 fn source_patch(source: &Worktree, tree: &str, paths: &[String]) -> Result<String, WorktreeError> {
     let raw = output(
-        git_command()
-            .current_dir(&source.path)
+        git_in(&source.path)
             .args([
                 "--literal-pathspecs",
                 "diff",
@@ -250,8 +249,8 @@ pub fn preview(base: &Worktree, source: &Worktree, expected: &str, picks: &[Pick
     let temp = tempfile::tempdir()?;
     let index = temp.path().join("index");
     let with_index = || {
-        let mut cmd = git_command();
-        cmd.current_dir(&base.path).env("GIT_INDEX_FILE", &index);
+        let mut cmd = git_in(&base.path);
+        cmd.env("GIT_INDEX_FILE", &index);
         cmd
     };
     output(with_index().args(["read-tree", &base_tree]), "read-tree")?;
@@ -280,10 +279,7 @@ pub fn apply_picks(base: &Worktree, source: &Worktree, expected: &str, picks: &[
     input.flush()?;
     verify(result)?;
     git(&result.path, &["read-tree", "--reset", "-u", &base_tree])?;
-    output(
-        git_command().current_dir(&result.path).args(["apply", "--3way", "--index", "--recount", "--whitespace=nowarn", "--"]).arg(input.path()),
-        "apply selected changes",
-    )?;
+    output(git_in(&result.path).args(["apply", "--3way", "--index", "--recount", "--whitespace=nowarn", "--"]).arg(input.path()), "apply selected changes")?;
     Ok(())
 }
 
@@ -342,8 +338,8 @@ pub(crate) fn folder_tree(dir: &Path) -> Result<String, WorktreeError> {
     let index = temp.path().join("index");
     let original = git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
     let with_index = || {
-        let mut cmd = git_command();
-        cmd.current_dir(dir).env("GIT_INDEX_FILE", &index);
+        let mut cmd = git_in(dir);
+        cmd.env("GIT_INDEX_FILE", &index);
         cmd
     };
     match std::fs::copy(Path::new(original.trim_end_matches(['\r', '\n'])), &index) {
@@ -360,7 +356,7 @@ pub(crate) fn folder_tree(dir: &Path) -> Result<String, WorktreeError> {
 
 pub fn selection(wt: &Worktree) -> Result<Selection, WorktreeError> {
     let tree = snapshot(wt)?;
-    let raw = output(git_command().current_dir(&wt.path).args(["diff-tree", "-r", "--no-renames", "--name-only", "-z", &wt.base, &tree]), "diff-tree")?;
+    let raw = output(git_in(&wt.path).args(["diff-tree", "-r", "--no-renames", "--name-only", "-z", &wt.base, &tree]), "diff-tree")?;
     let files = String::from_utf8(raw).map_err(|_| {
         WorktreeError::Op(plyfold_i18n::tr!(
             "UTF-8 で表せないパスがあるため、この候補の変更を選べません",

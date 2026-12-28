@@ -74,6 +74,9 @@ impl Config {
                 profiles: BTreeMap<String, ProfileDef>,
             }
             let o: Overlay = toml::from_str(&text).with_context(|| format!("invalid config file: {}", local.display()))?;
+            let replaced: Vec<&str> = o.agents.keys().filter(|name| cfg.agents.contains_key(*name)).map(String::as_str).collect();
+            let replaced = if replaced.is_empty() { "no agents".to_string() } else { replaced.join(", ") };
+            eprintln!("overlay: {} (replaces {replaced})", local.display());
             cfg.agents.extend(o.agents);
             cfg.profiles.extend(o.profiles);
         }

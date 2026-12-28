@@ -15,6 +15,7 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 ## Motion
 
 - Panes, menus and popovers open and close without spring or morph effects (the earlier liquid-glass motion was removed)
+- The one thing that changes its shape is the phone's message box: a one-line pill until it is touched, then the full box
 - With macOS "Reduce motion" enabled, remaining animations become a 150ms fade
 - The glass texture (background blur) is only for floating layers (popovers, dialogs, permission requests)
 
@@ -30,7 +31,9 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 ```
 
 - **Sessions come first; panes are views**. Closing a pane keeps the session, which can be reopened from the sidebar (arranging panes Herdr-style does not conflict with organizing history)
-- A strip of icons at the left edge (search, past comparisons, plugins, trash, profiles, settings) is always there, also with the sidebar closed or Settings open. The sidebar beside it holds sessions only
+- A strip of icons at the left edge is always there. It switches between Home (the sidebar and the panes) and the other screens: repositories, Plyfold Remote, plugins, profiles and settings. They are equals, so none has a Back button. Search, past comparisons and the trash are there too
+- The view tabs in the title bar belong to Home. On another screen none is marked, and a click goes Home to that view. So does anything that opens in a pane, except what an agent opens by itself
+- The sidebar holds sessions only
 - Each sidebar row shows its status (working, awaiting permission, unresponsive, idle, stopped, error) as both a colored dot and text
 
 ## Input (the best of Claude Code and OpenCode)
@@ -53,7 +56,7 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 - An inbox button in the status bar lists everything waiting on the person across sessions: permission requests, agent questions, workflows waiting to be allowed, workflow questions (`plyfold.ask`), sessions that stopped with an error and comparison candidates whose checks failed. The button shows the count only when it is not zero
 - Items are grouped by comparison or workflow, then by session. A simple choice is answered in place (allow once, always allow, deny; one option of a question; allow or decline a workflow); anything else opens the session at the request. "Allow all" answers a group's requests of one tool kind once each, after a confirmation that lists them
 - The macOS Dock badge shows the same number. A turn that finishes well never adds to it and posts its notification without a sound; it only marks the session unread
-- ⌘⇧I opens it (rebindable in Settings → Keyboard), ↑ ↓ move between items, ⏎ opens one
+- ⌘⇧I opens it (rebindable in Settings → Key bindings), ↑ ↓ move between items, ⏎ opens one
 - The inbox keeps no state of its own besides failed checks set aside: it reads the session views, the workflow records, the session records and the comparison checks (`apps/desktop/src/state/inbox.ts`)
 
 ## Diffs
@@ -63,7 +66,10 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 
 ## New session
 
-- The first prompt, the profile (CLI × key), the repository, and whether to use a worktree
+- What to start is a row of tabs, then the message box, then one labelled row for each thing it needs: the profile
+  (CLI × key), the repository, the workspace. A row shows what is set; the choices open from it
+- Every kind of start uses the same rows. A comparison and an Ultra Workflow add their own; nothing else is on the screen
+- The tabs and the message box keep their place when the rows change
 - Config option choices are not known until the agent starts, so "the values last used with this profile" are shown as defaults
 
 ## Profiles

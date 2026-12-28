@@ -60,10 +60,17 @@ import type {
   ToolActivity,
   WorkflowAccess,
   UltraRequest,
+  UltraRun,
   WorkflowRecord,
   SettingsView,
   WtStatus,
   StartBranches,
+  GithubCloneProgress,
+  GithubEntry,
+  GithubItem,
+  GithubLink,
+  GithubListKind,
+  GithubRepo,
   TextFile,
   WriteOutcome,
   RepoEntry,
@@ -112,6 +119,14 @@ export const api = {
     created?: (record: SessionRecord) => void,
   ) => invoke<SessionRecord>("start_session", { ...args, created: new Channel(created) }),
   /** The branches a new session in this folder can start from; with `fetch`, the remote is fetched first (briefly) */
+  githubLink: (link: string, folder: string | null) => invoke<GithubLink>("github_link", { link, folder }),
+  githubItem: (link: string) => invoke<GithubItem | null>("github_item", { link }),
+  githubRepos: () => invoke<GithubRepo[]>("github_repos"),
+  githubRepoOf: (path: string) => invoke<string | null>("github_repo_of", { path }),
+  githubList: (repo: string, kind: GithubListKind, query: string) => invoke<GithubEntry[]>("github_list", { repo, kind, query }),
+  githubClone: (id: string, link: string) => invoke<string>("github_clone", { id, link }),
+  githubCancelClone: (id: string) => invoke<void>("github_cancel_clone", { id }),
+  githubStart: (path: string, link: string, head: string | null) => invoke<{ base: string | null; setup: string | null }>("github_start", { path, link, head }),
   startBranches: (path: string, fetch: boolean) => invoke<StartBranches>("start_branches", { path, fetch }),
   startChat: (profile: string, title: string, created?: (record: SessionRecord) => void) =>
     invoke<SessionRecord>("start_chat", { profile, title, created: new Channel(created) }),
@@ -253,9 +268,15 @@ export const api = {
   cancel: (id: string) => invoke<void>("cancel", { id }),
   cancelSubagent: (id: string, subagentId: string) => invoke<void>("cancel_subagent", { id, subagentId }),
   workflows: (session: string) => invoke<WorkflowRecord[]>("workflows", { session }),
+  ultraRuns: () => invoke<UltraRun[]>("ultra_runs"),
+  renameWorkflow: (id: string, title: string) => invoke<void>("rename_workflow", { id, title }),
   workflowScript: (id: string) => invoke<string>("workflow_script", { id }),
   workflowActivity: (id: string) => invoke<Record<string, ToolActivity>>("workflow_activity", { id }),
-  requestUltraWorkflow: (session: string, request: UltraRequest) => invoke<WorkflowRecord>("request_ultra_workflow", { session, request }),
+  requestUltraWorkflow: (session: string, request: UltraRequest, attachments: AttachmentWire[] = []) =>
+    invoke<WorkflowRecord>("request_ultra_workflow", { session, request, attachments }),
+  /** Carry an ended Ultra Workflow on; an empty prompt goes on from where it failed or was stopped */
+  continueUltraWorkflow: (id: string, prompt: string, attachments: AttachmentWire[] = []) =>
+    invoke<void>("continue_ultra_workflow", { id, prompt, attachments }),
   approveWorkflow: (id: string, access?: WorkflowAccess) => invoke<void>("approve_workflow", { id, access: access ?? null }),
   denyWorkflow: (id: string) => invoke<void>("deny_workflow", { id }),
   answerWorkflow: (id: string, answer: string | string[]) => invoke<void>("answer_workflow", { id, answer }),
@@ -300,6 +321,7 @@ export const api = {
   linkState: (id: string) => invoke<LinkState>("link_state", { id }),
   /** What a linked computer has going on, read when it connects */
   sessionsOn: (pc: string) => invokeOn<SessionRecord[]>(pc, "list_sessions"),
+  ultraRunsOn: (pc: string) => invokeOn<UltraRun[]>(pc, "ultra_runs"),
   resumesOn: (pc: string) => invokeOn<[string, number][]>(pc, "scheduled_resumes"),
   mailOn: (pc: string) => invokeOn<[string, PendingMail][]>(pc, "waiting_mail"),
   profilesOn: (pc: string) => invokeOn<ProfileSummary[]>(pc, "list_profiles"),
@@ -359,6 +381,10 @@ export interface BrowserRect {
   y: number;
   width: number;
   height: number;
+}
+
+export function onGithubClone(handler: (e: GithubCloneProgress) => void): Promise<UnlistenFn> {
+  return listen<GithubCloneProgress>("github-clone", (msg) => handler(msg.payload));
 }
 
 export function onBrowserEvent(handler: (e: BrowserEvent) => void): Promise<UnlistenFn> {

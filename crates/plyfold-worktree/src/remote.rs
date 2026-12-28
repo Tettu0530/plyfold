@@ -216,7 +216,7 @@ fn need_upstream(dir: &Path) -> Result<(), WorktreeError> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
-    let out = crate::git_command().args(args).current_dir(dir).stdin(Stdio::null()).output()?;
+    let out = crate::git_in(dir).args(args).stdin(Stdio::null()).output()?;
     if !out.status.success() {
         return Err(WorktreeError::Git { args: args.join(" "), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() });
     }
@@ -224,7 +224,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
 }
 
 /// Run a command that may talk to the network: no prompts, and killed after the time limit
-fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
+pub(crate) fn run_network(program: &str, dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
     let (status, out, err) = run_network_raw(program, dir, args)?;
     if !status.success() {
         return Err(WorktreeError::Git { args: format!("{program} {}", args.join(" ")), stderr: redact(String::from_utf8_lossy(&err).trim()) });
@@ -247,10 +247,9 @@ pub(crate) fn fetch_within(dir: &Path, remote: &str, limit: Duration) -> Result<
 }
 
 fn run_network_within(program: &str, dir: &Path, args: &[&str], limit: Duration) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), WorktreeError> {
-    let mut cmd = if program == "git" { crate::git_command() } else { crate::command(program) };
+    let mut cmd = crate::pinned::command_in(program, dir);
     let mut child = cmd
         .args(args)
-        .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
         .stdin(Stdio::null())
@@ -406,13 +405,17 @@ pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
     };
 
     // A base that is the branch itself or its own upstream says nothing new
-    let base = base.filter(|b| Some(*b) != branch.as_deref() && Some(*b) != upstream.as_deref() && git(dir, &["rev-parse", "--verify", "--quiet", b]).is_ok());
+    let base = base
+        .filter(|b| Some(*b) != branch.as_deref() && Some(*b) != upstream.as_deref())
+        .map(|name| (name, crate::start::rev(dir, name)))
+        .filter(|(_, rev)| git(dir, &["rev-parse", "--verify", "--quiet", rev]).is_ok());
+    let (base, base_rev) = base.as_ref().map_or((None, None), |(name, rev)| (Some(*name), Some(rev.as_str())));
 
     let ((behind_base, ahead_base), log, unpushed, remote_url, fetched_at, conflict) = std::thread::scope(|s| {
         let conflict_h = s.spawn(|| conflict(dir));
-        let base_counts_h = base.map(|b| s.spawn(move || counts(dir, &format!("{b}...HEAD"))));
+        let base_counts_h = base_rev.map(|b| s.spawn(move || counts(dir, &format!("{b}...HEAD"))));
         let log_h = s.spawn(|| {
-            let range = base.map(|b| format!("{b}..HEAD"));
+            let range = base_rev.map(|b| format!("{b}..HEAD"));
             let max = format!("--max-count={}", if base.is_some() { MAX_COMMITS } else { 10 });
             let mut args = vec!["log", "--no-show-signature", "--format=%h%x1f%s%x1f%an%x1f%ct", max.as_str()];
             if let Some(r) = range.as_deref() {
@@ -514,6 +517,30 @@ pub fn fetch(dir: &Path) -> Result<(), WorktreeError> {
     run_network("git", dir, &["fetch", "--quiet", "--prune", "origin"]).map(|_| ())
 }
 
+/// What to push for a branch: its full name, since git reads "+main" as main with force
+pub(crate) fn branch_ref(branch: &str) -> String {
+    format!("refs/heads/{branch}")
+}
+
+/// Fails unless `shown`, the branch the person was asked about, is still checked out
+pub fn still_on(dir: &Path, shown: &str) -> Result<(), WorktreeError> {
+    let now = crate::current_branch(dir);
+    if now.as_deref() == Some(shown) {
+        return Ok(());
+    }
+    let now = now.unwrap_or_else(|| "HEAD".into());
+    Err(WorktreeError::Op(plyfold_i18n::tr!(
+        "ブランチが {shown} から {now} に変わっています。確認してからもう一度実行してください",
+        "The branch changed from {shown} to {now}. Check it, then try again",
+        "分支已从 {shown} 变为 {now}。请确认后重试",
+        "La rama cambió de {shown} a {now}. Compruébala y vuelve a intentarlo",
+        "A branch mudou de {shown} para {now}. Confira e tente novamente",
+        "La branche est passée de {shown} à {now}. Vérifiez-la, puis réessayez",
+        "브랜치가 {shown}에서 {now}(으)로 바뀌었습니다. 확인한 뒤 다시 시도하세요",
+        "Ветка сменилась с {shown} на {now}. Проверьте её и повторите попытку"
+    )))
+}
+
 /// Push the current branch to origin, setting it as the upstream the first time. Returns the upstream
 pub fn push(dir: &Path) -> Result<String, WorktreeError> {
     need_origin(dir)?;
@@ -542,7 +569,7 @@ pub fn push(dir: &Path) -> Result<String, WorktreeError> {
             "Ветка {branch} не отправлена, поскольку её имя начинается с -"
         )));
     }
-    run_network("git", dir, &["push", "--quiet", "--set-upstream", "origin", &branch])?;
+    run_network("git", dir, &["push", "--quiet", "--set-upstream", "origin", &branch_ref(&branch)])?;
     Ok(format!("origin/{branch}"))
 }
 
@@ -653,6 +680,8 @@ pub fn pull_request(dir: &Path) -> Result<Option<PullRequest>, WorktreeError> {
 }
 
 pub fn parse_pr(json: &str) -> Option<PullRequest> {
+    // Drawn as links, also on a phone
+    let page = |u: &&str| u.starts_with("https://") || u.starts_with("http://");
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let mut checks = Checks::default();
     let mut failing = Vec::new();
@@ -671,14 +700,14 @@ pub fn parse_pr(json: &str) -> Option<PullRequest> {
                     Some(workflow) => format!("{workflow} / {name}"),
                     None => name.to_string(),
                 };
-                let url = c["detailsUrl"].as_str().or_else(|| c["targetUrl"].as_str()).filter(|u| !u.is_empty()).map(str::to_string);
+                let url = c["detailsUrl"].as_str().or_else(|| c["targetUrl"].as_str()).filter(page).map(str::to_string);
                 failing.push(FailedCheck { name, url });
             }
         }
     }
     Some(PullRequest {
         number: v["number"].as_u64()?,
-        url: v["url"].as_str()?.to_string(),
+        url: v["url"].as_str().filter(page)?.to_string(),
         title: v["title"].as_str().unwrap_or_default().to_string(),
         state: v["state"].as_str().unwrap_or("OPEN").to_string(),
         draft: v["isDraft"].as_bool().unwrap_or(false),
@@ -896,5 +925,9 @@ mod tests {
         assert_eq!(pr.checks, Checks { passed: 2, failed: 2, pending: 2 });
         assert_eq!(pr.failing, [FailedCheck { name: "CI / test".into(), url: Some("https://ci/1".into()) }, FailedCheck { name: "lint".into(), url: None }]);
         assert!(parse_pr("not json").is_none());
+        // Only web pages are links
+        assert!(parse_pr(r#"{"number":12,"url":"javascript:alert(1)"}"#).is_none());
+        let odd = r#"{"number":1,"url":"https://github.com/o/r/pull/1","statusCheckRollup":[{"name":"t","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"file:///x"}]}"#;
+        assert_eq!(parse_pr(odd).unwrap().failing[0].url, None);
     }
 }

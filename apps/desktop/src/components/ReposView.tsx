@@ -1,6 +1,7 @@
-// Settings → Repositories: per repository, what a new worktree gets (files copied in, a setup script), which kinds of
+// Repositories screen, opened from the rail: per repository, what a new worktree gets (files copied in, a setup script), which kinds of
 // tool calls are allowed without asking, and how its sessions are reviewed (rules, and a reviewer from the start)
-import { ChevronLeft, ChevronRight, FolderGit2, Search } from "lucide-react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { FolderGit2, FolderOpen, Folders, Search, Settings2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -11,8 +12,11 @@ import { useStore } from "@/state/store";
 import { useT, type MessageKey } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { parseCommands } from "@/lib/checks";
-import type { RepoEntry, RepoSettings as Settings } from "@/lib/types";
+import type { AppSettings, RepoEntry, RepoSettings as Settings } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { ProfileOption } from "./icons";
+import { LIST_ITEM, Part, Row, SaveError, Screen, useChangeSetting } from "./Screen";
+import { WorktreeCleanup } from "./WorktreeCleanup";
 
 const KINDS: { value: string; label: MessageKey }[] = [
   { value: "read", label: "settings.allowRead" },
@@ -29,16 +33,19 @@ const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 /** Something other than the defaults is set for it */
 const configured = (s: Settings) => !!(s.name || s.setup || s.copy.length || s.allow.length || s.review || s.reviewer || s.checks?.length);
 
-/** The repositories worked in, latest first. One opens on a page of its own, so the list stays short of its settings */
-export function RepoSettings({ open, onOpen, onError }: { open: string | null; onOpen: (path: string | null) => void; onError: (e: string | null) => void }) {
+/** The repositories worked in, latest first, and beside them the settings of the one picked. With none picked: what goes for all */
+export function ReposView() {
   const t = useT();
+  const open = useStore((s) => s.reposView?.repo ?? null);
+  const pick = useStore((s) => s.openRepos);
+  const { change, error, setError } = useChangeSetting();
   const [repos, setRepos] = useState<RepoEntry[] | null>(null);
   const [query, setQuery] = useState("");
   const records = useStore((s) => s.records);
   useEffect(() => {
     if (!inTauri) return setRepos([]);
-    api.listRepos().then(setRepos, (e) => onError(String(e)));
-  }, [onError]);
+    api.listRepos().then(setRepos, (e) => setError(String(e)));
+  }, [setError]);
   const shown = useMemo(() => {
     const last: Record<string, number> = {};
     for (const r of Object.values(records)) if (r.repo_path) last[r.repo_path] = Math.max(last[r.repo_path] ?? 0, r.updated_at);
@@ -47,70 +54,126 @@ export function RepoSettings({ open, onOpen, onError }: { open: string | null; o
       .filter((r) => words.every((w) => `${r.settings.name}\n${r.path}`.toLowerCase().includes(w)))
       .sort((a, b) => (last[b.path] ?? 0) - (last[a.path] ?? 0) || a.path.localeCompare(b.path));
   }, [repos, records, query]);
-  if (!repos) return null;
-  const current = repos.find((r) => r.path === open);
-  if (current) {
-    const save = (settings: Settings) => {
-      setRepos((rs) => rs && rs.map((r) => (r.path === current.path ? { ...r, settings } : r)));
-      api.saveRepoSettings(current.path, settings).then(
-        () => {
-          onError(null);
-          void useStore.getState().loadRepoNames();
-        },
-        (e) => onError(String(e)),
-      );
-    };
-    return (
-      <div className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1 border-b pb-5">
-          <button
-            type="button"
-            onClick={() => onOpen(null)}
-            className="-ml-1 flex h-7 items-center gap-1 self-start rounded-md pr-2 pl-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <ChevronLeft className="size-4" aria-hidden />
-            {t("settings.reposAll")}
-          </button>
-          <h3 className="text-sm font-medium">{current.settings.name || base(current.path)}</h3>
-          <span className="font-mono text-xs break-all text-muted-foreground select-text">{current.path}</span>
-        </div>
-        <RepoForm key={current.path} folder={base(current.path)} settings={current.settings} onSave={save} />
-      </div>
+  const current = repos?.find((r) => r.path === open);
+  const save = (path: string, settings: Settings) => {
+    setRepos((rs) => rs && rs.map((r) => (r.path === path ? { ...r, settings } : r)));
+    api.saveRepoSettings(path, settings).then(
+      () => {
+        setError(null);
+        void useStore.getState().loadRepoNames();
+      },
+      (e) => setError(String(e)),
     );
-  }
-  if (repos.length === 0) return <p className="text-xs leading-relaxed text-muted-foreground">{t("settings.reposEmpty")}</p>;
+  };
   return (
-    <div className="flex flex-col gap-3">
-      {repos.length > SEARCH_FROM && (
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" aria-hidden />
-          <Input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("settings.reposSearch")}
-            aria-label={t("settings.reposSearch")}
-            className="pl-8"
-          />
+    <Screen title={t("settings.sectionRepos")}>
+      <div className="flex min-h-0 grow">
+        <nav aria-label={t("settings.sectionRepos")} className="flex w-64 shrink-0 flex-col gap-2 border-r py-3">
+          {repos && repos.length > SEARCH_FROM && (
+            <div className="relative mx-2 shrink-0">
+              <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              <Input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("settings.reposSearch")}
+                aria-label={t("settings.reposSearch")}
+                className="h-8 pl-7"
+              />
+            </div>
+          )}
+          <ul className="m-0 flex min-h-0 list-none flex-col gap-0.5 overflow-y-auto px-2 py-0.5">
+            <li>
+              <button type="button" aria-current={!current} onClick={() => pick()} className={cn(LIST_ITEM, "h-8 items-center", !current && "bg-accent")}>
+                <Folders className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 truncate">{t("settings.reposAll")}</span>
+              </button>
+            </li>
+            {shown.map((r) => (
+              <li key={r.path}>
+                <button
+                  type="button"
+                  aria-current={r === current}
+                  onClick={() => pick(r.path)}
+                  title={r.path}
+                  className={cn(LIST_ITEM, "items-start py-1.5", r === current && "bg-accent")}
+                >
+                  <FolderGit2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="flex min-w-0 grow flex-col">
+                    <span className="truncate">{r.settings.name || base(r.path)}</span>
+                    <span className="truncate font-mono text-xs text-muted-foreground">{r.path}</span>
+                  </span>
+                  {configured(r.settings) && (
+                    <Settings2 className="mt-1 size-3.5 shrink-0 text-muted-foreground" role="img" aria-label={t("settings.repoConfigured")} />
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {repos && shown.length === 0 && (
+            <p className="px-4 text-xs leading-relaxed text-muted-foreground">{t(repos.length === 0 ? "settings.reposEmpty" : "settings.reposNoMatch")}</p>
+          )}
+        </nav>
+        <div key={current?.path} className="min-h-0 min-w-0 grow overflow-y-auto">
+          <div className="mx-auto flex max-w-[640px] min-w-0 flex-col gap-5 px-6 py-8">
+            {current ? (
+              <>
+                <div className="flex flex-col gap-1">
+                  <h2 className="text-base font-medium">{current.settings.name || base(current.path)}</h2>
+                  <span className="font-mono text-xs break-all text-muted-foreground select-text">{current.path}</span>
+                </div>
+                <RepoForm folder={base(current.path)} settings={current.settings} onSave={(settings) => save(current.path, settings)} />
+              </>
+            ) : (
+              // One asked for is not known before the list is read
+              repos && <AllRepos change={change} />
+            )}
+            <SaveError error={error} />
+          </div>
         </div>
-      )}
-      {shown.length === 0 && <p className="text-xs text-muted-foreground">{t("settings.reposNoMatch")}</p>}
-      <ul aria-label={t("settings.sectionRepos")} className="m-0 flex max-h-80 list-none flex-col gap-0.5 overflow-y-auto p-0">
-        {shown.map((r) => (
-          <li key={r.path}>
-            <button type="button" onClick={() => onOpen(r.path)} className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left hover:bg-accent">
-              <FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="max-w-[50%] shrink-0 truncate font-medium">{r.settings.name || base(r.path)}</span>
-              <span className="min-w-0 grow truncate font-mono text-xs text-muted-foreground" title={r.path}>
-                {r.path}
-              </span>
-              {configured(r.settings) && <span className="shrink-0 text-xs text-muted-foreground">{t("settings.repoConfigured")}</span>}
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      </div>
+    </Screen>
+  );
+}
+
+/** What goes for every repository: where clones go, and the worktrees */
+function AllRepos({ change }: { change: (patch: Partial<AppSettings>) => void }) {
+  const t = useT();
+  const settings = useStore((s) => s.settings);
+  return (
+    <>
+      <h2 className="text-base font-medium">{t("settings.reposAll")}</h2>
+      <Part title={t("settings.sectionClones")}>
+        <Row label={t("settings.cloneDir")} detail={<span className="font-mono break-all">{settings.clone_dir || "~/Plyfold"}</span>}>
+          <div className="flex gap-2">
+            {settings.clone_dir && (
+              <button type="button" onClick={() => change({ clone_dir: "" })} className="h-8 rounded-lg px-3 text-muted-foreground hover:bg-accent">
+                {t("settings.cloneDirReset")}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                void openDialog({ directory: true, multiple: false, title: t("settings.cloneDir") }).then(
+                  (dir) => typeof dir === "string" && dir && change({ clone_dir: dir }),
+                  () => {},
+                )
+              }
+              className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-3 hover:bg-accent"
+            >
+              <FolderOpen className="size-3.5" aria-hidden />
+              {t("settings.cloneDirChange")}
             </button>
-          </li>
-        ))}
-      </ul>
-    </div>
+          </div>
+        </Row>
+      </Part>
+      <Part title={t("settings.sectionWorktrees")}>
+        <Row label={t("settings.cleanup")} htmlFor="st-cleanup" detail={t("settings.cleanupDetail")}>
+          <Switch id="st-cleanup" checked={settings.cleanup_after_merge} onCheckedChange={(v) => change({ cleanup_after_merge: v })} />
+        </Row>
+        <WorktreeCleanup />
+      </Part>
+    </>
   );
 }
 

@@ -3,8 +3,8 @@
 //! It is off until turned on in Settings, listens on 127.0.0.1 only (Tailscale Serve, or another proxy the person sets
 //! up, brings it to their own devices), and is a list of what may be done: reading sessions and their changes, and for a
 //! device allowed to operate, starting a session, sending a prompt, switching the mode or model, stopping a turn,
-//! answering a permission or a question, and starting, answering or stopping a workflow. Writing files, settings, keys,
-//! plugins, terminals and merging have no route here. A phone pairs with a code shown on this computer, is let in by
+//! answering a permission or a question, and starting, answering or stopping a workflow. A device with full access also
+//! uses Git (remote_git.rs). Writing files, settings, keys, plugins and terminals have no route for a phone. A phone pairs with a code shown on this computer, is let in by
 //! someone at it, and keeps a token in a cookie; only its hash is stored.
 //!
 //! The conversation is sent as the session's log, by event id: a phone that comes back asks for what follows the last
@@ -35,6 +35,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::{Notify, OnceCell, broadcast, mpsc, watch};
 
+use crate::remote_manage::{folder_of, known_branch};
 use crate::remote_push::{self, Sender, Subscription};
 use crate::remote_serve::{self, Network, Reach};
 use crate::{AppState, CmdResult, err, link, platform};
@@ -86,6 +87,8 @@ const SERVED_CHECK: Duration = Duration::from_secs(60);
 const REACH_CHECK: Duration = Duration::from_secs(30);
 /// Changes are gathered this long before they are sent
 const GATHER: Duration = Duration::from_millis(200);
+/// How long a built `state` payload may be reused across phones when nothing newer arrived
+const STATE_CACHE_TTL: Duration = Duration::from_secs(2);
 /// How the phone's page and this server talk. A page kept from one computer may meet a newer or older one: raise it when
 /// a page would misread what the other sends
 const PROTOCOL: u32 = 1;
@@ -137,7 +140,8 @@ pub(crate) enum Access {
     #[default]
     View,
     Operate,
-    /// Work here as if sitting at this computer, terminals included (link_host.rs)
+    /// A phone also commits, pushes and merges (remote_git.rs). A linked computer works here as if sitting at this one,
+    /// terminals included (link_host.rs)
     Full,
 }
 
@@ -145,6 +149,43 @@ struct Pairing {
     code: String,
     until: Instant,
     tries: u8,
+}
+
+#[derive(PartialEq, Eq)]
+struct StateMeta {
+    computer: Option<String>,
+    labels: Vec<(String, String)>,
+    sort: String,
+    chat_name: String,
+    order: Vec<String>,
+}
+
+struct CachedState {
+    built_at: Instant,
+    meta: StateMeta,
+    base: Value,
+    rendered: [Option<Arc<String>>; 3],
+}
+
+impl CachedState {
+    fn render(&mut self, access: Access) -> Arc<String> {
+        let index = match access {
+            Access::View => 0,
+            Access::Operate => 1,
+            Access::Full => 2,
+        };
+        if let Some(json) = &self.rendered[index] {
+            return json.clone();
+        }
+        // A page from before there was a third level (0.33) knows only the first two
+        let (shown_access, full) = if access == Access::Full { (Access::Operate, true) } else { (access, false) };
+        let mut data = self.base.clone();
+        data["access"] = json!(shown_access);
+        data["full"] = json!(full);
+        let json = Arc::new(serde_json::to_string(&data).unwrap_or_default());
+        self.rendered[index] = Some(json.clone());
+        json
+    }
 }
 
 pub(crate) struct Remote {
@@ -169,6 +210,8 @@ pub(crate) struct Remote {
     /// The first request to the address is on its way, which gets the certificate
     warming: AtomicBool,
     look_again: Notify,
+    /// Shared `state` SSE payload across connected phones
+    state_cache: Mutex<Option<CachedState>>,
 }
 
 /// The latest prompts by device and the phone's own id for them, so one sent again over a poor connection runs once.
@@ -226,6 +269,7 @@ impl Remote {
             reach: watch::Sender::new(Reach::Trying),
             warming: AtomicBool::new(false),
             look_again: Notify::new(),
+            state_cache: Mutex::new(None),
         });
         tauri::async_runtime::spawn(remote.clone().run());
         tauri::async_runtime::spawn(remote.clone().announce());
@@ -326,7 +370,7 @@ impl Remote {
         self.devices.access(id)
     }
 
-    fn operates(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
+    pub(crate) fn operates(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
         self.devices.operates(headers)
     }
 
@@ -336,7 +380,7 @@ impl Remote {
 
     /// Whether it still has it
     pub(crate) fn in_control(&self, id: &str) -> bool {
-        self.access(id) == Some(Access::Full)
+        self.devices.in_control(id)
     }
 
     pub(crate) fn app(&self) -> &AppHandle {
@@ -371,6 +415,12 @@ impl Remote {
             return Err(StatusCode::NOT_FOUND);
         }
         Ok(device)
+    }
+
+    /// The same, for something that takes full access
+    pub(crate) fn full(&self, headers: &HeaderMap, session: &str) -> Result<(), StatusCode> {
+        self.devices.full(headers)?;
+        self.reads(headers, session)
     }
 
     pub(crate) fn seen(&self, id: &str) {
@@ -440,13 +490,23 @@ impl Devices {
         Ok(device.id)
     }
 
-    /// The linked computer behind a request, if it was given full control
-    pub(crate) fn controls(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
+    /// The device behind a request, if it was given full access
+    fn full(&self, headers: &HeaderMap) -> Result<Device, StatusCode> {
         let device = self.behind(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-        if !device.approved || !device.computer || device.access != Access::Full {
+        if !device.approved || device.access != Access::Full {
             return Err(StatusCode::FORBIDDEN);
         }
-        Ok(device.id)
+        Ok(device)
+    }
+
+    /// The linked computer behind a request, if it may work here. A phone never may, whatever its access: its page has no
+    /// use for a terminal, and a browser keeps its cookie less well
+    pub(crate) fn controls(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
+        self.full(headers).and_then(|d| if d.computer { Ok(d.id) } else { Err(StatusCode::FORBIDDEN) })
+    }
+
+    fn in_control(&self, id: &str) -> bool {
+        self.list.lock().unwrap().iter().any(|d| d.id == id && d.approved && d.computer && d.access == Access::Full)
     }
 
     /// The computer that asks to be unlinked. Also one that refuses while this computer is still linking with it: all it
@@ -636,6 +696,8 @@ fn router(remote: Arc<Remote>) -> axum::Router {
         .route("/api/files", get(files))
         .route("/api/form", post(form).layer(DefaultBodyLimit::max(MAX_BODY)))
         .merge(crate::link_host::routes())
+        .merge(crate::remote_manage::routes())
+        .merge(crate::remote_git::routes())
         .fallback(page)
         .layer(DefaultBodyLimit::max(1024))
         .layer(middleware::from_fn_with_state(remote.clone(), guard))
@@ -846,10 +908,15 @@ struct PromptBody {
 struct StartBody {
     /// The phone's own id for this session
     id: String,
-    /// One of the folders and profiles `choices` gave
-    folder: String,
+    /// One of the folders `choices` gave. None: a conversation without one
+    #[serde(default)]
+    folder: Option<String>,
+    /// One of the profiles it gave
     profile: String,
     worktree: bool,
+    /// The branch the worktree starts from, when not the usual one
+    #[serde(default)]
+    base: Option<String>,
     text: String,
     #[serde(default)]
     images: Vec<String>,
@@ -885,13 +952,13 @@ fn refusal(error: &CoreError) -> (StatusCode, &'static str) {
     }
 }
 
-fn refused(error: &CoreError) -> Response {
+pub(crate) fn refused(error: &CoreError) -> Response {
     let (status, reason) = refusal(error);
     (status, Json(json!({ "reason": reason, "message": error.to_string() }))).into_response()
 }
 
 /// Do something in the engine to its end, even if the phone goes away meanwhile, and answer with how it went
-async fn act(work: impl Future<Output = Result<(), CoreError>> + Send + 'static) -> Response {
+pub(crate) async fn act(work: impl Future<Output = Result<(), CoreError>> + Send + 'static) -> Response {
     match tauri::async_runtime::spawn(work).await {
         Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
         Ok(Err(error)) => refused(&error),
@@ -1010,7 +1077,12 @@ async fn workflow(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(
         return status.into_response();
     }
     // What was not shown whole is allowed on the computer
-    if matches!(body.act, WorkflowAct::Allow { .. }) && known.is_none_or(|w| too_long(&w)) {
+    if matches!(body.act, WorkflowAct::Allow { .. }) && known.as_ref().is_none_or(too_long) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if let (WorkflowAct::Allow { access }, Some(w)) = (&body.act, &known)
+        && raises_to_unrestricted(*access, w.governance.access)
+    {
         return StatusCode::BAD_REQUEST.into_response();
     }
     let engine = remote.engine.clone();
@@ -1025,24 +1097,132 @@ async fn workflow(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(
     .await
 }
 
+/// Unrestricted access is chosen on the computer, where its warning is shown; a phone allows it only when it was
+fn raises_to_unrestricted(access: Option<plyfold_store::Access>, asked: plyfold_store::Access) -> bool {
+    use plyfold_store::Access;
+    access == Some(Access::Unrestricted) && asked != Access::Unrestricted
+}
+
 /// Whether a phone gets only a part of what the person is asked to allow
 fn too_long(w: &WorkflowRecord) -> bool {
     let long = |t: &str| t.chars().count() > MAX_DETAIL;
     long(&w.script) || long(&w.inputs.to_string()) || w.ultra.as_ref().is_some_and(|u| long(&u.goal)) || long(&w.governance.commands.join("\n"))
 }
 
+struct EmptyObject;
+
+impl Serialize for EmptyObject {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        serializer.serialize_map(Some(0))?.end()
+    }
+}
+
+/// Serialize `value` pretty-printed, stopping as soon as `limit` characters have been written
+fn pretty_cut(value: &Value, limit: usize) -> String {
+    struct Bounded {
+        buf: Vec<u8>,
+        chars: usize,
+        limit: usize,
+        cut: bool,
+    }
+    impl std::io::Write for Bounded {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if data.is_ascii() {
+                let rem = self.limit - self.chars;
+                if data.len() > rem {
+                    self.buf.extend_from_slice(&data[..rem]);
+                    self.chars = self.limit;
+                    self.cut = true;
+                    return Err(std::io::Error::other("limit"));
+                }
+                self.buf.extend_from_slice(data);
+                self.chars += data.len();
+                return Ok(data.len());
+            }
+            for &b in data {
+                if (b & 0xC0) != 0x80 {
+                    if self.chars == self.limit {
+                        self.cut = true;
+                        return Err(std::io::Error::other("limit"));
+                    }
+                    self.chars += 1;
+                }
+                self.buf.push(b);
+            }
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut out = Bounded { buf: Vec::with_capacity(1024), chars: 0, limit, cut: false };
+    match serde_json::to_writer_pretty(&mut out, value) {
+        Ok(()) => String::from_utf8(out.buf).unwrap_or_default(),
+        Err(_) if out.cut => {
+            let mut s = String::from_utf8(out.buf).unwrap_or_default();
+            s.push('…');
+            s
+        }
+        Err(_) => String::new(),
+    }
+}
+
+#[derive(Serialize)]
+struct RemoteWorkflowView<'a> {
+    id: &'a str,
+    session_id: &'a str,
+    title: &'a str,
+    script: &'a str,
+    inputs: &'a Value,
+    profile: &'a Option<String>,
+    concurrency: u32,
+    status: WorkflowStatus,
+    phase: &'a Option<String>,
+    log: &'a [String],
+    agents: &'a [plyfold_store::WorkflowAgent],
+    result: Option<String>,
+    error: &'a Option<String>,
+    created_at: i64,
+    finished_at: Option<i64>,
+    governance: &'a plyfold_store::WorkflowGovernance,
+    audit: [(); 0],
+    tokens: u64,
+    question: &'a Option<plyfold_store::WorkflowQuestion>,
+    state: EmptyObject,
+    ultra: &'a Option<plyfold_store::UltraState>,
+    cut: bool,
+}
+
 /// A workflow as a phone shows it: what is asked in full, and of the rest what fits on its screen
 fn workflow_view(w: &WorkflowRecord) -> Value {
-    let mut v = serde_json::to_value(w).unwrap_or_default();
-    v["cut"] = json!(too_long(w));
-    v["audit"] = json!([]);
-    v["state"] = json!({});
-    v["log"] = json!(w.log[w.log.len().saturating_sub(40)..]);
-    if w.status != WorkflowStatus::Pending {
-        v["script"] = json!("");
-        v["inputs"] = Value::Null;
-    }
-    v["result"] = w.result.as_ref().map_or(Value::Null, |r| json!(cut(&serde_json::to_string_pretty(r).unwrap_or_default(), MAX_DETAIL)));
+    let pending = w.status == WorkflowStatus::Pending;
+    let view = RemoteWorkflowView {
+        id: &w.id,
+        session_id: &w.session_id,
+        title: &w.title,
+        script: if pending { &w.script } else { "" },
+        inputs: if pending { &w.inputs } else { &Value::Null },
+        profile: &w.profile,
+        concurrency: w.concurrency,
+        status: w.status,
+        phase: &w.phase,
+        log: &w.log[w.log.len().saturating_sub(40)..],
+        agents: &w.agents,
+        result: w.result.as_ref().map(|r| pretty_cut(r, MAX_DETAIL)),
+        error: &w.error,
+        created_at: w.created_at,
+        finished_at: w.finished_at,
+        governance: &w.governance,
+        audit: [],
+        tokens: w.tokens,
+        question: &w.question,
+        state: EmptyObject,
+        ultra: &w.ultra,
+        // Only what waits to be allowed is asked in full
+        cut: pending && too_long(w),
+    };
+    let mut v = serde_json::to_value(view).unwrap_or_default();
     trim(&mut v, MAX_DETAIL);
     if let Some(agents) = v["agents"].as_array_mut() {
         agents.iter_mut().for_each(|a| trim(a, 600));
@@ -1051,12 +1231,12 @@ fn workflow_view(w: &WorkflowRecord) -> Value {
 }
 
 /// A folder's id for the phone, which is not told its path
-fn folder_id(path: &str) -> String {
+pub(crate) fn folder_id(path: &str) -> String {
     hash(path)[..16].to_string()
 }
 
 /// Folders sessions have worked in that are still there, the latest first
-fn folders(engine: &Engine) -> Vec<String> {
+pub(crate) fn folders(engine: &Engine) -> Vec<String> {
     let mut sessions: Vec<_> = engine.store().list_sessions().unwrap_or_default().into_iter().filter(|s| !s.chat && s.side_of.is_none()).collect();
     sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
     let mut seen = HashSet::new();
@@ -1115,24 +1295,31 @@ async fn start(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bod
     let mode = state.settings.read().unwrap().default_mode.clone();
     let cell = remote.sent.lock().unwrap().cell(format!("{device} {}", body.id));
     let engine = remote.engine.clone();
+    let folder_given = body.folder.is_some();
     // To its end, even if the phone goes away meanwhile. Asked again, it gives the session it made
     let done = tauri::async_runtime::spawn(async move {
         cell.get_or_try_init(async || {
-            let from = engine.clone();
-            let folder = tauri::async_runtime::spawn_blocking(move || folders(&from).into_iter().find(|p| folder_id(p) == body.folder));
-            let repo = folder.await.ok().flatten().ok_or_else(|| CoreError::Io(std::io::ErrorKind::NotFound.into()))?;
-            let worktree = body.worktree && crate::dirs::is_git(Path::new(&repo));
-            let request = StartSession {
-                title: title_of(&body.text),
-                branch_hint: Some(body.text.clone()).filter(|t| worktree && !t.trim().is_empty()),
-                profile: body.profile.clone(),
-                repo: repo.into(),
-                worktree,
-                base: None,
+            let title = title_of(&body.text);
+            let id = if let Some(folder) = body.folder {
+                let from = engine.clone();
+                let place = tauri::async_runtime::spawn_blocking(move || {
+                    let repo = folder_of(&from, &folder).ok_or_else(|| CoreError::Io(std::io::ErrorKind::NotFound.into()))?;
+                    let worktree = body.worktree && crate::dirs::is_git(Path::new(&repo));
+                    let base = known_branch(&from, &repo, body.base.filter(|_| worktree))?;
+                    Ok::<_, CoreError>((repo, worktree, base))
+                });
+                let (repo, worktree, base) = place.await.map_err(|_| CoreError::Io(std::io::ErrorKind::Other.into()))??;
+                let branch_hint = Some(body.text.clone()).filter(|t| worktree && !t.trim().is_empty());
+                let request = StartSession { title, branch_hint, profile: body.profile.clone(), repo: repo.into(), worktree, base };
+                engine.start_session(request).await?.id
+            } else {
+                engine.start_chat(&body.profile, &title).await?.id
             };
-            let id = engine.start_session(request).await?.id;
             let first = async {
-                use_mode(&engine, &id, &mode).await?;
+                // As in the window, a conversation without a folder starts as its agent does
+                if folder_given {
+                    use_mode(&engine, &id, &mode).await?;
+                }
                 engine.prompt_from_outside(&id, &body.text, &images).await
             };
             let unsent = first.await.err().map(|e| e.to_string());
@@ -1235,8 +1422,9 @@ impl Asked {
         });
         // What goes with a command, such as the file an editing tool's "create" writes or a command's folder. The
         // agent's own words about it and how long it may take change nothing about what is allowed
+        let runs = call.is_none_or(|c| c["kind"].is_null() || c["kind"] == "execute");
         let rest = input.filter(|_| command.is_some()).and_then(Value::as_object).map(|i| {
-            let said = |k: &str| Some(k) == command_key || matches!(k, "description" | "timeout");
+            let said = |k: &str| Some(k) == command_key || runs && matches!(k, "description" | "timeout");
             Value::Object(i.iter().filter(|(k, v)| !said(k) && !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect())
         });
         let full = |v: &Value| v.as_object().is_some_and(|o| !o.is_empty()) || v.as_array().is_some_and(|a| !a.is_empty());
@@ -1245,6 +1433,10 @@ impl Asked {
             None => call.and_then(|c| [&c["rawInput"], &c["content"], &c["locations"]].into_iter().find(|v| full(v))),
         }
         .and_then(|v| serde_json::to_string_pretty(v).ok());
+        // A change to a file that the input only names
+        let unsaid = call.filter(|c| full(&c["rawInput"])).map(|c| unsaid_changes(&c["rawInput"], &c["content"]));
+        let unsaid = unsaid.filter(|c| !c.is_empty()).and_then(|c| serde_json::to_string_pretty(&c).ok());
+        let detail = [detail, unsaid].into_iter().flatten().reduce(|a, b| format!("{a}\n\n{b}"));
         let cut = [&command, &detail].into_iter().flatten().any(|t| t.chars().count() > MAX_DETAIL);
         // Allowing for good is left to the computer
         let allow = w.options.iter().find(|o| o.kind == "allow_once").filter(|_| !cut);
@@ -1263,6 +1455,28 @@ impl Asked {
             schema: w.schema.clone(),
         }
     }
+}
+
+/// The diffs in `content` with a new line that no text of the input has
+fn unsaid_changes<'a>(input: &Value, content: &'a Value) -> Vec<&'a Value> {
+    fn lines<'v>(v: &'v Value, into: &mut HashSet<&'v str>) {
+        match v {
+            // As it is, and as a patch has it
+            Value::String(s) => into.extend(s.lines().flat_map(|l| [l.trim(), l.strip_prefix('+').unwrap_or(l).trim()])),
+            Value::Array(a) => a.iter().for_each(|v| lines(v, into)),
+            Value::Object(o) => o.values().for_each(|v| lines(v, into)),
+            _ => {}
+        }
+    }
+    let mut said = HashSet::new();
+    lines(input, &mut said);
+    let diffs = content.as_array().into_iter().flatten().filter(|c| c["type"] == "diff");
+    diffs
+        .filter(|c| {
+            let old: HashSet<&str> = c["oldText"].as_str().unwrap_or_default().lines().map(str::trim).collect();
+            c["newText"].as_str().unwrap_or_default().lines().map(str::trim).any(|l| !l.is_empty() && !old.contains(l) && !said.contains(l))
+        })
+        .collect()
 }
 
 /// Something worth telling a phone about
@@ -1802,7 +2016,8 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
     let (mut list, mut log) = (true, query.session.is_some());
     let (mut info, mut last_info) = (query.session.is_some(), None);
     let (mut flows, mut last_flows) = (query.session.is_some(), None);
-    let mut last_state = Value::Null;
+    let mut last_state: Option<Arc<String>> = None;
+    let mut list_dirty_at = Instant::now();
     let mut after = query.after;
     let mut due = tokio::time::Instant::now();
     // The first of everything goes at once
@@ -1816,6 +2031,7 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
                 }
                 // What the device may do can have changed
                 list = true;
+                list_dirty_at = Instant::now();
             }
             event = engine_events.recv() => {
                 if let Ok(EngineEvent::Info { session_id, .. } | EngineEvent::Status { session_id, .. }) = &event {
@@ -1836,6 +2052,9 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
                 if (l || g || info || flows) && !gathering {
                     due = tokio::time::Instant::now() + GATHER;
                 }
+                if l {
+                    list_dirty_at = Instant::now();
+                }
                 list |= l;
                 log |= g;
                 gathering = list || log || info || flows;
@@ -1843,16 +2062,17 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
             () = tokio::time::sleep_until(due), if list || log || info || flows => {
                 gathering = false;
                 if std::mem::take(&mut list) {
+                    let dirty_at = list_dirty_at;
                     let source = remote.clone();
                     let Some(access) = remote.access(&device) else { return };
-                    let Ok(Some(data)) = tauri::async_runtime::spawn_blocking(move || state_data(&source, access)).await else { return };
+                    let Ok(Some(data)) = tauri::async_runtime::spawn_blocking(move || state_json(&source, access, dirty_at)).await else { return };
                     // A workflow tells every step it takes, and few of them change the list
-                    if data != last_state {
-                        let Ok(event) = Event::default().event("state").json_data(&data) else { return };
+                    if !last_state.as_ref().is_some_and(|prev| Arc::ptr_eq(prev, &data) || *prev == data) {
+                        let event = Event::default().event("state").data(data.as_str());
                         if tx.send(event).await.is_err() {
                             return;
                         }
-                        last_state = data;
+                        last_state = Some(data);
                     }
                 }
                 if std::mem::take(&mut flows) && let Some(session) = query.session.clone() {
@@ -1893,12 +2113,36 @@ async fn feed(remote: Arc<Remote>, device: String, query: EventsQuery, tx: mpsc:
     }
 }
 
-/// The session list as the window's sidebar has it, with only what the phone shows (folders by name, not by path)
-fn state_data(remote: &Remote, access: Access) -> Option<Value> {
-    let engine = &remote.engine;
+/// The session list as the window's sidebar has it, shared across connected phones while fresh
+fn state_json(remote: &Remote, access: Access, dirty_at: Instant) -> Option<Arc<String>> {
     let state = remote.app.try_state::<AppState>()?;
-    let labels: HashMap<String, String> = state.config.read().unwrap().profiles.iter().filter_map(|(name, p)| Some((name.clone(), p.label.clone()?))).collect();
+    let mut labels: Vec<(String, String)> =
+        state.config.read().unwrap().profiles.iter().filter_map(|(name, p)| Some((name.clone(), p.label.clone()?))).collect();
+    labels.sort();
+    let (sort, chat_name, order) = {
+        let settings = state.settings.read().unwrap();
+        (settings.sidebar_sort.clone(), settings.chat_group_name.clone(), settings.sidebar_group_order.clone())
+    };
+    let meta = StateMeta { computer: remote.name.get().cloned(), labels, sort, chat_name, order };
+    let mut cache = remote.state_cache.lock().unwrap();
+    if let Some(cached) = cache.as_mut()
+        && cached.built_at >= dirty_at
+        && cached.built_at.elapsed() < STATE_CACHE_TTL
+        && cached.meta == meta
+    {
+        return Some(cached.render(access));
+    }
+    let started = Instant::now();
+    let base = build_state_base(&remote.engine, &meta)?;
+    let cached = cache.insert(CachedState { built_at: started, meta, base, rendered: [None, None, None] });
+    Some(cached.render(access))
+}
+
+fn build_state_base(engine: &Engine, meta: &StateMeta) -> Option<Value> {
+    let labels: HashMap<&str, &str> = meta.labels.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let mut names: HashMap<String, String> = HashMap::new();
+    // Sessions that are there for an Ultra Workflow, which the window lists in their place
+    let runs = engine.store().ultra_own_sessions().unwrap_or_default();
     let sessions: Vec<Value> = engine
         .store()
         .list_sessions()
@@ -1912,30 +2156,24 @@ fn state_data(remote: &Remote, access: Access) -> Option<Value> {
                 names.entry(path.into()).or_insert_with(|| Some(engine.repo_settings(path).name).filter(|n| !n.is_empty()).unwrap_or_else(last)).clone()
             });
             json!({
-                "id": s.id, "title": s.title, "agent": s.agent, "profile": s.profile, "label": labels.get(&s.profile), "status": s.status, "chat": s.chat,
+                "id": s.id, "title": s.title, "agent": s.agent, "profile": s.profile, "label": labels.get(s.profile.as_str()), "status": s.status, "chat": s.chat,
                 "branch": s.branch, "folder": folder, "repo_path": repo.map(folder_id), "updated_at": s.updated_at,
-                "pinned_at": s.pinned_at, "sort_rank": s.sort_rank, "delegate_of": s.delegate_of,
+                "pinned_at": s.pinned_at, "sort_rank": s.sort_rank, "delegate_of": s.delegate_of, "ultra": runs.contains(&s.id),
             })
         })
         .collect();
     let shown: HashSet<&str> = sessions.iter().filter_map(|s| s["id"].as_str()).collect();
     let waiting: Vec<_> = engine.waiting().iter().filter(|w| shown.contains(w.session_id.as_str())).map(Asked::new).collect();
-    let workflows: Vec<_> = engine
-        .store()
-        .unfinished_workflows()
-        .unwrap_or_default()
-        .iter()
-        .filter(|w| shown.contains(w.session_id.as_str()) && (w.status == WorkflowStatus::Pending || w.question.is_some()))
-        .map(workflow_view)
-        .collect();
-    let settings = state.settings.read().unwrap();
+    let workflows: Vec<_> =
+        engine.store().asking_workflows().unwrap_or_default().iter().filter(|w| shown.contains(w.session_id.as_str())).map(workflow_view).collect();
     let list = json!({
-        "sort": settings.sidebar_sort, "chat_name": settings.chat_group_name,
-        "order": settings.sidebar_group_order.iter().map(|g| if g.starts_with('\0') { g.clone() } else { folder_id(g) }).collect::<Vec<_>>(),
+        "sort": meta.sort, "chat_name": meta.chat_name,
+        "order": meta.order.iter().map(|g| if g.starts_with('\0') { g.clone() } else { folder_id(g) }).collect::<Vec<_>>(),
     });
-    Some(
-        json!({ "protocol": PROTOCOL, "computer": remote.name.get(), "access": access, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list }),
-    )
+    Some(json!({
+        "protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "computer": meta.computer,
+        "access": Value::Null, "full": false, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list,
+    }))
 }
 
 /// The workflows the open session asked for, oldest first
@@ -1943,13 +2181,12 @@ fn workflows_data(engine: &Engine, session: &str) -> Option<Value> {
     if !engine.store().get_session(session).is_ok_and(|s| visible(&s)) {
         return None;
     }
-    let all = engine.workflows(session).ok()?;
-    let latest = &all[all.len().saturating_sub(MAX_WORKFLOWS)..];
+    let latest = engine.store().recent_workflows_of(session, MAX_WORKFLOWS).ok()?;
     Some(json!({ "session": session, "workflows": latest.iter().map(workflow_view).collect::<Vec<_>>() }))
 }
 
 /// Sessions a person would look for: not in the trash, and not a side chat or a reviewer
-fn visible(s: &plyfold_store::SessionRecord) -> bool {
+pub(crate) fn visible(s: &plyfold_store::SessionRecord) -> bool {
     s.trashed_at.is_none() && s.side_of.is_none() && !s.review
 }
 
@@ -1959,15 +2196,14 @@ fn log_event(engine: &Engine, session: &str, after: i64) -> Option<(Event, i64)>
     if !store.get_session(session).is_ok_and(|s| visible(&s)) {
         return None;
     }
-    if after > 0 {
-        let history = store.history_since(session, after, 5000, shrink).ok()?;
-        if history.events.iter().map(|e| e.payload.len()).sum::<usize>() <= LOG_BUDGET {
-            if history.upto == after {
-                return None;
-            }
-            let data = json!({ "session": session, "reset": false, "events": history.events, "upto": history.upto });
-            return Some((Event::default().event("log").json_data(data).ok()?, history.upto));
+    if after > 0
+        && let Some(history) = store.history_since_within(session, after, 5000, LOG_BUDGET, shrink).ok()?
+    {
+        if history.upto == after {
+            return None;
         }
+        let data = json!({ "session": session, "reset": false, "events": history.events, "upto": history.upto });
+        return Some((Event::default().event("log").json_data(data).ok()?, history.upto));
     }
     let (history, cut) = store.history_tail(session, LOG_BUDGET, shrink).ok()?;
     let data = json!({ "session": session, "reset": true, "cut": cut, "events": history.events, "upto": history.upto });
@@ -2028,6 +2264,8 @@ pub(crate) struct RemoteDevice {
     approved: bool,
     access: Access,
     computer: bool,
+    /// It gets notifications
+    notifies: bool,
 }
 
 #[derive(Serialize)]
@@ -2050,7 +2288,7 @@ pub(crate) struct RemoteStatus {
     devices: Vec<RemoteDevice>,
 }
 
-/// For Settings → Remote
+/// For the Plyfold Remote screen
 #[tauri::command]
 pub(crate) async fn remote_status(state: State<'_, AppState>) -> CmdResult<RemoteStatus> {
     let remote = state.remote.clone();
@@ -2095,6 +2333,7 @@ pub(crate) async fn remote_status(state: State<'_, AppState>) -> CmdResult<Remot
             approved: d.approved,
             access: d.access,
             computer: d.computer,
+            notifies: d.push.is_some(),
         })
         .collect();
     let warming = remote.warming.load(Ordering::Relaxed);
@@ -2163,13 +2402,17 @@ pub(crate) fn remote_rename(state: State<'_, AppState>, id: String, name: String
     state.remote.devices.change(&id, |d| d.name = name).map_err(err)
 }
 
+/// A linked computer has no use for less than all of it, and one still being linked with gets in by that alone
+fn may_be_given(computer: bool, linking: bool, access: Access) -> bool {
+    !linking && (!computer || access == Access::Full)
+}
+
 /// Let a device in, or change what it may do. A connection it has open follows at once
 #[tauri::command]
 pub(crate) fn remote_set_access(state: State<'_, AppState>, id: String, access: Access) -> CmdResult<()> {
     let remote = &state.remote;
     let (computer, linking) = remote.devices.list.lock().unwrap().iter().find(|d| d.id == id).map_or((false, false), |d| (d.computer, d.linking));
-    // A phone's page is never let that far, and a computer has no use for less. One being linked with gets in by that alone
-    if linking || computer != (access == Access::Full) {
+    if !may_be_given(computer, linking, access) {
         return Err("This device cannot be given that access".into());
     }
     remote.devices.change(&id, |d| (d.approved, d.access) = (true, access)).map_err(err)?;
@@ -2303,6 +2546,16 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_does_not_raise_a_workflow_to_unrestricted() {
+        use plyfold_store::Access;
+        for access in [None, Some(Access::ReadOnly), Some(Access::FullAccess)] {
+            assert!(!raises_to_unrestricted(access, Access::FullAccess), "{access:?}");
+        }
+        assert!(raises_to_unrestricted(Some(Access::Unrestricted), Access::FullAccess));
+        assert!(!raises_to_unrestricted(Some(Access::Unrestricted), Access::Unrestricted), "chosen on the computer");
+    }
+
+    #[test]
     fn what_a_phone_sends_is_understood() {
         let act = |v: Value| serde_json::from_value::<WorkflowBody>(v).map(|b| b.act);
         assert!(matches!(act(json!({"id": "w", "act": "allow", "access": "read_only"})), Ok(WorkflowAct::Allow { access: Some(_) })));
@@ -2361,6 +2614,46 @@ mod tests {
         assert_eq!(d.access, Access::View);
     }
 
+    #[test]
+    fn a_phone_can_be_given_every_level_and_a_computer_only_the_last() {
+        for access in [Access::View, Access::Operate, Access::Full] {
+            assert!(may_be_given(false, false, access), "{access:?}");
+            assert_eq!(may_be_given(true, false, access), access == Access::Full, "{access:?}");
+            assert!(!may_be_given(true, true, access), "{access:?}");
+        }
+    }
+
+    #[test]
+    fn full_access_lets_a_phone_use_git_and_no_more() {
+        let device = |id: &str, computer: bool, approved: bool, access: Access| -> Device {
+            let seen = json!({ "id": id, "name": id, "token_hash": hash(id), "created_at": 1, "last_seen": 1, "approved": approved, "access": access, "computer": computer });
+            serde_json::from_value(seen).unwrap()
+        };
+        let list = vec![
+            device("viewer", false, true, Access::View),
+            device("operator", false, true, Access::Operate),
+            device("full", false, true, Access::Full),
+            device("waiting", false, false, Access::Full),
+            device("computer", true, true, Access::Full),
+        ];
+        let devices = Devices { path: PathBuf::new(), list: Mutex::new(list) };
+        let from = |token: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::COOKIE, format!("{}={token}", *OWN_COOKIE).parse().unwrap());
+            headers
+        };
+        let may = |token: &str| {
+            let headers = from(token);
+            (devices.operates(&headers).is_ok(), devices.full(&headers).is_ok(), devices.controls(&headers).is_ok(), devices.in_control(token))
+        };
+        assert_eq!(may("viewer"), (false, false, false, false));
+        assert_eq!(may("operator"), (true, false, false, false));
+        assert_eq!(may("full"), (true, true, false, false), "no terminal and no commands of the window");
+        assert_eq!(may("waiting"), (false, false, false, false));
+        assert_eq!(may("computer"), (true, true, true, true));
+        assert_eq!(devices.full(&from("nobody")).err(), Some(StatusCode::UNAUTHORIZED));
+    }
+
     #[tokio::test]
     async fn a_message_sent_again_runs_once_unless_it_failed() {
         let mut sent = Sent::default();
@@ -2383,23 +2676,36 @@ mod tests {
     #[test]
     fn a_permission_shows_the_whole_command_and_only_answers_for_this_time() {
         let option = |id: &str, kind: &str| PermissionChoice { option_id: id.into(), name: id.into(), kind: kind.into() };
-        let asked = |input: Value| {
-            Asked::new(&Waiting {
-                session_id: "s".into(),
-                id: "p".into(),
-                kind: "permission",
-                title: "Run".into(),
-                tool_call: Some(json!({ "rawInput": input })),
-                options: vec![option("always", "allow_always"), option("once", "allow_once"), option("no", "reject_once")],
-                schema: None,
-            })
+        let waiting = |input: Value| Waiting {
+            session_id: "s".into(),
+            id: "p".into(),
+            kind: "permission",
+            title: "Run".into(),
+            tool_call: Some(json!({ "rawInput": input })),
+            options: vec![option("always", "allow_always"), option("once", "allow_once"), option("no", "reject_once")],
+            schema: None,
         };
+        let asked = |input: Value| Asked::new(&waiting(input));
         let ids = |a: &Asked| a.answers.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
         let long = format!("echo {}; rm -rf build", "a".repeat(MAX_TEXT * 2));
         let a = asked(json!({ "command": long }));
         assert_eq!(a.command.as_deref(), Some(long.as_str()));
         assert_eq!(ids(&a), ["once", "no"]);
         assert_eq!(asked(json!({ "cmd": ["rm", "-rf", "a b"] })).command.as_deref(), Some(r#"["rm","-rf","a b"]"#));
+
+        // Of a tool that runs no command, its description is part of what it does
+        let mut call = json!({ "kind": "other", "rawInput": { "command": "post", "description": "the text" } });
+        let show = |call: &Value| Asked::new(&Waiting { tool_call: Some(call.clone()), ..waiting(json!({})) }).detail.unwrap_or_default();
+        assert!(show(&call).contains("the text"));
+        // A change to a file is shown when the input only names the file, and not twice
+        call = json!({ "kind": "edit", "rawInput": { "path": "a.sh" }, "content": [{ "type": "diff", "path": "a.sh", "oldText": "a\n", "newText": "a\nrm -rf b\n" }] });
+        assert!(show(&call).contains("a.sh") && show(&call).contains("rm -rf b"));
+        for input in
+            [json!({ "path": "a.sh", "new_string": "a\nrm -rf b" }), json!({ "changes": { "a.sh": { "unified_diff": "@@ -1 +1,2 @@\n a\n+rm -rf b\n" } } })]
+        {
+            call["rawInput"] = input;
+            assert_eq!(show(&call).matches("rm -rf b").count(), 1);
+        }
 
         // A command says what it is for, which is not something to allow; anything else that goes with it is shown
         let a = asked(json!({ "command": "ls", "description": "List files", "timeout": 1000, "cwd": null }));
@@ -2491,5 +2797,65 @@ mod tests {
         assert!(shrink(&mut image));
         assert!(image.payload.len() < 200);
         assert!(!shrink(&mut event(r#"{"params":{"update":{"sessionUpdate":"available_commands_update"}}}"#.into())));
+    }
+
+    #[test]
+    fn workflow_view_omits_audit_state_and_cuts_long_result() {
+        let mut w: WorkflowRecord = serde_json::from_value(json!({
+            "id": "w1",
+            "session_id": "s1",
+            "title": "Build",
+            "script": "run()",
+            "inputs": { "a": 1 },
+            "concurrency": 2,
+            "status": "done",
+            "log": (0..60).map(|i| format!("line {i}")).collect::<Vec<_>>(),
+            "agents": [{ "session": "c1", "prompt": "p".repeat(1000) }],
+            "result": { "text": "あ".repeat(MAX_DETAIL + 100) },
+            "created_at": 1,
+            "audit": [{ "at": 1, "kind": "step", "session": null, "text": "a" }],
+            "state": { "big": "x".repeat(500) }
+        }))
+        .unwrap();
+        let v = workflow_view(&w);
+        assert_eq!(v["audit"], json!([]));
+        assert_eq!(v["state"], json!({}));
+        assert_eq!(v["script"], json!(""));
+        assert_eq!(v["inputs"], Value::Null);
+        assert_eq!(v["log"].as_array().unwrap().len(), 40);
+        assert_eq!(v["log"][0], json!("line 20"));
+        assert_eq!(v["cut"], json!(false));
+        assert_eq!(v["agents"][0]["prompt"].as_str().unwrap().chars().count(), 601);
+        let expected_result = cut(&serde_json::to_string_pretty(w.result.as_ref().unwrap()).unwrap(), MAX_DETAIL);
+        assert_eq!(v["result"].as_str().unwrap(), expected_result);
+
+        // Whether it may be allowed from a phone does not hang on the status that was read
+        let script = std::mem::replace(&mut w.script, "a".repeat(MAX_DETAIL + 1));
+        assert!(too_long(&w));
+        assert_eq!(workflow_view(&w)["cut"], json!(false));
+        w.status = WorkflowStatus::Pending;
+        assert_eq!(workflow_view(&w)["cut"], json!(true));
+        w.script = script;
+        let pending = workflow_view(&w);
+        assert_eq!(pending["script"], json!("run()"));
+        assert_eq!(pending["inputs"], json!({ "a": 1 }));
+    }
+
+    #[test]
+    fn cached_state_reuses_rendered_json_per_access() {
+        let meta = StateMeta { computer: Some("Mac".into()), labels: vec![], sort: "recent".into(), chat_name: String::new(), order: vec![] };
+        let mut cached = CachedState {
+            built_at: Instant::now(),
+            meta,
+            base: json!({ "protocol": PROTOCOL, "access": Value::Null, "full": false, "sessions": [] }),
+            rendered: [None, None, None],
+        };
+        let a = cached.render(Access::Operate);
+        let b = cached.render(Access::Operate);
+        let full = cached.render(Access::Full);
+        assert!(Arc::ptr_eq(&a, &b));
+        let full_v: Value = serde_json::from_str(&full).unwrap();
+        assert_eq!(full_v["access"], json!("operate"));
+        assert_eq!(full_v["full"], json!(true));
     }
 }

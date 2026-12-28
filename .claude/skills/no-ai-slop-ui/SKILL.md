@@ -63,6 +63,7 @@ Motion is minimal. Surfaces (panes, menus, popovers, search, settings, profiles)
 - Animate only meaningful changes. Decorative looping animations are banned (except the spinner for "working")
 - Respect the system "Reduce motion" setting. Use a fade of about 150ms or disable the animation
 - Animate only transform and opacity. Don't animate width / height / top / left directly
+- One exception to the two rules on morphing and height: the phone's message box changes between a one-line pill and the full box, and its buttons between circles and rounded squares (`useShape` in `src/remote/Composer.tsx`). Only the empty frame behind it changes its height; the text and the conversation are laid out once
 
 
 ## 5. Choosing components

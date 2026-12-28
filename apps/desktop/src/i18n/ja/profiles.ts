@@ -4,7 +4,6 @@ export const profiles = {
   authLogin: "CLI のログイン",
   authCustom: "カスタムプロバイダー",
   title: "プロファイル",
-  back: "戻る",
   agents: "エージェント",
   keychainNote: "API キーは OS の資格情報ストアに保存され、ログではマスクされます。",
   agentProfiles: "{agent} のプロファイル",
@@ -66,7 +65,7 @@ export const profiles = {
   save: "保存",
   addAgent: "エージェントを追加",
   registryTitle: "ACP Registry",
-  registrySearch: "検索",
+  registrySearch: "エージェントを検索",
   registryHint:
     "ACP に対応したエージェントの一覧です。追加すると、対応する CLI をこのマシン上で実行します。提供元を確認してから追加してください。追加したエージェントは CLI 自身のログインを使用します。",
   registryLoading: "読み込み中",

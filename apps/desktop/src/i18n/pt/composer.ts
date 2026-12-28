@@ -12,7 +12,7 @@ export const composer: Record<keyof typeof source, string> = {
   compactContext: "Compactar contexto",
   shellMode: "Modo shell",
   shellModeHint: "Executa o comando na pasta da sessão (não é enviado ao agente). Esc, ou ⌫ quando vazio, volta.",
-  shellPlaceholder: "Digite um comando",
+  shellPlaceholder: "Digite um comando para executar",
   contextUsage: "Uso do contexto",
   context: "Contexto",
   reportedModel: "Modelo informado",

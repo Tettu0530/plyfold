@@ -23,6 +23,8 @@ export interface RemoteSession {
   /** The session that started it */
   delegate_of: string | null;
   updated_at: number;
+  /** It is there for an Ultra Workflow. Not said by a computer with an older version */
+  ultra?: boolean;
 }
 
 /** How the window's sidebar is arranged */
@@ -51,7 +53,9 @@ export interface Waiting {
 }
 
 /** What this phone may do */
-export type Access = "view" | "operate";
+export type Access = "view" | "operate" | "full";
+/** More than reading */
+export const operates = (access: Access | undefined) => access === "operate" || access === "full";
 
 export interface Log {
   events: EventRecord[];
@@ -81,12 +85,80 @@ export interface Info {
   started: number | null;
 }
 
+/** Maximum number of session logs kept in memory on the phone */
+const MAX_LOGS = 6;
+
 /** Add what arrived to what the phone has. Events it already has are ignored */
 export function mergeLog(log: Log | undefined, message: LogMessage): Log {
   if (message.reset || !log) return { events: message.events, upto: message.upto, cut: message.cut ?? false };
   if (message.upto <= log.upto) return log;
   return { ...log, events: [...log.events, ...message.events.filter((e) => e.id > log.upto)], upto: message.upto };
 }
+
+/** Update a session's log and evict the oldest inactive logs above `limit`, returning evicted session ids */
+export function keepLog(
+  all: Record<string, Log>,
+  message: LogMessage,
+  activeSession: string | null,
+  limit = MAX_LOGS,
+): { logs: Record<string, Log>; evicted: string[] } {
+  const merged = mergeLog(all[message.session], message);
+  const keys = Object.keys(all);
+  if (merged === all[message.session] && keys.length <= limit && keys[keys.length - 1] === message.session) {
+    return { logs: all, evicted: [] };
+  }
+  const next: Record<string, Log> = {};
+  for (const [id, log] of Object.entries(all)) {
+    if (id !== message.session) next[id] = log;
+  }
+  next[message.session] = merged;
+  const evicted: string[] = [];
+  const nextKeys = Object.keys(next);
+  if (nextKeys.length > limit) {
+    let drop = nextKeys.length - limit;
+    for (const id of nextKeys) {
+      if (drop <= 0) break;
+      if (id === message.session || id === activeSession) continue;
+      delete next[id];
+      evicted.push(id);
+      drop--;
+    }
+  }
+  return { logs: next, evicted };
+}
+
+const lastKey = (computer: string) => `plyfold.remote.last${computer && `.${computer}`}`;
+const MAX_KEPT = 200;
+
+/** The list as a computer last sent it, to have something to show while it is asked again */
+interface Last {
+  name: string | null;
+  access: Access;
+  version: string | null;
+  sessions: RemoteSession[];
+  arrangement: Arrangement;
+}
+
+/** What was going on then may be over: only that it is there is said of a session */
+export function readLast(computer: string): Last | null {
+  try {
+    const last = JSON.parse(localStorage.getItem(lastKey(computer)) ?? "null") as Last | null;
+    return last && { ...last, sessions: last.sessions.map((s) => ({ ...s, status: "suspended" as const })) };
+  } catch {
+    return null;
+  }
+}
+
+function keepLast(computer: string, last: Last) {
+  const sessions = [...last.sessions].sort((a, b) => b.updated_at - a.updated_at).slice(0, MAX_KEPT);
+  try {
+    localStorage.setItem(lastKey(computer), JSON.stringify({ ...last, sessions }));
+  } catch {
+    // No room: it is asked for anyway
+  }
+}
+
+export const forgetLast = (computer: string) => localStorage.removeItem(lastKey(computer));
 
 /** unapproved: paired, but nobody has let it in on the computer yet. outdated: its Plyfold and this page's cannot talk */
 export type Phase = "connecting" | "unpaired" | "unapproved" | "live" | "offline" | "outdated";
@@ -99,18 +171,38 @@ const SILENT_MS = 8000;
 const RETRY_MS = 3000;
 const NO_WORKFLOWS: RemoteWorkflow[] = [];
 
+export interface FeedSummary {
+  phase: Phase;
+  name: string | null;
+  access: Access;
+  version: string | null;
+  sessions: RemoteSession[] | null;
+  stale: boolean;
+  waiting: Waiting[];
+  /** Workflows that wait for the person, of every session */
+  asking: RemoteWorkflow[];
+  arrangement: Arrangement;
+  reconnect: () => void;
+}
+
 export type Feed = ReturnType<typeof useFeed>;
 
 export function useFeed(computer: string, session: string | null) {
   const [phase, setPhase] = useState<Phase>("connecting");
-  const [sessions, setSessions] = useState<RemoteSession[] | null>(null);
+  const [last] = useState(() => readLast(computer));
+  const [sessions, setSessions] = useState<RemoteSession[] | null>(last?.sessions ?? null);
+  /** They are from the last time, and nothing has come from the computer yet */
+  const [stale, setStale] = useState(true);
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   const [asking, setAsking] = useState<RemoteWorkflow[]>([]);
-  const [arrangement, setArrangement] = useState<Arrangement>({ sort: "recent", chat_name: "", order: [] });
+  const [arrangement, setArrangement] = useState<Arrangement>(last?.arrangement ?? { sort: "recent", chat_name: "", order: [] });
   const [flows, setFlows] = useState<{ session: string; workflows: RemoteWorkflow[] } | null>(null);
   /** What the computer is called */
-  const [name, setName] = useState<string | null>(null);
-  const [access, setAccess] = useState<Access>("view");
+  const [name, setName] = useState<string | null>(last?.name ?? null);
+  const [access, setAccess] = useState<Access>(last?.access ?? "view");
+  /** Its Plyfold's version. Null: from before it was said (0.33) */
+  const [version, setVersion] = useState<string | null>(last?.version ?? null);
+  const latest = useRef<Last | null>(null);
   const [logs, setLogs] = useState<Record<string, Log>>({});
   const [info, setInfo] = useState<Info | null>(null);
   const upto = useRef(new Map<string, number>());
@@ -127,8 +219,11 @@ export function useFeed(computer: string, session: string | null) {
     source.addEventListener("state", (e: MessageEvent<string>) => {
       const state = JSON.parse(e.data) as {
         protocol: number;
+        version?: string;
         computer: string | null;
-        access: Access;
+        access: "view" | "operate";
+        /** Git too. Said apart, for a page from before there was a third level */
+        full?: boolean;
         sessions: RemoteSession[];
         waiting: Waiting[];
         workflows: RemoteWorkflow[];
@@ -139,8 +234,20 @@ export function useFeed(computer: string, session: string | null) {
         setPhase("outdated");
         return;
       }
+      const access = state.full ? "full" : state.access;
+      const first = !latest.current;
+      latest.current = {
+        name: state.computer,
+        access,
+        version: state.version ?? null,
+        sessions: state.sessions,
+        arrangement: state.list,
+      };
+      if (first) keepLast(computer, latest.current);
+      setStale(false);
       setName(state.computer);
-      setAccess(state.access);
+      setAccess(access);
+      setVersion(state.version ?? null);
       setSessions(state.sessions);
       setWaiting(state.waiting);
       setAsking(state.workflows);
@@ -152,7 +259,11 @@ export function useFeed(computer: string, session: string | null) {
     source.addEventListener("log", (e: MessageEvent<string>) => {
       const message = JSON.parse(e.data) as LogMessage;
       upto.current.set(message.session, message.upto);
-      setLogs((all) => ({ ...all, [message.session]: mergeLog(all[message.session], message) }));
+      setLogs((all) => {
+        const { logs: next, evicted } = keepLog(all, message, session);
+        for (const id of evicted) upto.current.delete(id);
+        return next;
+      });
     });
     // The browser would reconnect with the address it has, asking for the same events again: connect anew instead
     source.onerror = () => {
@@ -167,6 +278,14 @@ export function useFeed(computer: string, session: string | null) {
         .then((next) => {
           if (ended) return;
           setPhase(next);
+          if (next === "unpaired" || next === "unapproved") {
+            // Not for whoever holds the phone any more
+            latest.current = null;
+            forgetLast(computer);
+            setSessions(null);
+            upto.current.clear();
+            setLogs({});
+          }
           if (next !== "unpaired") retry = setTimeout(reconnect, RETRY_MS);
         });
     };
@@ -182,6 +301,7 @@ export function useFeed(computer: string, session: string | null) {
   useEffect(() => {
     const back = () => {
       if (document.visibilityState === "visible") reconnect();
+      else if (latest.current) keepLast(computer, latest.current);
     };
     document.addEventListener("visibilitychange", back);
     window.addEventListener("online", back);
@@ -189,30 +309,28 @@ export function useFeed(computer: string, session: string | null) {
       document.removeEventListener("visibilitychange", back);
       window.removeEventListener("online", back);
     };
-  }, [reconnect]);
+  }, [computer, reconnect]);
+
+  const summary: FeedSummary = useMemo(
+    () => ({ phase, name, access, version, sessions, stale, waiting, asking, arrangement, reconnect }),
+    [phase, name, access, version, sessions, stale, waiting, asking, arrangement, reconnect],
+  );
 
   return useMemo(
     () => ({
-      phase,
-      name,
-      access,
-      sessions,
-      waiting,
-      /** Workflows that wait for the person, of every session */
-      asking,
-      arrangement,
+      ...summary,
+      summary,
       log: session ? logs[session] : undefined,
       info: info && info.session === session ? info : null,
       /** Those of the open session, oldest first */
       workflows: flows && flows.session === session ? flows.workflows : NO_WORKFLOWS,
-      reconnect,
     }),
-    [phase, name, access, sessions, waiting, asking, arrangement, logs, info, flows, session, reconnect],
+    [summary, logs, info, flows, session],
   );
 }
 
 /** Sessions that cannot go on without the person */
-export function attentionOf({ sessions, waiting, asking }: Pick<Feed, "sessions" | "waiting" | "asking">): number {
+export function attentionOf({ sessions, waiting, asking }: Pick<FeedSummary, "sessions" | "waiting" | "asking">): number {
   const asked = new Set([...waiting.map((w) => w.session_id), ...asking.map((w) => w.session_id)]);
   return (sessions ?? []).filter((s) => asked.has(s.id) || s.status === "error" || s.status === "stalled").length;
 }

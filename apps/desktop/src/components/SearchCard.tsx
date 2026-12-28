@@ -3,17 +3,21 @@ import {
   Columns2,
   Equal,
   FileText,
+  FolderGit2,
   GitCompare,
+  House,
   KeyRound,
-  Puzzle,
   ListChecks,
   MessageSquare,
+  MonitorSmartphone,
   PanelBottom,
   PanelRight,
   Plus,
+  Puzzle,
   Search,
   Settings,
   Square,
+  Workflow,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -25,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { MIN_QUERY, searchSessions, type SessionHit } from "@/state/find";
 import { comparisonMatches, comparisonsOf, fileMatches, sessionMatches } from "@/state/jump";
 import { restoreTranscript, useStore, isListedRecord, type SessionView } from "@/state/store";
+import { standsForUltra } from "@/state/store/ultraRuns";
 import type { TranscriptItem } from "@/state/transcript";
 import { ProviderLogo } from "./icons";
 import { Keys } from "./Keys";
@@ -82,7 +87,7 @@ function SearchCardContent() {
   const records = useStore((s) => s.records);
   const repoNames = useStore((s) => s.repoNames);
   const recentFiles = useStore((s) => s.recentFiles);
-  const { setSearchOpen, switchToSession, newDraft, cancel, openSettings, openProfiles, openPlugins } = useStore.getState();
+  const { setSearchOpen, switchToSession, newDraft, cancel, openSettings, openProfiles, openPlugins, openRepos, openRemote } = useStore.getState();
   const focusedId = useStore((s) => s.panes[s.focusedPane]);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -151,7 +156,11 @@ function SearchCardContent() {
           label: r.title,
           hint: byBranch ? (r.branch ?? undefined) : repoLabel(r),
           mono: byBranch,
-          icon: <ProviderLogo agent={r.agent} className="text-muted-foreground" />,
+          icon: standsForUltra(useStore.getState().ultraRuns, r.id) ? (
+            <Workflow className="size-3.5 text-muted-foreground" />
+          ) : (
+            <ProviderLogo agent={r.agent} className="text-muted-foreground" />
+          ),
           run: () => void switchToSession(r.id),
         };
       });
@@ -198,7 +207,7 @@ function SearchCardContent() {
             icon: <MessageSquare className="size-3.5" />,
             run: () => {
               const query = q.trim();
-              void switchToSession(h.sessionId)
+              void switchToSession(h.sessionId, true)
                 .catch(() => {})
                 .then(() => useStore.getState().showFind(h.sessionId, query, h.matchIndex));
             },
@@ -253,9 +262,12 @@ function SearchCardContent() {
         icon: <Equal className="size-3.5" />,
         run: () => useStore.getState().evenLayout(),
       },
+      { key: "home", label: t("sidebar.home"), icon: <House className="size-3.5" />, run: () => useStore.getState().goHome() },
       { key: "settings", label: t("search.settings"), keys: keysOf(bindings.settings), icon: <Settings className="size-3.5" />, run: () => openSettings() },
       { key: "profiles", label: t("search.profiles"), icon: <KeyRound className="size-3.5" />, run: () => openProfiles() },
       { key: "plugins", label: t("settings.sectionPlugins"), icon: <Puzzle className="size-3.5" />, run: () => openPlugins() },
+      { key: "repos", label: t("settings.sectionRepos"), icon: <FolderGit2 className="size-3.5" />, run: () => openRepos() },
+      { key: "remote", label: t("remote.title"), icon: <MonitorSmartphone className="size-3.5" />, run: () => openRemote() },
     ].filter((c) => match(c.label));
     return [
       { title: t("search.recent"), items: recent },
@@ -278,6 +290,8 @@ function SearchCardContent() {
     openSettings,
     openProfiles,
     openPlugins,
+    openRepos,
+    openRemote,
     t,
     bindings,
   ]);

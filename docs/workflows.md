@@ -220,7 +220,7 @@ A workflow runs under limits the agent proposes in `run_workflow` and the person
 
 | Argument | What it limits | Default |
 | --- | --- | --- |
-| `access` | The sandbox its sessions run in, without asking: `read_only` (read and search files), `workspace_write` (also edit inside their own worktree) or `full_access` (also run commands). Only `full_access` reads files outside the worktree and the repository, and no level lets the edit tools change anything outside the worktree. The approval card shows what each level allows and lets the person pick another. The old names `read`, `edit` and `commands` are still accepted | `full_access` |
+| `access` | The sandbox its sessions run in, without asking: `read_only` (read and search files), `workspace_write` (also edit inside their own worktree) or `full_access` (also run commands). Only `full_access` reads files outside the worktree and the repository, and none of the three lets the edit tools change anything outside the worktree. A fourth level, `unrestricted`, is the person's to choose (see below). The approval card shows what each level allows and lets the person pick another. The old names `read`, `edit` and `commands` are still accepted | `full_access` |
 | `profiles` | The only profiles `plyfold.agent` may use | any |
 | `max_sessions` | Sessions it may start in all | 50 |
 | `budget_tokens` | Tokens its sessions may use in all, counted from their usage after each turn; past it nothing more starts and the workflow fails with the reason | none |
@@ -228,11 +228,20 @@ A workflow runs under limits the agent proposes in `run_workflow` and the person
 A workflow's sessions never ask the person for permission. Plyfold answers each request by the access level and
 declines the rest, which the agent sees as a refusal. Reading outside the session's worktree and the repository
 needs `full_access`, whose commands can read there anyway. Editing outside the worktree with the edit tools is declined at
-every level. Where the agent has a mode that asks before acting
+these three levels. Where the agent has a mode that asks before acting
 (Claude Code's `default`, Codex's `read-only`, Antigravity's `default`), Plyfold switches the session to it, so every
 action comes to Plyfold to answer, and keeps it there: while the workflow runs, the session's mode cannot be changed
 (a mode that never asks, such as `yolo`, would skip Plyfold's answers). Sessions started with `delegate` work the same
-way, with the sandbox the caller gives (`full_access` by default).
+way, with the sandbox the caller gives: `workspace_write` by default, so a task that runs tests or builds needs
+`full_access`. A caller that has a ceiling of its own gives at most that. `full_access` needs the person's agreement,
+once for each call, on a permission card in the session that asks; there is no card when that session's mode already
+runs commands without asking (`bypassPermissions`, `agent-full-access`, `yolo`) or the repository's settings allow
+commands. When the person declines or does not answer in time, nothing starts and the agent is told so.
+
+Above `full_access` is `unrestricted`: every request is allowed, edits outside the worktree included. Only the person can
+choose it, in the window, after a warning: changes outside a worktree appear in no diff, and Rewind cannot undo them. An
+agent that asks for it with `run_workflow`, `run_ultra_workflow` or `delegate` is refused, and a linked phone can allow it
+only when it was chosen on the computer.
 
 Each workflow keeps a record (up to 1,000 lines): when it was allowed and with which limits, each session started and
 ended, each re-ask and retry, each tool request Plyfold declined, the budget being reached, and how it finished. The side panel shows the
@@ -277,7 +286,8 @@ sessions it starts are a script workflow's. Use it for a large goal whose steps 
 | `max_sessions` | Sessions it may start besides the orchestrator | 50 |
 | `concurrency` | Task sessions working at once (the orchestrator takes no place) | 4, at most 8 |
 
-The person allows it on the same approval card as a workflow. Instead of a script, the card shows the goal and the
+One the person starts in the window runs at once: they set its limits there. One an agent asks for waits for the person
+on the same approval card as a workflow. Instead of a script, the card shows the goal and the
 orchestrator's profile, with the allowed profiles, the access ceiling (which the person can lower), the commands and
 the limits. Nothing is checked by a dry run, since there is no script. Once allowed, Plyfold starts the orchestrator
 in a worktree of its own, a child of the asking session like any workflow session, and sends it the instructions
@@ -291,9 +301,9 @@ sessions get). Each call is noted in the workflow's record as a `tool` line, a r
 | Tool | What it does |
 | --- | --- |
 | `plan_set({ tasks: [{ id, title, detail, depends_on, profile?, access?, workspace? }] })` | Replaces the plan the person sees. A task keeps its state by id. A task that was started (running, ended or done) cannot be removed. Dependencies must name tasks of the same plan, without a cycle; profiles must be allowed. Returns the plan and the tasks ready to start |
-| `task_start({ id, prompt, profile?, model?, effort?, access?, workspace?, from_task?, schema?, retries? })` | Starts a session for a planned task (or one whose run ended, again) once every task it depends on is done; otherwise it refuses and names the tasks that are not. The plan's `profile`, `access` and `workspace` apply unless the call gives others. `from_task` starts its worktree from a task's finished work (as `from` does). Beyond the concurrency the task waits for a free place (status `queued`). Returns at once |
+| `task_start({ id, prompt, profile?, model?, effort?, access?, workspace?, from_task?, files?, schema?, retries? })` | Starts a session for a planned task (or one whose run ended, again) once every task it depends on is done; otherwise it refuses and names the tasks that are not. The plan's `profile`, `access` and `workspace` apply unless the call gives others. `from_task` starts its worktree from a task's finished work (as `from` does). `files` names attached files the session gets. Beyond the concurrency the task waits for a free place (status `queued`). Returns at once |
 | `task_wait({ ids?, any?, timeout_seconds })` | Waits for started tasks to end: by default every running task and the ended ones not yet reported; with `any: true` until the first ends. Returns `{ tasks, running, timed_out }`, each task with its status, `outcome` (`done`, `failed` or `stopped`), `answer`, `data` (with a schema), `branch`, `changes` and `error`. An answer over 20,000 bytes is written to a file where the orchestrator can read it, as long prompts are, and comes as `answer_file` with its size and start. The wait is at most what the orchestrator's agent waits for a tool (10 minutes for Claude Code, 50 seconds for others) |
-| `task_reply({ id, prompt, schema? })` | A follow-up in a task's session once its run ended and before it was judged |
+| `task_reply({ id, prompt, files?, schema? })` | A follow-up in a task's session once its run ended and before it was judged |
 | `task_done({ id, outcome: "done" \| "skipped", note })` | The orchestrator's judgment. Only done tasks count as met dependencies |
 | `run_check({ command, task? })` | Runs a declared command in a task's worktree once its run ended, or in the orchestrator's own; the result is `plyfold.run`'s |
 | `state_get({ key? })`, `state_set({ key, value })` | The workflow's shared state, as `plyfold.state` |
@@ -339,29 +349,71 @@ the goal. It names the tools above and asks the orchestrator to:
 
 **Starting.** The person can ask for one without an agent writing the call, in two places:
 
-- A new session's draft: the start mode **Ultra Workflow** (or `/ultra-workflow` in its "/" menu, which switches to
-  it). The chosen profile runs the orchestrator, and the text is the goal.
+- A new session's draft: the **Ultra Workflow** tab (or `/ultra-workflow` in its "/" menu, which switches to it). The
+  text is the goal.
 - A coding session's composer: `/ultra-workflow` in the "/" menu opens a form above the composer with the goal (what
   was typed after the command, if anything) and the orchestrator's profile (the session's own by default).
 
-Both have the limits one click away, with the engine's defaults: any profile for its tasks, `full_access` as the
+Both show the request as rows in the order it works: the orchestrator's profile, the tasks (the profiles they may use,
+their access, how many) and the commands its checks may run. Each row says what is set and opens on click. They start
+with the engine's defaults: any profile for its tasks, `full_access` as the
 ceiling, no commands, 50 sessions, 4 at once, no budget. The form checks what `run_ultra_workflow` would refuse (an
 empty goal or one over 20,000 bytes, an unknown profile, more than 10 commands or one over 500 bytes, numbers out of
-range) before sending. Sending records the request as `run_ultra_workflow` does, from that session (the draft starts
-its session first, without a prompt), so the same approval card appears above its composer; nothing runs until the
-person allows it there. The result comes back to that session as a message, as for any workflow.
+range) before sending. Starting it asks nothing more, since the person chose the limits (unrestricted access is
+confirmed when it is chosen). It runs under that session (the draft starts its session first, without a prompt), in the
+workflow's own tab. From a draft, the tab takes the draft's place. A request from an agent is shown in the tab in full,
+and nothing runs until the person allows it there or on the card above the asking session's composer. The result comes back to the asking session as a message, as for any workflow.
 
-**Following.** The workflow side panel shows, in place of phases:
+**Attached files.** The person can attach files and images to the goal and when carrying the workflow on (paste, drop, the
+attach key or `@`): at most 20 at once, 32 MB each, no folders. Plyfold copies each as it is at that moment to
+`ultra-files/<workflow>/` in its data folder (`workflow/files.rs`), since the work happens in other worktrees, where a
+file that was never committed does not exist. The orchestrator gets them with its prompt and is told their names. Task
+sessions do not see them unless the orchestrator names them in `files`. Each session gets its own copy, in
+`.plyfold/files/` of its worktree, kept out of git like long prompts. Two files of one name are told apart (`spec-2.md`).
+The copies are deleted with the session that asked for the workflow. An agent that asks for an Ultra Workflow cannot
+attach files.
 
-- The orchestrator, pinned on top: its session's state, its profile, how often Plyfold restarted, woke or reminded
-  it, and a way to its session.
-- The plan as a task list, each task after the tasks it depends on (otherwise in plan order): its state as an icon
-  (waiting on dependencies, ready, queued, working, waiting for review, failed, stopped, done, skipped), its title,
-  its profile, the number of runs when it ran more than once, and a way to its session. Hovering a task shows its
-  state, detail, dependencies and the orchestrator's note; opening it shows the same with each dependency's state, and
-  the error of a failed run. Done and skipped tasks fold into one row, closed by default.
-- The goal, every session it started (a task's earlier runs included), the limits, the shared state and the record,
-  each folded.
+**Following.** An Ultra Workflow has a tab of its own (`ultra:<session>:<workflow>`, `UltraPane.tsx`), which comes back
+after a restart. It opens from the strip on top of the asking session while the workflow waits or runs, from its card
+and result in the transcript, from the workflow side panel and from the inbox.
+
+The main column holds what matters now, from the top:
+
+- **A question** the orchestrator asks the person.
+- **The result**, once it ended: why it failed, the summary, and the branches `finish` named (a branch opens the Git
+  tab of the session it belongs to).
+- **The goal**, its first lines until expanded.
+- **The orchestrator**: its state, its profile, and how often Plyfold restarted, woke or reminded it.
+- **The plan as a map**: one row per stage, each task after every task it depends on, with a line from each dependency
+  (dashed until that task is done). A stage wraps to the width there is, and a line that passes other rows runs beside
+  them (`state/ultraMap.ts`). A task shows its state as an icon (waiting on dependencies, ready, queued, working,
+  waiting for permission, waiting for review, failed, stopped, done, skipped), its title, profile, time and the number
+  of runs when it ran more than once.
+
+The side column holds the rest (over the main one in a narrow pane). It can be closed, and stays as it was left:
+
+- **The overview**, shown first: the limits and how much of them is used, the commands, every session it started (a
+  task's earlier runs included), any result data, the shared state and the record.
+- **What is selected** in the plan: a task's detail, dependencies, note and error with its session's conversation, or
+  the orchestrator's conversation. Pressing it again goes back to the overview.
+
+While it waits to be allowed, the main column has the goal, the commands and the access to choose, and the limits stay
+beside them. While its session starts, the same screen says so (`UltraStarting.tsx`; both use `UltraFrame.tsx`).
+
+**In the sidebar.** `ultra_runs` lists every Ultra Workflow in a few fields each, kept in the store as `ultraRuns`
+(`state/store/ultraRuns.ts`), since whole records are read per session and dropped again. A session in which nothing had
+been said before the workflow was asked for (`own`) is there only for it: `UltraRow.tsx` takes the place of its row, and
+opening the session from search or a notification opens the workflow, unless the session itself waits for an answer or
+failed. In other sessions the workflow gets a row below the session's.
+
+**Carrying it on.** Below an ended Ultra Workflow (done, failed or stopped, but not one that was never allowed) is a box
+for a change or more work; after a failure or a stop it may be sent empty, to go on from where it was. Only the person
+can do this (`continue_ultra_workflow`). The record runs again: the plan, the shared state and the sessions stay, the
+result moves to the earlier results in the overview (`follow_ups` in the `ultra` column), and the orchestrator's session
+is reopened with the request, how it had ended and the plan. When that conversation is gone, a new orchestrator gets the
+instructions and the goal as well. Tasks that were running when it ended count as ended (or as planned when they had no
+session yet). Access, profiles and commands stay as they were allowed; the session limit, the budget and the four hours
+count anew. The new result goes to the asking session like the first.
 
 The sidebar groups the orchestrator and the task sessions under the session that asked, as for a script workflow.
 
@@ -373,7 +425,7 @@ The sidebar groups the orchestrator and the task sessions under the session that
   `workflow_of` column on sessions, delivery of the result, and the `run_workflow` and `workflow_status` tools in the
   mailbox MCP server. Ultra Workflows live in `workflow/ultra.rs` (the orchestrator, its tools and its supervision);
   their goal and plan are the `ultra` column of the `workflows` table.
-- Desktop: the approval card, the workflow card, sidebar grouping, and settings for the limits.
+- Desktop: the approval card, the workflow card, the Ultra Workflow tab, sidebar grouping, and settings for the limits.
 
 ## Phases
 

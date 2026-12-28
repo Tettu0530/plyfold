@@ -12,7 +12,7 @@ export const composer: Record<keyof typeof source, string> = {
   compactContext: "컨텍스트 압축",
   shellMode: "셸 모드",
   shellModeHint: "세션 내의 명령어를 실행합니다. 이 명령어는 에이전트에게 전송되지 않습니다. Esc 또는 ⌫를 입력하면 이전 상태로 돌아갑니다.",
-  shellPlaceholder: "명령어를 입력하세요",
+  shellPlaceholder: "실행할 명령 입력",
   contextUsage: "컨텍스트 사용량",
   context: "컨텍스트",
   reportedModel: "보고된 모델",

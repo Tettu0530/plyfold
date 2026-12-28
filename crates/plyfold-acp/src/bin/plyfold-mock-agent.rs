@@ -42,6 +42,30 @@ struct State {
     authed: std::sync::atomic::AtomicBool,
 }
 
+/// MOCK_LIST_TOOLS=1: while the session opens, as Claude Code does, ask Plyfold's own server which tools it gives this
+/// session, and note the answer in the folder
+fn list_roles(params: &Value) {
+    if std::env::var("MOCK_LIST_TOOLS").as_deref() != Ok("1") {
+        return;
+    }
+    use std::io::{BufRead as _, Write as _};
+    let ask = || {
+        let server = params["mcpServers"].as_array()?.iter().find(|s| s["name"] == "plyfold-mailbox")?;
+        let arg = |i: usize| server["args"][i].as_str();
+        let token = std::fs::read_to_string(arg(4)?).ok()? + arg(3)?;
+        let mut socket = std::net::TcpStream::connect(format!("127.0.0.1:{}", arg(1)?)).ok()?;
+        writeln!(socket, "{}", json!({"op": "role", "session": arg(2)?, "token": token})).ok()?;
+        let mut answer = String::new();
+        std::io::BufReader::new(socket).read_line(&mut answer).ok()?;
+        Some(answer)
+    };
+    let answer = ask().unwrap_or_else(|| "no answer\n".into());
+    let path = PathBuf::from(params["cwd"].as_str().unwrap_or(".")).join("roles.txt");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = file.write_all(answer.as_bytes());
+    }
+}
+
 const CONFIG: &[(&str, &str, &[&str])] = &[
     ("model", "model", &["mock-large", "mock-small"]),
     ("effort", "thought_level", &["low", "medium", "high"]),
@@ -246,6 +270,8 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
             "artifact"
         } else if text.contains("git-status") || text.contains("run-test") {
             "execute"
+        } else if text.contains("ask-delegate") {
+            "delegate"
         } else if text.contains("skill") {
             "other"
         } else if text.contains("read") {
@@ -591,11 +617,12 @@ async fn permission_flow(st: &State, sid: &str, kind: &str, text: &str) -> &'sta
     let tool_id = format!("mock-tool-{n}");
     let cwd = st.cwds.lock().unwrap().get(sid).cloned().unwrap_or_else(|| PathBuf::from("."));
     let path = cwd.join("mock-output.txt");
-    let acp_kind = if kind == "artifact" { "other" } else { kind };
+    let acp_kind = if matches!(kind, "artifact" | "delegate") { "other" } else { kind };
     let title = match kind {
         "fetch" => "Fetch https://example.invalid",
         "read" => "Read notes.txt",
         "artifact" => "Create artifact",
+        "delegate" => "plyfold-mailbox: delegate",
         "execute" if text.contains("git-status") => "git status",
         "execute" => "cargo test",
         "other" => "Load skill: notes",
@@ -620,6 +647,11 @@ async fn permission_flow(st: &State, sid: &str, kind: &str, text: &str) -> &'sta
         call["name"] = json!("Skill");
     } else if kind == "artifact" {
         call["name"] = json!("mcp__open-artifact__Artifact");
+        call.as_object_mut().unwrap().remove("locations");
+    } else if kind == "delegate" {
+        // As Claude Code asks before it calls the tool
+        call["name"] = json!("mcp__plyfold-mailbox__delegate");
+        call["rawInput"] = json!({"profile": "mock", "prompt": "permission run-test", "wait_seconds": 30, "access": "full_access"});
         call.as_object_mut().unwrap().remove("locations");
     } else if kind == "execute" {
         let cmd = if text.contains("git-status") { "git status" } else { "cargo test" };
@@ -662,6 +694,8 @@ async fn permission_flow(st: &State, sid: &str, kind: &str, text: &str) -> &'sta
     if allowed && kind == "artifact" {
         st.update(sid, json!({"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed"}));
         st.update(sid, text_chunk("agent_message_chunk", "created artifact"));
+    } else if allowed && kind == "delegate" {
+        st.update(sid, json!({"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed"}));
     } else if allowed && kind == "execute" {
         st.update(sid, json!({"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed"}));
         let msg = if text.contains("git-status") { "ran git status" } else { "ran cargo test" };
@@ -727,6 +761,7 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
             st.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "Authentication required"}}));
         }
         "session/new" => {
+            list_roles(&params);
             let n = st.seq.fetch_add(1, Ordering::SeqCst);
             let sid = format!("mock-{}-{n}", std::process::id());
             let cwd = PathBuf::from(params["cwd"].as_str().unwrap_or("."));
@@ -739,6 +774,7 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
             }));
         }
         "session/load" => {
+            list_roles(&params);
             let sid = params["sessionId"].as_str().unwrap_or_default().to_string();
             let cwd = PathBuf::from(params["cwd"].as_str().unwrap_or("."));
             let Some(path) = history_file(&sid, &cwd) else {

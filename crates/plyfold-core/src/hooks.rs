@@ -321,11 +321,12 @@ impl Engine {
     }
 
     /// Merge after the `before_merge` hooks agree
-    pub async fn merge_checked(&self, id: &str) -> Result<String, CoreError> {
+    pub async fn merge_checked(&self, id: &str, shown: Option<&str>) -> Result<String, CoreError> {
         self.before_merge(id).await?;
         let engine = self.clone();
         let id = id.to_string();
-        tokio::task::spawn_blocking(move || engine.merge(&id)).await.map_err(|e| CoreError::Plugin(e.to_string()))?
+        let shown = shown.map(str::to_string);
+        tokio::task::spawn_blocking(move || engine.merge(&id, shown.as_deref())).await.map_err(|e| CoreError::Plugin(e.to_string()))?
     }
 
     /// A comparison ended with a run taken: run `compare_end` hooks on that run's session

@@ -16,6 +16,8 @@ mod plugin_registry;
 mod quit;
 mod registry;
 mod remote;
+mod remote_git;
+mod remote_manage;
 mod remote_push;
 mod remote_serve;
 mod shell;
@@ -303,6 +305,14 @@ pub fn run() {
             commands::git::init_git,
             commands::git::start_branches,
             commands::git::untrusted_repo,
+            commands::github::github_link,
+            commands::github::github_item,
+            commands::github::github_repos,
+            commands::github::github_repo_of,
+            commands::github::github_list,
+            commands::github::github_clone,
+            commands::github::github_cancel_clone,
+            commands::github::github_start,
             commands::git::trust_repo,
             commands::repos::list_tasks,
             commands::sessions::scheduled_resumes,
@@ -377,10 +387,13 @@ pub fn run() {
             commands::sessions::cancel,
             commands::sessions::cancel_subagent,
             commands::workflows::workflows,
+            commands::workflows::ultra_runs,
+            commands::workflows::rename_workflow,
             commands::workflows::workflow_script,
             commands::workflows::workflow_activity,
             commands::workflows::request_ultra_workflow,
             commands::workflows::approve_workflow,
+            commands::workflows::continue_ultra_workflow,
             commands::workflows::deny_workflow,
             commands::workflows::answer_workflow,
             commands::workflows::stop_workflow,
@@ -434,6 +447,7 @@ pub fn run() {
         .run(|app, event| match event {
             // Quitting (Cmd+Q, the menu, or closing the window): ask the window first, which confirms when sessions
             // are still working. Plyfold's own exit (code set) goes through
+            tauri::RunEvent::Exit => commands::github::stop_clones(),
             tauri::RunEvent::ExitRequested { api, code: None, .. } => {
                 if quit::ask(app) {
                     api.prevent_exit();

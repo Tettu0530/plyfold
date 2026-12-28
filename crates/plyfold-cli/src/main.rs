@@ -138,7 +138,7 @@ async fn main() -> Result<()> {
                 let (engine, mut rx) = (engine.clone(), engine.subscribe());
                 tokio::spawn(async move {
                     while let Ok(e) = rx.recv().await {
-                        if let EngineEvent::Setup { session_id, progress: Some(plyfold_core::setup::SetupProgress::Asking { commands }) } = e {
+                        if let EngineEvent::Setup { session_id, progress: Some(plyfold_core::setup::SetupProgress::Asking { commands, .. }) } = e {
                             eprintln!("note: skipping the setup commands in .plyfold.yaml (allow them from the desktop app):");
                             for c in commands {
                                 eprintln!("  {c}");

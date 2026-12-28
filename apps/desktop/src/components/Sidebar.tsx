@@ -1,12 +1,28 @@
 import { ContextMenu, DropdownMenu } from "radix-ui";
-import { Bot, Check, ChevronRight, CircleArrowUp, GitBranch, ListFilter, ListTodo, Monitor, Pencil, Pin, Play, Settings2, X, Plus } from "lucide-react";
+import {
+  Bot,
+  Check,
+  ChevronRight,
+  CircleArrowUp,
+  GitBranch,
+  ListFilter,
+  ListTodo,
+  Monitor,
+  Pencil,
+  Pin,
+  Play,
+  Settings2,
+  Workflow,
+  X,
+  Plus,
+} from "lucide-react";
 import { Spinner, profileOf } from "./icons";
-import { memo, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useMemo, useRef, useState } from "react";
 
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { computerOf, plainOf } from "@/lib/computerMark";
-import { renameDevice, useLinks } from "@/state/store/links";
+import { renameDevice, useLinks, useLinkStanding } from "@/state/store/links";
 import { cn } from "@/lib/utils";
 import { shownTabs } from "@/state/sessionLayouts";
 import {
@@ -26,11 +42,15 @@ import { agentName, ProviderLogo } from "./icons";
 import type { KeptBranch, SessionRecord } from "@/lib/types";
 import { SESSION_ROW, SessionLines } from "./SessionLines";
 import { RenameField } from "./RenameField";
+import { RowNameInput } from "./RowNameInput";
+import { UltraRow } from "./UltraRow";
 import { MENU_ITEM, pickByKey, SessionMenu } from "./SessionMenu";
 import { SessionGitIcon } from "./SessionGitIcon";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
+import { ultraPaneOf, ultraTargetOf } from "@/state/paneIds";
+import { standsForUltra, ultraRunsOf } from "@/state/store/ultraRuns";
 import { CHAT_GROUP, groupsOf, hiddenBySuspendFilter, pinnedOf, PINNED_ZONE, zoneOfGroup } from "@/state/sidebarOrder";
 import { downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 
@@ -59,15 +79,35 @@ export function Sidebar() {
   const groupOrder = useStore((s) => s.settings.sidebar_group_order);
   const hideSuspended = useStore((s) => !!s.settings.sidebar_hide_suspended);
   // A delegated session is shown under the session that started it (its badge and side panel), not as a row
-  const listed = useMemo(() => Object.values(records).filter((r) => isListedRecord(r) && !isDelegatedUnder(r, records)), [records]);
+  const ultraRuns = useStore((s) => s.ultraRuns);
+  const listed = useMemo(
+    () =>
+      Object.values(records)
+        .filter((r) => isListedRecord(r) && !isDelegatedUnder(r, records))
+        // Listed as its workflow, a session is placed by when that last started or ended too
+        .map((r) => {
+          if (!standsForUltra(ultraRuns, r.id)) return r;
+          const last = Math.max(...ultraRunsOf(ultraRuns, r.id).map((u) => u.finished_at ?? u.created_at));
+          return last > r.updated_at ? { ...r, updated_at: last } : r;
+        }),
+    [records, ultraRuns],
+  );
   const viewTabs = useStore((s) => s.viewTabs);
-  const open = new Set(openTabs({ panes, paneTabs, layout }));
+  const open = useMemo(() => new Set(openTabs({ panes, paneTabs, layout })), [panes, paneTabs, layout]);
   // Sessions in a view put away count as open: their rows stay
-  const hidden = hideSuspended ? hiddenBySuspendFilter(listed, new Set([...open, ...viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : []))])) : null;
+  const hidden = useMemo(() => {
+    if (!hideSuspended) return null;
+    const busyUltra = listed.flatMap((r) => (ultraRunsOf(ultraRuns, r.id).some((u) => u.status === "running" || u.status === "pending") ? [r.id] : []));
+    return hiddenBySuspendFilter(
+      listed,
+      new Set([...[...open, ...viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : []))].map((id) => ultraTargetOf(id)?.sessionId ?? id), ...busyUltra]),
+    );
+  }, [hideSuspended, listed, ultraRuns, open, viewTabs]);
   const hiddenKey = hidden ? [...hidden].join("\0") : "";
   const computers = useLinks((l) => l.computers);
   const { pinned, groups, linked } = useMemo(() => {
-    const shown = hiddenKey ? listed.filter((r) => !hiddenKey.split("\0").includes(r.id)) : listed;
+    const hiddenSet = hiddenKey ? new Set(hiddenKey.split("\0")) : null;
+    const shown = hiddenSet ? listed.filter((r) => !hiddenSet.has(r.id)) : listed;
     return {
       pinned: pinnedOf(shown),
       groups: groupsOf(
@@ -88,7 +128,37 @@ export function Sidebar() {
     };
   }, [listed, hiddenKey, sidebarSort, groupOrder, computers]);
 
-  const renderRow = (r: SessionRecord, showRepo?: boolean) => (
+  const repoLabelOf = (r: SessionRecord) => (r.chat ? undefined : repoNames[r.repo_path ?? ""] || repoName(r.repo_path || null));
+  // An Ultra Workflow has a row of its own: in place of the session started for it, or below the one that asked for it
+  const renderRow = (r: SessionRecord, showRepo?: boolean) => {
+    const runs = ultraRunsOf(ultraRuns, r.id);
+    const own = standsForUltra(ultraRuns, r.id);
+    return (
+      <Fragment key={r.id}>
+        {!own && sessionRow(r, showRepo)}
+        {runs.map((run, i) => {
+          const tab = ultraPaneOf(r.id, run.id);
+          const first = own && i === 0;
+          return (
+            <UltraRow
+              key={run.id}
+              run={run}
+              record={r}
+              first={first}
+              age={age(run.finished_at ?? run.created_at)}
+              compact={compact}
+              renaming={renaming === run.id}
+              setRenaming={setRenaming}
+              focused={focusedTab === tab || (first && focusedTab === r.id)}
+              open={open.has(tab) || (first && open.has(r.id))}
+              repo={showRepo ? repoLabelOf(r) : undefined}
+            />
+          );
+        })}
+      </Fragment>
+    );
+  };
+  const sessionRow = (r: SessionRecord, showRepo?: boolean) => (
     <SessionRow
       key={r.id}
       record={r}
@@ -99,11 +169,12 @@ export function Sidebar() {
       focused={focusedTab === r.id}
       open={open.has(r.id)}
       unread={unread[r.id] ? (unread[r.id]?.error ? "error" : "turn") : null}
-      repoLabel={showRepo && !r.chat ? repoNames[r.repo_path ?? ""] || repoName(r.repo_path || null) : undefined}
+      repoLabel={showRepo ? repoLabelOf(r) : undefined}
       renameSession={renameSession}
       switchToSession={switchToSession}
     />
   );
+  const rowsIn = (items: SessionRecord[]) => items.reduce((n, r) => n + ultraRunsOf(ultraRuns, r.id).length + (standsForUltra(ultraRuns, r.id) ? 0 : 1), 0);
   // A linked computer has conversations of its own
   const renderGroup = ([repo, items]: [string, SessionRecord[]], pc?: string) => {
     const key = pc && repo === CHAT_GROUP ? `${CHAT_GROUP}${pc}` : repo;
@@ -113,7 +184,7 @@ export function Sidebar() {
       <div key={key} data-group-key={key} data-reorder-zone={zoneOfGroup(key)}>
         <GroupHeader
           label={label}
-          count={items.length}
+          count={rowsIn(items)}
           closed={isClosed}
           path={repo === CHAT_GROUP ? null : plainOf(repo)}
           onToggle={() => setClosed((c) => ({ ...c, [key]: !c[key] }))}
@@ -155,7 +226,7 @@ export function Sidebar() {
                 <Pin className="size-3 shrink-0" aria-hidden />
                 <span className="min-w-0 grow truncate text-left">{t("sidebar.pinned")}</span>
               </button>
-              <span className="shrink-0 pr-2 pl-1 font-mono tabular">{pinned.length}</span>
+              <span className="shrink-0 pr-2 pl-1 font-mono tabular">{rowsIn(pinned)}</span>
             </div>
             {!closed[PINNED_ZONE] && pinned.map((r) => renderRow(r, true))}
           </div>
@@ -195,17 +266,10 @@ const HERE = "\0here";
 /** The top level of the list when other computers are linked */
 function ComputerHeader({ label, pc, closed, onToggle }: { label: string; pc?: string; closed: boolean; onToggle: () => void }) {
   const t = useT();
-  const connected = useLinks((l) => !pc || l.connected[pc]);
-  const state = useLinks((l) => (pc ? l.states[pc] : undefined));
+  const link = useLinkStanding(pc);
   const device = useLinks((l) => l.computers.find((c) => c.id === pc)?.device);
   const [renaming, setRenaming] = useState(false);
-  const why = connected
-    ? null
-    : state === "waiting"
-      ? t("remote.pcWaitingThere")
-      : typeof state === "object"
-        ? t(state.version.update_here ? "remote.pcUpdateHere" : "remote.pcUpdateThere", { version: state.version.theirs || "—" })
-        : t("remote.pcNotConnected");
+  const why = pc && link.at !== "connected" ? link.text : null;
   if (renaming && device)
     return (
       <div className="mt-2 pr-1 pl-1">
@@ -352,6 +416,7 @@ const SessionRow = memo(function SessionRow({
   const t = useT();
   const asking = useStore((s) => isAsking(s.pending[r.id]));
   const resting = useStore((s) => isResting(s.sessions[r.id]));
+  const startingUltra = useStore((s) => !!s.sessions[r.id]?.startingUltra);
   // A workflow waiting to be allowed reads as a permission request
   const allowing = useStore((s) => awaitsWorkflow(s, r.id));
   const status = allowing ? "awaiting_permission" : r.status;
@@ -375,32 +440,20 @@ const SessionRow = memo(function SessionRow({
           className={cn(SESSION_ROW, compact ? "mb-0.5 px-2 py-1.5" : "mb-1 p-2", focused ? "bg-accent" : open && "bg-accent/45")}
         >
           <SessionLines
-            logo={<ProviderLogo agent={r.agent} className="text-muted-foreground" />}
+            logo={
+              startingUltra ? (
+                <Workflow className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              ) : (
+                <ProviderLogo agent={r.agent} className="text-muted-foreground" />
+              )
+            }
             title={
               renaming ? (
-                <input
-                  aria-label={t("sidebar.renameLabel")}
-                  defaultValue={r.title}
-                  ref={focusAndSelect}
-                  {...PLAIN_TEXT}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                  }}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Enter" && !isImeKey(e)) {
-                      const v = e.currentTarget.value;
-                      setRenaming(null);
-                      void renameSession(r.id, v);
-                    } else if (e.key === "Escape") setRenaming(null);
-                  }}
-                  onBlur={(e) => {
-                    const v = e.currentTarget.value;
-                    setRenaming(null);
-                    if (v.trim() && v !== r.title) void renameSession(r.id, v);
-                  }}
-                  className="min-w-0 grow rounded-sm bg-background px-1 outline outline-ring"
+                <RowNameInput
+                  label={t("sidebar.renameLabel")}
+                  name={r.title}
+                  onSave={(name) => void renameSession(r.id, name)}
+                  onClose={() => setRenaming(null)}
                 />
               ) : (
                 <span className="min-w-0 grow truncate">{r.title}</span>
@@ -735,7 +788,7 @@ function GroupHeader({
             type="button"
             aria-label={t("sidebar.groupSettings", { name: label })}
             title={t("sidebar.groupSettings", { name: label })}
-            onClick={() => useStore.getState().openSettings("repos", path)}
+            onClick={() => useStore.getState().openRepos(path)}
             className="flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover/head:opacity-100 hover:bg-accent focus-visible:opacity-100"
           >
             <Settings2 className="size-3" aria-hidden />

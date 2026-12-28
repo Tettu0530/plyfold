@@ -21,6 +21,7 @@ import {
   listedRecords,
   isPreview,
   isSubagent,
+  isUltra,
   loadSession,
   subagentPaneOf,
   useStore,
@@ -33,10 +34,12 @@ import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
 import { HandoffCard } from "./HandoffCard";
 import { UltraWorkflowStart } from "./UltraWorkflowStart";
+import { UltraStrip } from "./UltraStrip";
 import { WorkflowApproval } from "./WorkflowApproval";
 import { QuestionForms } from "./QuestionForms";
 import { WorkflowQuestions } from "./WorkflowQuestion";
 import { Transcript } from "./Transcript";
+import { UltraStarting } from "./UltraStarting";
 import { PaneMenu } from "./PaneMenu";
 import { useKeys } from "@/state/keys";
 import { PlyfoldMark } from "../Logo";
@@ -53,6 +56,7 @@ const FilePane = lazy(() => import("./FilesPane").then((m) => ({ default: m.File
 const FilesPane = lazy(() => import("./FilesPane").then((m) => ({ default: m.FilesPane })));
 const DiffPane = lazy(() => import("./GitPane").then((m) => ({ default: m.DiffPane })));
 const GitWorkspacePane = lazy(() => import("./GitWorkspacePane").then((m) => ({ default: m.GitWorkspacePane })));
+const UltraPane = lazy(() => import("./UltraPane").then((m) => ({ default: m.UltraPane })));
 const PreviewPane = lazy(() => import("./PreviewPane").then((m) => ({ default: m.PreviewPane })));
 
 const EMPTY_COMMANDS: SlashCommand[] = [];
@@ -153,6 +157,13 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
       </Suspense>
     );
   }
+  if (isUltra(id)) {
+    return (
+      <Suspense fallback={null}>
+        <UltraPane index={index} id={id} />
+      </Suspense>
+    );
+  }
   if (isSubagent(id)) return <SubagentPane index={index} id={id} />;
   return <SessionPane index={index} id={id} />;
 }
@@ -202,6 +213,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
     setApprovalMode,
     unqueue,
     sendQueuedNow,
+    replyTo,
     runShell,
   } = useStore.getState();
   const queue = useStore((s) => (id ? s.queues[id] : undefined));
@@ -253,10 +265,10 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const onApprovalMode = useCallback((mode: ApprovalMode) => void setApprovalMode(id, mode), [setApprovalMode, id]);
   const onSet = useCallback((c: Category, v: string) => void setCategory(id, c, v), [setCategory, id]);
   // The form that starts an Ultra Workflow, with the goal typed after /ultra-workflow; a new key each time it opens
-  const [ultraGoal, setUltraGoal] = useState<string | null>(null);
+  const [ultraGoal, setUltraGoal] = useState<{ goal: string; attachments: Attached[] } | null>(null);
   const [ultraKey, setUltraKey] = useState(0);
-  const openUltra = useCallback((goal: string) => {
-    setUltraGoal(goal);
+  const openUltra = useCallback((goal: string, attachments: Attached[]) => {
+    setUltraGoal({ goal, attachments });
     setUltraKey((k) => k + 1);
   }, []);
 
@@ -280,6 +292,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   );
 
   if (!view) return null;
+  if (view.startingUltra) return <UltraStarting index={index} request={view.startingUltra} />;
   const r = view.record;
   // As the engine allows: a coding session in a repository, not started by another session or a workflow
   const canRunWorkflow = !!r.repo_path && !r.chat && !r.side_of && !r.delegate_of && !r.trashed_at;
@@ -297,6 +310,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
         <div data-drop-scope className="flex min-w-0 grow flex-col">
           {r.rewound_from && <CarriedOnFrom id={id} from={r.rewound_from} forked={false} />}
           {r.forked_from && <CarriedOnFrom id={id} from={r.forked_from} forked />}
+          <UltraStrip sessionId={id} />
           <Transcript
             items={view.transcript.items}
             info={view.info}
@@ -306,6 +320,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             startingPrompt={view.startingPrompt}
             busy={view.transcript.inTurn || !!startup}
             onResend={(t, a) => void sendPrompt(id, t, a)}
+            onReply={(t) => replyTo(id, t)}
             base={r.worktree_path ?? r.repo_path ?? undefined}
             commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}
             sessionId={id}
@@ -341,7 +356,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             <WorkflowQuestions sessionId={id} />
             <SetupBar sessionId={id} />
             <HandoffCard sessionId={id} />
-            {ultraGoal !== null && <UltraWorkflowStart key={ultraKey} sessionId={id} goal={ultraGoal} onClose={() => setUltraGoal(null)} />}
+            {ultraGoal !== null && <UltraWorkflowStart key={ultraKey} sessionId={id} {...ultraGoal} onClose={() => setUltraGoal(null)} />}
           </div>
 
           <ResumeBar id={id} />

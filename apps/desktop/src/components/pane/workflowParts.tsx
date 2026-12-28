@@ -11,8 +11,9 @@ import {
   Clock,
   FilePen,
   FileSearch,
-  FolderX,
+  FolderOutput,
   Network,
+  ShieldOff,
   ShieldQuestion,
   Square,
   SquareTerminal,
@@ -22,6 +23,7 @@ import {
 import { useId, useState } from "react";
 
 import { Input } from "@/components/ui/input";
+import { WarningDialog } from "@/components/WarningDialog";
 import { useT, type MessageKey } from "@/i18n";
 import { seconds, tokens } from "@/lib/format";
 import type { UltraTask, WorkflowAccess, WorkflowAgent, WorkflowQuestion, WorkflowRecord, WorkflowStatus } from "@/lib/types";
@@ -52,22 +54,16 @@ export const STATUS_KEY = {
   denied: "subagent.wfStatusDenied",
 } as const;
 
+export function StatusSign({ status, className = "size-3.5" }: { status: WorkflowStatus; className?: string }) {
+  if (status === "pending") return <ShieldQuestion className={cn(className, "text-permission")} aria-hidden />;
+  if (status === "running") return <Spinner className={cn(className, "text-working")} aria-hidden />;
+  if (status === "failed") return <CircleX className={cn(className, "text-error")} aria-hidden />;
+  const Icon = status === "done" ? CircleCheck : status === "stopped" ? Square : Circle;
+  return <Icon className={cn(className, status === "stopped" && "size-3", "text-muted-foreground")} aria-hidden />;
+}
+
 export function StatusMark({ status }: { status: WorkflowStatus }) {
   const t = useT();
-  const icon =
-    status === "pending" ? (
-      <ShieldQuestion className="size-3.5 text-permission" aria-hidden />
-    ) : status === "running" ? (
-      <Spinner className="size-3.5 text-working" aria-hidden />
-    ) : status === "failed" ? (
-      <CircleX className="size-3.5 text-error" aria-hidden />
-    ) : status === "done" ? (
-      <CircleCheck className="size-3.5 text-muted-foreground" aria-hidden />
-    ) : status === "stopped" ? (
-      <Square className="size-3 text-muted-foreground" aria-hidden />
-    ) : (
-      <Circle className="size-3.5 text-muted-foreground" aria-hidden />
-    );
   return (
     <span
       className={cn(
@@ -75,7 +71,7 @@ export function StatusMark({ status }: { status: WorkflowStatus }) {
         status === "failed" ? "text-error" : status === "pending" ? "text-permission" : "text-muted-foreground",
       )}
     >
-      {icon}
+      <StatusSign status={status} />
       {t(STATUS_KEY[status])}
     </span>
   );
@@ -157,31 +153,49 @@ export function workflowOutcome(text: string): { id: string | null; status: Work
 export const WORKFLOW_SENDER = /^(?:Workflow|Superweave): /;
 export const isWorkflowSender = (peer: { id: string; title: string }) => /^w[A-Za-z0-9_-]+$/.test(peer.id) && WORKFLOW_SENDER.test(peer.title);
 
-const ACCESS: WorkflowAccess[] = ["read_only", "workspace_write", "full_access"];
-const ACCESS_LABEL = {
+const ACCESS: WorkflowAccess[] = ["read_only", "workspace_write", "full_access", "unrestricted"];
+/** The most a level allows */
+export const ACCESS_ICON: Record<WorkflowAccess, LucideIcon> = {
+  read_only: FileSearch,
+  workspace_write: FilePen,
+  full_access: SquareTerminal,
+  unrestricted: ShieldOff,
+};
+export const ACCESS_LABEL = {
   read_only: "subagent.wfAccessReadOnly",
   workspace_write: "subagent.wfAccessWorkspaceWrite",
   full_access: "subagent.wfAccessFullAccess",
+  unrestricted: "subagent.wfAccessUnrestricted",
 } as const;
-/** What a sandbox level allows: each row from the level at `from` up (anything outside the worktree, never) */
+/** What a sandbox level allows: each row from the level at `from` up */
 const CAPABILITIES = [
   { label: "subagent.wfCapRead", Icon: FileSearch, from: 0 },
   { label: "subagent.wfCapEdit", Icon: FilePen, from: 1 },
   { label: "subagent.wfCapRun", Icon: SquareTerminal, from: 2 },
-  { label: "subagent.wfCapOutside", Icon: FolderX, from: ACCESS.length },
+  { label: "subagent.wfCapOutside", Icon: FolderOutput, from: 3 },
 ] as const;
 
-export function AccessPicker({ value, onChange }: { value: WorkflowAccess; onChange: (v: WorkflowAccess) => void }) {
+/** `unrestricted`: whether the level without limits is offered. The phone offers it only when the computer chose it */
+export function AccessPicker({
+  value,
+  onChange,
+  unrestricted = true,
+}: {
+  value: WorkflowAccess;
+  onChange: (v: WorkflowAccess) => void;
+  unrestricted?: boolean;
+}) {
   const t = useT();
+  const [asking, setAsking] = useState(false);
   const level = ACCESS.indexOf(value);
   return (
     <div className="flex flex-col gap-2">
       <Segmented
         label={t("subagent.wfAccess")}
         value={value}
-        onChange={onChange}
-        className="w-fit"
-        options={ACCESS.map((a) => ({ value: a, label: t(ACCESS_LABEL[a]) }))}
+        onChange={(a) => (a === "unrestricted" && value !== a ? setAsking(true) : onChange(a))}
+        className="w-fit max-w-full flex-wrap"
+        options={ACCESS.filter((a) => unrestricted || a !== "unrestricted").map((a) => ({ value: a, label: t(ACCESS_LABEL[a]) }))}
       />
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {CAPABILITIES.map(({ label, Icon, from }) => {
@@ -199,6 +213,20 @@ export function AccessPicker({ value, onChange }: { value: WorkflowAccess; onCha
           );
         })}
       </ul>
+      {asking && (
+        <WarningDialog
+          title={t("subagent.wfUnrestrictedTitle")}
+          body={t("subagent.wfUnrestrictedBody")}
+          points={[t("subagent.wfUnrestrictedFiles"), t("subagent.wfUnrestrictedHidden")]}
+          action={t("subagent.wfUnrestrictedUse")}
+          Icon={ShieldOff}
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            onChange("unrestricted");
+          }}
+        />
+      )}
     </div>
   );
 }

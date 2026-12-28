@@ -108,6 +108,19 @@ describe("view tabs", () => {
     expect(tabsOf()).toEqual([["a"], ["b"]]);
   });
 
+  it("goes Home to the view picked, and stays on a screen when a view is closed from there", async () => {
+    await store().openInNewView("c");
+    const [first, second] = store().viewTabs.map((v) => v.id);
+    store().openSettings();
+    store().showView(second);
+    expect(store().settingsView).toBeNull();
+    expect(current().id).toBe(second);
+    store().openSettings();
+    store().closeView(second);
+    expect(store().settingsView).not.toBeNull();
+    expect(current().id).toBe(first);
+  });
+
   it("reorders the views, the one on screen included", async () => {
     await store().switchToSession("b");
     await store().openInNewView("b");

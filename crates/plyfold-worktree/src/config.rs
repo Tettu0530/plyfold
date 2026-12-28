@@ -50,7 +50,7 @@ enum Value {
 /// Read `.plyfold.yaml` at `root`. None when there is no such file
 pub fn load(root: &Path) -> Option<Result<Parsed, String>> {
     let path = root.join(FILE_NAME);
-    let text = match std::fs::read_to_string(&path) {
+    let text = match crate::read_settings(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(e) => return Some(Err(format!("{FILE_NAME}: {e}"))),
@@ -221,6 +221,8 @@ fn flow_items(inner: &str, no: usize) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]
@@ -282,5 +284,30 @@ mod tests {
         std::fs::write(dir.path().join(FILE_NAME), "start_branch: [x]\n").unwrap();
         assert!(load(dir.path()).unwrap().unwrap_err().starts_with(".plyfold.yaml: line 1"));
         assert_eq!(start_branch(dir.path()), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_file_of_a_sensible_size_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = |target: &Path| {
+            for name in [FILE_NAME, crate::include::FILE_NAME] {
+                let _ = std::fs::remove_file(dir.path().join(name));
+                std::os::unix::fs::symlink(target, dir.path().join(name)).unwrap();
+            }
+        };
+        // Reading a pipe that nobody writes to would never end
+        let pipe = dir.path().join("pipe");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let large = dir.path().join("large");
+        std::fs::write(&large, "# x\n".repeat(300_000)).unwrap();
+        for target in [&pipe, &large, &PathBuf::from("/dev/zero")] {
+            place(target);
+            assert!(load(dir.path()).unwrap().is_err(), "{}", target.display());
+            assert!(crate::read_settings(&dir.path().join(crate::include::FILE_NAME)).is_err());
+        }
+        std::fs::write(dir.path().join("small"), "start_branch: main\n").unwrap();
+        place(Path::new("small"));
+        assert_eq!(start_branch(dir.path()).as_deref(), Some("main"));
     }
 }

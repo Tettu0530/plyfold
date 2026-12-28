@@ -87,20 +87,15 @@ impl Store {
     /// the latest until `budget` bytes are kept, then cut at a prompt so the first turn is whole. `shrink` rewrites a
     /// payload before it counts, or drops the event. The flag says whether earlier events were left out
     pub fn history_tail(&self, session_id: &str, budget: usize, shrink: impl Fn(&mut EventRecord) -> bool) -> Result<(History, bool), StoreError> {
-        const PAGE: i64 = 500;
         self.flush();
         let mut kept: Vec<EventRecord> = Vec::new();
-        let (mut upto, mut before, mut size, mut cut) = (0, i64::MAX, 0, false);
-        'pages: loop {
-            let page = {
-                let conn = self.read_conn();
-                let mut stmt =
-                    conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3")?;
-                stmt.query_map(params![session_id, before, PAGE], crate::row_to_event)?.collect::<Result<Vec<_>, _>>()?
-            };
-            let Some(last) = page.last() else { break };
-            before = last.id;
-            for mut ev in page {
+        let (mut upto, mut size, mut cut) = (0, 0, false);
+        {
+            let conn = self.read_conn();
+            let mut stmt = conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 ORDER BY id DESC")?;
+            // Row by row, so earlier large events (such as images) are never loaded once the budget is full
+            for ev in stmt.query_map([session_id], crate::row_to_event)? {
+                let mut ev = ev?;
                 upto = upto.max(ev.id);
                 if !shrink(&mut ev) {
                     continue;
@@ -108,7 +103,7 @@ impl Store {
                 size += ev.payload.len();
                 if size > budget && !kept.is_empty() {
                     cut = true;
-                    break 'pages;
+                    break;
                 }
                 kept.push(ev);
             }
@@ -120,13 +115,44 @@ impl Store {
         Ok((History { events: coalesce_chunks(kept), upto }, cut))
     }
 
-    /// The events after `after`, at most `limit` of them, shrunk as in `history_tail`
-    pub fn history_since(&self, session_id: &str, after: i64, limit: usize, shrink: impl Fn(&mut EventRecord) -> bool) -> Result<History, StoreError> {
+    /// The events after `after`, at most `limit` of them, shrunk as in `history_tail`. None when they come to more than
+    /// `budget` bytes with their text chunks merged; a gap that large is not read to its end
+    pub fn history_since_within(
+        &self,
+        session_id: &str,
+        after: i64,
+        limit: usize,
+        budget: usize,
+        shrink: impl Fn(&mut EventRecord) -> bool,
+    ) -> Result<Option<History>, StoreError> {
         self.flush();
-        let mut events = self.events_flushed(session_id, Some(after), limit)?;
-        let upto = events.last().map_or(after, |e| e.id);
-        events.retain_mut(|e| shrink(e));
-        Ok(History { events: coalesce_chunks(events), upto })
+        let size_of = |events: &[EventRecord]| events.iter().map(|e| e.payload.len()).sum::<usize>();
+        let mut kept: Vec<EventRecord> = Vec::new();
+        // `unmerged`: the bytes added since the chunks were last merged
+        let (mut upto, mut unmerged) = (after, 0usize);
+        {
+            let conn = self.read_conn();
+            let mut stmt =
+                conn.prepare_cached("SELECT id, session_id, ts, kind, payload FROM events WHERE session_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3")?;
+            for ev in stmt.query_map(params![session_id, after, limit as i64], crate::row_to_event)? {
+                let mut ev = ev?;
+                upto = ev.id;
+                if !shrink(&mut ev) {
+                    continue;
+                }
+                unmerged += ev.payload.len();
+                kept.push(ev);
+                if unmerged > budget {
+                    kept = coalesce_chunks(kept);
+                    if size_of(&kept) > budget {
+                        return Ok(None);
+                    }
+                    unmerged = 0;
+                }
+            }
+        }
+        let events = coalesce_chunks(kept);
+        Ok((size_of(&events) <= budget).then_some(History { events, upto }))
     }
 
     /// A saved transcript, when it was saved in this `format` and the log has not grown since. The pages in order:
@@ -423,4 +449,73 @@ pub(crate) fn coalesce_chunks(events: Vec<EventRecord>) -> Vec<EventRecord> {
         out.push(prev.into_event());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use crate::{EventKind, NewSession, Store};
+
+    #[test]
+    fn history_tail_and_since_within_stop_streaming_once_budget_is_full() {
+        let store = Store::open_in_memory().unwrap();
+        let s = store.create_session(NewSession { title: "s".into(), profile: "p".into(), agent: "a".into(), ..Default::default() }).unwrap();
+        let payload = "x".repeat(100);
+        for _ in 0..50 {
+            store.append_event(&s.id, EventKind::Note, &payload).unwrap();
+        }
+
+        let seen = Cell::new(0usize);
+        let (tail, cut) = store
+            .history_tail(&s.id, 350, |_| {
+                seen.set(seen.get() + 1);
+                true
+            })
+            .unwrap();
+        assert!(cut);
+        assert_eq!(tail.events.len(), 3);
+        // Stopped immediately on the 4th event that exceeded 350 bytes instead of reading all 50
+        assert_eq!(seen.get(), 4);
+
+        let seen_since = Cell::new(0usize);
+        let over = store
+            .history_since_within(&s.id, 0, 50, 350, |_| {
+                seen_since.set(seen_since.get() + 1);
+                true
+            })
+            .unwrap();
+        assert!(over.is_none());
+        assert_eq!(seen_since.get(), 4);
+
+        let fits = store.history_since_within(&s.id, 47, 50, 350, |_| true).unwrap().unwrap();
+        assert_eq!(fits.events.len(), 3);
+        assert_eq!(fits.upto, 50);
+    }
+
+    #[test]
+    fn a_long_answer_missed_in_small_pieces_fits_as_the_text_it_is() {
+        let store = Store::open_in_memory().unwrap();
+        let s = store.create_session(NewSession { title: "s".into(), profile: "p".into(), agent: "a".into(), ..Default::default() }).unwrap();
+        let chunk = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"x","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"word "}}}}"#;
+        for _ in 0..1000 {
+            store.append_event(&s.id, EventKind::FrameIn, chunk).unwrap();
+        }
+        let since = store.history_since_within(&s.id, 0, 5000, 10_000, |_| true).unwrap().expect("5 KB of text");
+        assert_eq!((since.events.len(), since.upto), (1, 1000));
+        assert!(since.events[0].payload.contains(&"word ".repeat(1000)));
+        assert!(store.history_since_within(&s.id, 0, 5000, 4_000, |_| true).unwrap().is_none());
+    }
+
+    #[test]
+    fn visit_events_after_streams_rows_in_order() {
+        let store = Store::open_in_memory().unwrap();
+        let s = store.create_session(NewSession { title: "s".into(), profile: "p".into(), agent: "a".into(), ..Default::default() }).unwrap();
+        let first = store.append_event(&s.id, EventKind::FrameOut, "p1").unwrap();
+        store.append_event(&s.id, EventKind::FrameIn, "c1").unwrap();
+        store.append_event(&s.id, EventKind::FrameIn, "c2").unwrap();
+        let mut got = Vec::new();
+        store.visit_events_after(&s.id, first, 10, |k, p| got.push((k, p.to_string()))).unwrap();
+        assert_eq!(got, vec![(EventKind::FrameIn, "c1".into()), (EventKind::FrameIn, "c2".into())]);
+    }
 }

@@ -26,11 +26,23 @@ export function applyLang(setting: AppSettings["language"] | undefined) {
   if (inTauri) void api.setUiLang(lang).catch(() => {});
 }
 
+/** At home: the panes, with none of the other screens. The screens share one area, so opening one closes the others */
+export const NO_SCREEN = { profilesView: null, settingsView: null, pluginsView: false, reposView: null, remoteView: false } satisfies Partial<State>;
+
+type Screens = Pick<State, keyof typeof NO_SCREEN>;
+
+export const atHome = (s: Screens) => !s.profilesView && !s.settingsView && !s.pluginsView && !s.reposView && !s.remoteView;
+
+/** Put something in the panes that nobody just asked for, and stay on the screen that is open */
+export function withoutLeaving(set: SetState, get: GetState, show: () => void) {
+  const { profilesView, settingsView, pluginsView, reposView, remoteView } = get();
+  show();
+  set({ profilesView, settingsView, pluginsView, reposView, remoteView });
+}
+
 export const settingsActions = (set: SetState, get: GetState) =>
   ({
-    profilesView: null,
-    settingsView: null,
-    pluginsView: false,
+    ...NO_SCREEN,
     settings: {
       editor: "auto",
       cleanup_after_merge: false,
@@ -56,28 +68,19 @@ export const settingsActions = (set: SetState, get: GetState) =>
     },
 
     openProfiles: () => {
-      if (get().profilesView) return;
-      set({ profilesView: { closing: false }, settingsView: null, pluginsView: false });
+      if (!get().profilesView) set({ ...NO_SCREEN, profilesView: { closing: false } });
+    },
+    openSettings: () => {
+      if (!get().settingsView) set({ ...NO_SCREEN, settingsView: { closing: false } });
     },
 
-    closeProfiles: () => {
-      const v = get().profilesView;
-      if (!v || v.closing) return;
-      set({ profilesView: null });
-    },
-
-    openSettings: (section, repo) => {
-      if (get().settingsView && !section) return;
-      set({ settingsView: { closing: false, section, repo }, profilesView: null, pluginsView: false });
-    },
-
-    openPlugins: () => set({ pluginsView: true, profilesView: null, settingsView: null }),
-    closePlugins: () => set({ pluginsView: false }),
-
-    closeSettings: () => {
-      const v = get().settingsView;
-      if (!v || v.closing) return;
-      set({ settingsView: null });
+    openPlugins: () => set({ ...NO_SCREEN, pluginsView: true }),
+    openRepos: (repo) => set({ ...NO_SCREEN, reposView: { repo: repo ?? null } }),
+    openRemote: () => set({ ...NO_SCREEN, remoteView: true }),
+    goHome: () => {
+      if (atHome(get())) return;
+      set(NO_SCREEN);
+      get().focusPaneInput(get().focusedPane);
     },
 
     saveSettings: async (patch) => {

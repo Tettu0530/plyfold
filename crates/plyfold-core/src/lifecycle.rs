@@ -371,6 +371,14 @@ impl Engine {
         Ok(rec)
     }
 
+    /// Give a session a name of the person's own, which its agent's titles no longer replace
+    pub fn rename_session(&self, id: &str, title: &str) -> Result<SessionRecord, CoreError> {
+        self.inner.store.rename_by_user(id, title)?;
+        let rec = self.inner.store.get_session(id)?;
+        self.inner.emit(EngineEvent::WorkspaceChanged { session: rec.clone() });
+        Ok(rec)
+    }
+
     /// Take a session out of the trash (it stays stopped until it is opened)
     pub fn restore_session(&self, id: &str) -> Result<SessionRecord, CoreError> {
         self.inner.store.set_trashed(id, None)?;
@@ -455,11 +463,12 @@ impl Engine {
         // Long prompts Plyfold wrote under its state directory (see prompt_file): this session's, and those of the
         // workflows it asked for, whose records go with it
         let workflows = self.inner.store.workflows_of(id).unwrap_or_default();
-        let (state_dir, session) = (self.inner.state_dir.clone(), id.to_string());
+        let (state_dir, data_dir, session) = (self.inner.state_dir.clone(), self.inner.data_dir.clone(), id.to_string());
         let _ = tokio::task::spawn_blocking(move || {
             crate::prompt_file::forget(&state_dir, &session);
             for workflow in workflows {
                 crate::prompt_file::forget_workflow(&state_dir, &workflow.id);
+                let _ = std::fs::remove_dir_all(crate::workflow::files::folder(&data_dir, &workflow.id));
                 for agent in workflow.agents.iter().filter(|a| !a.queued()) {
                     crate::prompt_file::forget(&state_dir, &agent.session);
                 }
@@ -477,6 +486,7 @@ impl Engine {
         inner.approval_modes.lock().unwrap().remove(id);
         inner.reviews.lock().unwrap().remove(id);
         inner.tool_tallies.lock().unwrap().remove(id);
+        inner.finished_activity.lock().unwrap().remove(id);
         inner.answers.lock().unwrap().remove(id);
         inner.workflow_access.lock().unwrap().remove(id);
         inner.hook_prompts.lock().unwrap().remove(id);

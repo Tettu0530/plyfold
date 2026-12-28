@@ -7,7 +7,7 @@ import { browser, type BrowserRect } from "@/lib/api";
 import { useStore } from "@/state/store";
 
 /** The app's own overlays: the page is hidden while one of them covers it */
-const OVERLAYS = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]';
+const OVERLAYS = '[data-screen],[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]';
 
 /** Calls to one browser run in the order they were made (commands may otherwise overtake each other) */
 const chains = new Map<string, Promise<unknown>>();

@@ -65,7 +65,7 @@ export const transcript = {
   image: "画像: {alt}",
   scrollToBottom: "最下部へ",
   newBelow: "下に新しい出力があります",
-  findPlaceholder: "会話内を検索",
+  findPlaceholder: "この会話内を検索",
   findNone: "一致なし",
   findPrevious: "前の一致",
   findNext: "次の一致",

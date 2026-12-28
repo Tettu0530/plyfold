@@ -43,7 +43,7 @@ pub fn mime_of(path: &Path) -> Option<&'static str> {
     })
 }
 
-fn ext_of(mime: &str) -> &'static str {
+pub(crate) fn ext_of(mime: &str) -> &'static str {
     match mime {
         "image/jpeg" => "jpg",
         "image/gif" => "gif",

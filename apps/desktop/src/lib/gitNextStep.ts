@@ -1,4 +1,5 @@
-import type { GitInfo, PullRequest } from "./types";
+import type { MessageKey } from "@/i18n";
+import type { GitInfo, PullRequest, WtStatus } from "./types";
 
 /** Commits on the branch that the remote does not have yet */
 export const unpushed = (g: Pick<GitInfo, "upstream" | "upstream_gone" | "ahead" | "ahead_base">) =>
@@ -7,6 +8,49 @@ export const unpushed = (g: Pick<GitInfo, "upstream" | "upstream_gone" | "ahead"
 /** Why the Git pane offers no next step, said in one line */
 export type NoStepReason =
   "busy" | "detached" | "otherBranch" | "noRemote" | "noCommits" | "prLoading" | "prFailed" | "checksPending" | "prOpen" | "prClosed" | "merged" | "upToDate";
+
+/** The same, for the person */
+export const NO_STEP: Record<NoStepReason, MessageKey> = {
+  busy: "diff.busyDuringTurn",
+  detached: "pane.gitWhyDetached",
+  otherBranch: "diff.branchChanged",
+  noRemote: "pane.gitWhyNoRemote",
+  noCommits: "pane.gitWhyNoCommits",
+  prLoading: "pane.gitWhyPrLoading",
+  prFailed: "pane.gitWhyPrFailed",
+  checksPending: "pane.gitWhyChecksPending",
+  prOpen: "pane.gitWhyPrOpen",
+  prClosed: "pane.gitWhyPrClosed",
+  merged: "pane.gitWhyMerged",
+  upToDate: "pane.gitWhyUpToDate",
+};
+
+/** What can be done with the branch as it stands, while no turn runs. `pr`: undefined while it is not known */
+export function gitAllows({
+  info,
+  onSessionBranch,
+  worktree,
+  pr,
+}: {
+  info: GitInfo;
+  onSessionBranch: boolean;
+  worktree: WtStatus | null;
+  pr: PullRequest | null | undefined;
+}) {
+  const { branch, conflict } = info;
+  // On the session's branch with a remote and no merge or rebase stopped part way
+  const settled = onSessionBranch && !conflict && !!branch && !!info.remote_url;
+  const clean = onSessionBranch && !conflict && info.changed === 0 && !!worktree && !worktree.dirty && worktree.commits > 0 && !worktree.merged;
+  return {
+    commit: !!branch && info.changed > 0 && onSessionBranch && !conflict,
+    push: settled && !info.upstream_gone && info.behind === 0 && (unpushed(info) > 0 || (!info.upstream && info.commits.length > 0)),
+    pull: settled && info.behind > 0 && info.ahead === 0,
+    sync: settled && !!info.upstream && info.behind > 0 && info.changed === 0,
+    // Creating a PR pushes the branch first, so one whose remote branch was deleted is pushed again
+    createPr: clean && !!info.remote_url && pr === null && info.behind === 0,
+    merge: clean && !!worktree.target && pr?.state !== "MERGED",
+  };
+}
 
 /** The one thing the Git pane puts forward for the branch as it stands */
 export type NextStep =

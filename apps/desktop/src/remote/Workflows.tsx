@@ -30,29 +30,30 @@ import { cn } from "@/lib/utils";
 import type { AskProps } from "./Asks";
 import { useGo, useSend } from "./computers";
 import type { RemoteSession, RemoteWorkflow } from "./feed";
-import type { Failure, WorkflowAct } from "./send";
+import { tell } from "./notes";
+import type { WorkflowAct } from "./send";
 import { isRunning } from "./status";
 import { Sheet } from "./ui";
 
 /** The sessions this phone can open, by id */
 export const Sessions = createContext<ReadonlyMap<string, RemoteSession>>(new Map());
 
-function useAct(id: string, onFailure: (failure: Failure | null) => void) {
+function useAct(id: string) {
   const send = useSend();
   const [busy, setBusy] = useState(false);
   const act = async (what: WorkflowAct) => {
     setBusy(true);
     const failure = await send.workflow(id, what);
-    onFailure(failure);
+    tell(failure);
     setBusy(false);
     return failure;
   };
   return { busy, act };
 }
 
-export function WorkflowAsk({ workflow, operate, onFailure }: AskProps & { workflow: RemoteWorkflow }) {
+export function WorkflowAsk({ workflow, operate }: AskProps & { workflow: RemoteWorkflow }) {
   const t = useT();
-  const { busy, act } = useAct(workflow.id, onFailure);
+  const { busy, act } = useAct(workflow.id);
   const [access, setAccess] = useState<WorkflowAccess>(workflow.governance.access);
   const throwing = async (what: WorkflowAct) => {
     // Lets it be sent again. The reason is shown on the page
@@ -85,7 +86,7 @@ export function WorkflowAsk({ workflow, operate, onFailure }: AskProps & { workf
           <span className="font-mono text-xs text-muted-foreground tabular">{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
           <Limits workflow={workflow} profiles={workflow.governance.profiles} />
           <CommandList workflow={workflow} wrap />
-          {operate && !workflow.cut && <AccessPicker value={access} onChange={setAccess} />}
+          {operate && !workflow.cut && <AccessPicker value={access} onChange={setAccess} unrestricted={workflow.governance.access === "unrestricted"} />}
           {!ultra && (
             <div className="-mx-3">
               <Fold label={t("subagent.wfScript")}>{() => <Code text={workflow.script || "—"} />}</Fold>
@@ -147,17 +148,17 @@ export function WorkflowRow({ workflow, onOpen }: { workflow: RemoteWorkflow; on
 }
 
 /** Everything the phone knows of one workflow */
-export function WorkflowSheet({ workflow, onClose, operate, onFailure }: AskProps & { workflow: RemoteWorkflow | null; onClose: () => void }) {
+export function WorkflowSheet({ workflow, onClose, operate }: AskProps & { workflow: RemoteWorkflow | null; onClose: () => void }) {
   return (
     <Sheet title={workflow?.title ?? ""} open={workflow !== null} onClose={onClose}>
-      {workflow && <Details workflow={workflow} operate={operate} onFailure={onFailure} />}
+      {workflow && <Details workflow={workflow} operate={operate} />}
     </Sheet>
   );
 }
 
-function Details({ workflow, operate, onFailure }: AskProps & { workflow: RemoteWorkflow }) {
+function Details({ workflow, operate }: AskProps & { workflow: RemoteWorkflow }) {
   const t = useT();
-  const { busy, act } = useAct(workflow.id, onFailure);
+  const { busy, act } = useAct(workflow.id);
   const running = workflow.status === "running";
   const ultra = workflow.ultra ?? null;
   const starts = workflow.agents.flatMap((a) => (a.started_at === null ? [] : [a.started_at]));

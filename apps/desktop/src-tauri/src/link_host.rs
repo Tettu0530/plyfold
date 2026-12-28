@@ -106,9 +106,12 @@ const ALLOWED: &[&str] = &[
     // Workflows
     "answer_workflow",
     "approve_workflow",
+    "continue_ultra_workflow",
     "deny_workflow",
+    "rename_workflow",
     "request_ultra_workflow",
     "stop_workflow",
+    "ultra_runs",
     "workflow_activity",
     "workflow_script",
     "workflows",
