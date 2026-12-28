@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use crate::{WorktreeError, git_command};
+use crate::{WorktreeError, git_in};
 
 /// The file's name, at the repository root
 pub const FILE_NAME: &str = ".worktreeinclude";
@@ -172,7 +172,7 @@ fn class(p: &[char]) -> Option<(impl Fn(char) -> bool, usize)> {
 /// the file. git lists the untracked files (all of them, ignored ones too), so this stays as fast as `git ls-files`
 pub fn included_files(root: &Path) -> Result<Vec<String>, WorktreeError> {
     let Some(rules) = IncludeRules::load(root) else { return Ok(Vec::new()) };
-    let out = git_command().current_dir(root).args(["ls-files", "--others", "-z"]).output()?;
+    let out = git_in(root).args(["ls-files", "--others", "-z"]).output()?;
     if !out.status.success() {
         return Err(WorktreeError::Git { args: "ls-files --others".into(), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() });
     }
@@ -305,7 +305,7 @@ mod tests {
 
     fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let run = |args: &[&str]| assert!(git_command().current_dir(dir.path()).args(args).output().unwrap().status.success());
+        let run = |args: &[&str]| assert!(git_in(dir.path()).args(args).output().unwrap().status.success());
         run(&["init", "-q"]);
         run(&["config", "user.email", "t@example.com"]);
         run(&["config", "user.name", "t"]);

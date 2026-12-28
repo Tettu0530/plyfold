@@ -98,6 +98,7 @@ impl Worktrees {
             // The folder is already gone: drop git's record of it
             let _ = git(&wt.repo, &["worktree", "prune"]);
         }
+        crate::pinned::forget(&wt.path);
         // A branch that is already gone needs no deleting
         if branch == BranchRemoval::Keep || !branch_exists(&wt.repo, &wt.branch) {
             return Ok(None);

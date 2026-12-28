@@ -692,6 +692,39 @@ fn replace_git(wt: &Worktree, base: &Path, marker: &Path) {
     std::fs::write(wt.path.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
 }
 
+/// What was checked is what git uses, also when `.git` says something else a moment later
+#[test]
+fn git_keeps_to_the_directory_that_was_checked() {
+    let base = tmp("pinned");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    init_repo(&repo);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.invalid")] {
+        git(&repo, &["config", key, value]).unwrap();
+    }
+    let marker = base.join("ran.txt");
+    let manager = Worktrees::new(base.join("trees"));
+    let wt = manager.create(&repo, "s1", None).unwrap();
+    std::fs::write(wt.path.join("a.txt"), "changed\ntwo\n").unwrap();
+    std::fs::create_dir_all(wt.path.join("src")).unwrap();
+    std::fs::write(wt.path.join("src/new.txt"), "new\n").unwrap();
+
+    verify(&wt).unwrap();
+    replace_git(&wt, &base, &marker);
+    let changed: Vec<String> = working_diff(&wt.path).unwrap().files.into_iter().map(|f| f.path).collect();
+    assert_eq!(changed, ["a.txt", "src/new.txt"]);
+    assert_eq!(explore::file_states(&wt.path).len(), 2);
+    assert_eq!(explore::file_states(&wt.path.join("src")).len(), 2, "a folder inside is the same worktree");
+    turns::tree(&wt.path).unwrap();
+    let info = remote::info(&wt.path, None).unwrap();
+    assert_eq!(info.branch.as_deref(), Some(wt.branch.as_str()));
+    ops::commit_paths(&wt.path, "work", None).unwrap();
+    assert!(!marker.exists(), "a hook of the other git directory ran");
+    assert_eq!(git(&repo, &["log", "-1", "--format=%s", &wt.branch]).unwrap().trim(), "work");
+    // The next check still sees the change
+    assert!(ops::status(&wt).is_err());
+}
+
 #[test]
 fn a_new_worktree_whose_git_was_replaced_is_not_written_to() {
     let base = tmp("result-guard");

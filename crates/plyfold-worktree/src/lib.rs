@@ -12,6 +12,7 @@ pub mod history;
 pub mod include;
 mod manage;
 pub mod ops;
+mod pinned;
 pub mod remote;
 pub mod search;
 pub mod start;
@@ -43,7 +44,8 @@ pub(crate) fn command(program: &str) -> Command {
 /// turned off: the file system monitor (run by status, diff and ls-files) and the untracked cache. Diffs add
 /// --no-ext-diff and --no-textconv. Hooks still run for commit, merge and push, as they do for the git CLI, and so do
 /// filters, credential helpers and the like: a repository that brings such programs itself is not used until the person
-/// trusts it (see trust), and a worktree whose `.git` was replaced is refused before those run (see verify)
+/// trusts it (see trust), and a worktree whose `.git` was replaced is refused before those run (see verify). To run it in a
+/// folder, use `git_in`
 pub fn git_command() -> Command {
     let mut c = command("git");
     c.args(["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]);
@@ -63,6 +65,7 @@ pub use diff::{
 use manage::branch_exists;
 pub use manage::{KeptBranch, Worktrees, disk_size, unmerged_commits};
 pub use ops::WtStatus;
+pub use pinned::git_in;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -125,7 +128,7 @@ fn bytes_to_string(bytes: Vec<u8>) -> String {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
-    let out = git_command().args(args).current_dir(dir).output()?;
+    let out = git_in(dir).args(args).output()?;
     if !out.status.success() {
         return Err(WorktreeError::Git { args: args.join(" "), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() });
     }
@@ -150,7 +153,7 @@ pub fn exclude(dir: &Path, pattern: &str) -> Result<(), WorktreeError> {
 
 /// Exit code 1 also counts as success (`git diff --no-index` returns 1 when there are differences)
 fn git_diff_ok(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
-    let out = git_command().args(args).current_dir(dir).output()?;
+    let out = git_in(dir).args(args).output()?;
     match out.status.code() {
         Some(0) | Some(1) => Ok(bytes_to_string(out.stdout)),
         _ => Err(WorktreeError::Git { args: args.join(" "), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() }),
@@ -219,7 +222,8 @@ pub fn current_branch(dir: &Path) -> Option<String> {
 /// Check that the worktree is still the repository's own: its `.git` is a plain file pointing at an entry under the
 /// repository's .git/worktrees, and that entry points back at it. An agent may write anywhere inside its worktree,
 /// including over `.git`, to point git at a directory (with a config and hooks) of its own; Plyfold then refuses to run
-/// git there rather than run what that directory says. The same goes for a submodule's `.git` (see submodule_programs)
+/// git there rather than run what that directory says. The same goes for a submodule's `.git` (see submodule_programs).
+/// Git run in the worktree from then on uses the entry checked here, whatever `.git` says by then (see pinned)
 pub fn verify(wt: &Worktree) -> Result<(), WorktreeError> {
     let tampered = |why: &str| {
         WorktreeError::Op(plyfold_i18n::tr!(
@@ -259,6 +263,7 @@ pub fn verify(wt: &Worktree) -> Result<(), WorktreeError> {
     if back != std::fs::canonicalize(&dotgit)? {
         return Err(tampered("the entry is another worktree's"));
     }
+    pinned::remember(&wt.path, &entry);
     if let Some(submodule) = submodule_programs(&wt.path, &std::fs::canonicalize(&common_dir)?) {
         return Err(tampered(&format!("submodule {submodule}")));
     }
