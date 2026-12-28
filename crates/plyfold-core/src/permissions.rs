@@ -445,25 +445,24 @@ fn is_workflow_mailbox_tool(v: &Value) -> bool {
     is_mailbox_tool(v, |tool| crate::workflow::ORCHESTRATOR_TOOLS.contains(&tool) || matches!(tool, "workflow_state_get" | "workflow_state_set"))
 }
 
-/// The inputs that name files or folders, one or several, in lowercase and without `_`
-const PATH_INPUTS: [&str; 14] =
-    ["filepath", "path", "absolutepath", "notebookpath", "dirpath", "directory", "dir", "folder", "root", "cwd", "paths", "filepaths", "files", "include"];
+/// The inputs that name the files a tool is about, one or several, in lowercase and without `_`
+const FILE_INPUTS: [&str; 7] = ["filepath", "path", "absolutepath", "notebookpath", "paths", "filepaths", "files"];
+/// The inputs that say where a tool looks or works, which alone do not say what it is about
+const PLACE_INPUTS: [&str; 7] = ["dirpath", "directory", "dir", "folder", "root", "cwd", "include"];
 
-/// The paths a tool's input names. A pattern is one when it picks files by name (Glob) rather than by what is in them
-fn input_paths(v: &Value) -> impl Iterator<Item = &str> {
-    let by_name = tool_name(v).is_some_and(|name| name.eq_ignore_ascii_case("glob"));
-    let names_paths = move |key: &str| {
-        let key = key.replace('_', "").to_ascii_lowercase();
-        PATH_INPUTS.contains(&key.as_str()) || (by_name && key == "pattern")
-    };
-    let fields = v["toolCall"]["rawInput"].as_object().into_iter().flatten().filter(move |(key, _)| names_paths(key));
+/// The paths in the fields of a tool's input that `wanted` picks by name (in lowercase and without `_`)
+fn input_paths(v: &Value, wanted: impl Fn(&str) -> bool) -> impl Iterator<Item = &str> {
+    let fields = v["toolCall"]["rawInput"].as_object().into_iter().flatten().filter(move |(key, _)| wanted(&key.replace('_', "").to_ascii_lowercase()));
     fields.flat_map(|(_, value)| value.as_array().map_or_else(|| std::slice::from_ref(value), Vec::as_slice)).filter_map(Value::as_str)
 }
 
-/// Agents sometimes send the target only in the tool's input, omitting toolCall.locations, or name only one of two
-/// there. None when one cannot be told
+/// Every path a request names: agents sometimes send the target only in the tool's input, omitting toolCall.locations,
+/// or name only one of two there. None when one cannot be told
 fn read_locations(v: &Value, cwd: &Path) -> Option<Vec<PathBuf>> {
-    let named = input_paths(v).map(|raw| {
+    // A pattern is a path when it picks files by name (Glob) rather than by what is in them
+    let by_name = tool_name(v).is_some_and(|name| name.eq_ignore_ascii_case("glob"));
+    let named = input_paths(v, move |key| FILE_INPUTS.contains(&key) || PLACE_INPUTS.contains(&key) || (by_name && key == "pattern"));
+    let named = named.map(|raw| {
         let path = Path::new(raw);
         let relative = !path.has_root() && !matches!(path.components().next(), Some(std::path::Component::Prefix(_)));
         (!raw.is_empty() && !raw.starts_with('~') && (path.is_absolute() || relative)).then(|| cwd.join(path))
@@ -471,11 +470,12 @@ fn read_locations(v: &Value, cwd: &Path) -> Option<Vec<PathBuf>> {
     locations(v).into_iter().map(Some).chain(named).collect()
 }
 
-/// The files an edit, delete or move is about. Like a read, Claude Code may name the file only in its input
-/// (`rawInput.file_path`) and leave `locations` empty; without this, such an edit inside the workspace looked like one
-/// outside it. Empty when nothing names a path, which no policy allows
-fn edit_locations(v: &Value, cwd: &Path) -> Vec<PathBuf> {
-    read_locations(v, cwd).unwrap_or_default()
+/// The same for a request that is allowed only when it says which files it is about, such as an edit. Claude Code may
+/// name the file only in its input (`rawInput.file_path`) and leave `locations` empty; without this, such an edit
+/// inside the workspace looked like one outside it. Empty when nothing names a file, which no policy allows
+fn target_locations(v: &Value, cwd: &Path) -> Vec<PathBuf> {
+    let says_which = !locations(v).is_empty() || input_paths(v, |key| FILE_INPUTS.contains(&key)).next().is_some();
+    says_which.then(|| read_locations(v, cwd)).flatten().unwrap_or_default()
 }
 
 /// Requests an everyday conversation allows automatically in `ApprovalMode::Auto`.
@@ -485,8 +485,7 @@ fn chat_auto_allows(v: &Value, chat_roots: &[PathBuf]) -> bool {
     }
     match effective_kind(v) {
         Some("fetch" | "think") => true,
-        Some("read" | "search") => chat_roots.first().and_then(|cwd| read_locations(v, cwd)).is_some_and(|paths| inside(&paths, chat_roots)),
-        Some("edit" | "delete" | "move") => chat_roots.first().is_some_and(|cwd| inside(&edit_locations(v, cwd), chat_roots)),
+        Some("read" | "search" | "edit" | "delete" | "move") => chat_roots.first().is_some_and(|cwd| inside(&target_locations(v, cwd), chat_roots)),
         Some("execute") => false,
         _ => CHAT_TOOLS.contains(&tool_name(v).unwrap_or_default()),
     }
@@ -538,7 +537,7 @@ fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], 
         Some("edit" | "delete" | "move") => {
             access != Access::ReadOnly
                 && roots.first().is_some_and(|own| {
-                    let paths = edit_locations(v, own);
+                    let paths = target_locations(v, own);
                     inside(&paths, std::slice::from_ref(own)) && (access.runs_commands() || !in_git_dir(&paths))
                 })
         }
@@ -557,7 +556,7 @@ fn side_chat_auto_allows(v: &Value, read_roots: &[PathBuf], artifact_dir: &Path)
             let cwd = read_roots.first().map_or(artifact_dir, PathBuf::as_path);
             read_locations(v, cwd).is_some_and(|paths| paths.is_empty() || inside(&paths, read_roots))
         }
-        Some("edit" | "delete" | "move") => inside(&edit_locations(v, artifact_dir), &[artifact_dir.to_path_buf()]),
+        Some("edit" | "delete" | "move") => inside(&target_locations(v, artifact_dir), &[artifact_dir.to_path_buf()]),
         // ACP agents run commands in their own environment. Command text does not prove
         // that its executable, configuration, or inputs are safe to approve.
         Some("execute") => false,
@@ -789,7 +788,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
             let artifact_dir = self_artifact_dir(inner, id);
             // Side chats share the active worktree with the main session: never edit workspace files.
             if matches!(effective_kind(&v), Some("edit" | "delete" | "move"))
-                && !inside(&edit_locations(&v, &artifact_dir), std::slice::from_ref(&artifact_dir))
+                && !inside(&target_locations(&v, &artifact_dir), std::slice::from_ref(&artifact_dir))
             {
                 let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
                 inner.notice(
@@ -837,9 +836,9 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
                 let kind = effective_kind(&v);
                 let roots: Vec<PathBuf> = [rec.worktree_path.as_deref(), Some(repo)].into_iter().flatten().map(PathBuf::from).collect();
                 let within = || match kind {
-                    Some("read" | "search") => read_locations(&v, &roots[0]).is_some_and(|paths| inside(&paths, &roots)),
+                    Some("read" | "search") => inside(&target_locations(&v, &roots[0]), &roots),
                     _ => {
-                        let paths = edit_locations(&v, &roots[0]);
+                        let paths = target_locations(&v, &roots[0]);
                         inside(&paths, &roots) && !in_git_dir(&paths)
                     }
                 };
@@ -1006,6 +1005,29 @@ mod policy_tests {
         assert!(allowed(search("Glob", json!({ "pattern": "**/*.rs" }))));
         assert!(allowed(search("Grep", json!({ "pattern": "/api/../users", "glob": "*.rs" }))));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn where_a_tool_works_does_not_say_which_file_it_is_about() {
+        use plyfold_store::Access;
+        let root = std::env::temp_dir().join(format!("plyfold-where-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let roots = [root.clone()];
+        let at = root.display().to_string();
+        for (key, value) in [("cwd", at.as_str()), ("root", at.as_str()), ("dir", "."), ("include", "*.rs")] {
+            let call = |kind: &str| json!({ "toolCall": { "kind": kind, "rawInput": { (key): value, "patch": "*** Update File: /elsewhere/a" } } });
+            for kind in ["edit", "delete", "move"] {
+                assert!(!workflow_allows(Access::FullAccess, &call(kind), &roots, &root), "{kind} {key}");
+                assert!(!side_chat_auto_allows(&call(kind), &roots, &root), "{kind} {key}");
+                assert!(!chat_auto_allows(&call(kind), &roots), "{kind} {key}");
+            }
+            assert!(!chat_auto_allows(&call("read"), &roots), "read {key}");
+        }
+        // With the file named too, both count
+        let edit = |cwd: &str| json!({ "toolCall": { "kind": "edit", "rawInput": { "cwd": cwd, "file_path": root.join("a").display().to_string() } } });
+        assert!(workflow_allows(Access::WorkspaceWrite, &edit(&at), &roots, &root));
+        assert!(!workflow_allows(Access::WorkspaceWrite, &edit("/elsewhere"), &roots, &root));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
