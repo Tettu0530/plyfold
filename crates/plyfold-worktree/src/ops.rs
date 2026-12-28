@@ -54,16 +54,16 @@ pub fn status(wt: &Worktree) -> Result<WtStatus, WorktreeError> {
     };
     let on_branch = crate::on_session_branch(wt);
     let other = wt.base_branch.as_deref().or(target.as_deref());
-    let base = if on_branch { wt.base.as_str() } else { other.unwrap_or(&wt.base) };
+    let base = if on_branch { wt.base.clone() } else { other.map_or(wt.base.clone(), |b| crate::start::rev(&wt.repo, b)) };
     let commits = git(&wt.path, &["rev-list", "--count", &format!("{base}..HEAD")])?.trim().parse().unwrap_or(0);
     // In the local target, or (once a pull request was merged and fetched) in the remote branch it started from
-    let local_target = target.as_ref().filter(|t| git(&wt.path, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{t}")]).is_ok());
+    let local_target = target.as_ref().map(|t| format!("refs/heads/{t}"));
     let merged = on_branch
         && commits > 0
         && local_target
             .into_iter()
-            .chain(wt.base_branch.as_ref())
-            .any(|t| git(&wt.path, &["rev-parse", "--verify", "--quiet", t]).is_ok() && is_ancestor(&wt.path, "HEAD", t));
+            .chain(wt.base_branch.as_ref().map(|b| crate::start::rev(&wt.repo, b)))
+            .any(|t| git(&wt.path, &["rev-parse", "--verify", "--quiet", &t]).is_ok() && is_ancestor(&wt.path, "HEAD", &t));
     Ok(WtStatus { dirty, commits, target, checked_out, merged, on_session_branch: on_branch })
 }
 

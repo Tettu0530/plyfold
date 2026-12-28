@@ -134,31 +134,41 @@ pub fn start_branches(repo: &Path, fetch: bool) -> Result<StartBranches, Worktre
     })
 }
 
-/// The full ref of a branch to start from: a local branch first, then a remote-tracking one. None when there is neither
+/// The remote a remote-tracking branch's name begins with ("origin/main" → "origin")
+fn remote_of(repo: &Path, name: &str) -> Option<String> {
+    let remotes = git(repo, &["remote"]).unwrap_or_default();
+    remotes.lines().map(str::trim).find(|r| !r.is_empty() && name.strip_prefix(r).is_some_and(|rest| rest.starts_with('/'))).map(str::to_string)
+}
+
+/// The full ref of a branch to start from: a local branch first, then a remote-tracking one. None when there is neither.
+/// A name under a remote's, and a pull request's, is the remote's: a local "origin/main" does not take its place
 fn resolve_branch(repo: &Path, name: &str) -> Option<String> {
-    ["refs/heads/", "refs/remotes/"].iter().map(|prefix| format!("{prefix}{name}")).find(|full| ref_exists(repo, full))
+    let mut places = ["refs/heads/", "refs/remotes/"];
+    if remote_of(repo, name).is_some() || crate::github::is_pull(repo, name) {
+        places.reverse();
+    }
+    places.iter().map(|prefix| format!("{prefix}{name}")).find(|full| ref_exists(repo, full))
+}
+
+/// What to give git for a branch's name, so it reads the same one as [`resolve_branch`]
+pub(crate) fn rev(repo: &Path, name: &str) -> String {
+    resolve_branch(repo, name).unwrap_or_else(|| name.to_string())
 }
 
 /// The local branch a session's work is merged into: its base, without the remote's name for a remote-tracking
 /// branch ("origin/main" → "main"). Work on a pull request from a fork goes to the default branch
 pub fn merge_target(repo: &Path, base: &str) -> String {
+    let full = resolve_branch(repo, base);
     if crate::github::is_pull(repo, base)
-        && !ref_exists(repo, &format!("refs/heads/{base}"))
+        && !full.as_ref().is_some_and(|f| f.starts_with("refs/heads/"))
         && let Some(default) = default_base(repo).filter(|d| d != base)
     {
         return merge_target(repo, &default);
     }
-    if ref_exists(repo, &format!("refs/heads/{base}")) || !ref_exists(repo, &format!("refs/remotes/{base}")) {
+    if !full.is_some_and(|f| f.starts_with("refs/remotes/")) {
         return base.to_string();
     }
-    let remotes = git(repo, &["remote"]).unwrap_or_default();
-    remotes
-        .lines()
-        .map(str::trim)
-        .filter(|r| !r.is_empty())
-        .find_map(|r| base.strip_prefix(r).and_then(|rest| rest.strip_prefix('/')))
-        .unwrap_or(base)
-        .to_string()
+    remote_of(repo, base).map_or(base, |r| &base[r.len() + 1..]).to_string()
 }
 
 /// A branch-name slug from a title or prompt: ASCII letters and digits, lowercase, words joined by hyphens, at most
@@ -379,6 +389,12 @@ mod tests {
         assert!(!wt.path.join("local.txt").exists());
         assert_eq!(merge_target(&repo, "origin/main"), "main");
         assert_eq!(merge_target(&repo, "local-work"), "local-work");
+        // A local branch with the name of a remote's does not take its place
+        g(&repo, &["branch", "origin/main", "local-work"]);
+        let again = wts.create_session(&repo, "s4", &SessionStart::default()).unwrap();
+        assert_eq!((again.base_branch.as_deref(), again.base == wt.base), (Some("origin/main"), true));
+        assert_eq!(merge_target(&repo, "origin/main"), "main");
+        assert_eq!(crate::remote::info(&repo, Some("origin/main")).unwrap().ahead_base, 1);
         // The new branch does not track the branch it started from
         assert!(!is_published(&repo, &wt.branch));
 

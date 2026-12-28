@@ -405,13 +405,17 @@ pub fn info(dir: &Path, base: Option<&str>) -> Result<GitInfo, WorktreeError> {
     };
 
     // A base that is the branch itself or its own upstream says nothing new
-    let base = base.filter(|b| Some(*b) != branch.as_deref() && Some(*b) != upstream.as_deref() && git(dir, &["rev-parse", "--verify", "--quiet", b]).is_ok());
+    let base = base
+        .filter(|b| Some(*b) != branch.as_deref() && Some(*b) != upstream.as_deref())
+        .map(|name| (name, crate::start::rev(dir, name)))
+        .filter(|(_, rev)| git(dir, &["rev-parse", "--verify", "--quiet", rev]).is_ok());
+    let (base, base_rev) = base.as_ref().map_or((None, None), |(name, rev)| (Some(*name), Some(rev.as_str())));
 
     let ((behind_base, ahead_base), log, unpushed, remote_url, fetched_at, conflict) = std::thread::scope(|s| {
         let conflict_h = s.spawn(|| conflict(dir));
-        let base_counts_h = base.map(|b| s.spawn(move || counts(dir, &format!("{b}...HEAD"))));
+        let base_counts_h = base_rev.map(|b| s.spawn(move || counts(dir, &format!("{b}...HEAD"))));
         let log_h = s.spawn(|| {
-            let range = base.map(|b| format!("{b}..HEAD"));
+            let range = base_rev.map(|b| format!("{b}..HEAD"));
             let max = format!("--max-count={}", if base.is_some() { MAX_COMMITS } else { 10 });
             let mut args = vec!["log", "--no-show-signature", "--format=%h%x1f%s%x1f%an%x1f%ct", max.as_str()];
             if let Some(r) = range.as_deref() {
@@ -676,6 +680,8 @@ pub fn pull_request(dir: &Path) -> Result<Option<PullRequest>, WorktreeError> {
 }
 
 pub fn parse_pr(json: &str) -> Option<PullRequest> {
+    // Drawn as links, also on a phone
+    let page = |u: &&str| u.starts_with("https://") || u.starts_with("http://");
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let mut checks = Checks::default();
     let mut failing = Vec::new();
@@ -694,14 +700,14 @@ pub fn parse_pr(json: &str) -> Option<PullRequest> {
                     Some(workflow) => format!("{workflow} / {name}"),
                     None => name.to_string(),
                 };
-                let url = c["detailsUrl"].as_str().or_else(|| c["targetUrl"].as_str()).filter(|u| !u.is_empty()).map(str::to_string);
+                let url = c["detailsUrl"].as_str().or_else(|| c["targetUrl"].as_str()).filter(page).map(str::to_string);
                 failing.push(FailedCheck { name, url });
             }
         }
     }
     Some(PullRequest {
         number: v["number"].as_u64()?,
-        url: v["url"].as_str()?.to_string(),
+        url: v["url"].as_str().filter(page)?.to_string(),
         title: v["title"].as_str().unwrap_or_default().to_string(),
         state: v["state"].as_str().unwrap_or("OPEN").to_string(),
         draft: v["isDraft"].as_bool().unwrap_or(false),
@@ -919,5 +925,9 @@ mod tests {
         assert_eq!(pr.checks, Checks { passed: 2, failed: 2, pending: 2 });
         assert_eq!(pr.failing, [FailedCheck { name: "CI / test".into(), url: Some("https://ci/1".into()) }, FailedCheck { name: "lint".into(), url: None }]);
         assert!(parse_pr("not json").is_none());
+        // Only web pages are links
+        assert!(parse_pr(r#"{"number":12,"url":"javascript:alert(1)"}"#).is_none());
+        let odd = r#"{"number":1,"url":"https://github.com/o/r/pull/1","statusCheckRollup":[{"name":"t","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"file:///x"}]}"#;
+        assert_eq!(parse_pr(odd).unwrap().failing[0].url, None);
     }
 }
