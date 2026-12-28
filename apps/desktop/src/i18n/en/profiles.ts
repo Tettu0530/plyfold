@@ -68,7 +68,7 @@ export const profiles: Record<keyof typeof source, string> = {
   save: "Save",
   addAgent: "Add agents",
   registryTitle: "ACP Registry",
-  registrySearch: "Search",
+  registrySearch: "Search agents",
   registryHint: "Agents that support ACP. Adding one runs its CLI on this device, so check who provides it first. Added agents use the CLI's own login",
   registryLoading: "Loading",
   registryAdd: "Add",

@@ -70,7 +70,7 @@ export const profiles: Record<keyof typeof source, string> = {
   save: "Enregistrer",
   addAgent: "Ajouter des agents",
   registryTitle: "Registre ACP",
-  registrySearch: "Rechercher",
+  registrySearch: "Rechercher des agents",
   registryHint:
     "Agents compatibles ACP. En ajouter un exécute son CLI sur cet appareil ; vérifiez donc d'abord qui le fournit. Les agents ajoutés utilisent la connexion propre au CLI.",
   registryLoading: "Chargement",

@@ -67,7 +67,7 @@ export const profiles: Record<keyof typeof source, string> = {
   save: "저장",
   addAgent: "에이전트 추가하기",
   registryTitle: "ACP 레지스트리",
-  registrySearch: "검색",
+  registrySearch: "에이전트 검색",
   registryHint:
     "ACP를 지원하는 에이전트들. 새로운 에이전트를 추가하면 이 장치에서 CLI를 실행할 수 있습니다. 누가 먼저 이를 제공하는지 확인해야 합니다. 추가된 에이전트는 CLI의 로그인 기능을 사용합니다.",
   registryLoading: "불러오는 중",

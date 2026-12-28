@@ -191,10 +191,10 @@ function RepoList({ pick, onPick, onBack }: { pick: Pick; onPick: (repo: string)
 }
 
 const KINDS = [
-  { kind: "issues", icon: CircleDot, label: "draft.githubIssues" },
-  { kind: "pulls", icon: GitPullRequest, label: "draft.githubPulls" },
-  { kind: "branches", icon: GitBranch, label: "draft.githubBranches" },
-] as const satisfies readonly { kind: GithubListKind; icon: typeof GitBranch; label: string }[];
+  { kind: "issues", icon: CircleDot, label: "draft.githubIssues", search: "draft.githubSearchIssues" },
+  { kind: "pulls", icon: GitPullRequest, label: "draft.githubPulls", search: "draft.githubSearchPulls" },
+  { kind: "branches", icon: GitBranch, label: "draft.githubBranches", search: "draft.startBranchSearch" },
+] as const satisfies readonly { kind: GithubListKind; icon: typeof GitBranch; label: string; search: string }[];
 
 function RepoContents({ repo, current, pick, onBack }: { repo: string; current: boolean; pick: Pick; onBack: () => void }) {
   const t = useT();
@@ -220,7 +220,7 @@ function RepoContents({ repo, current, pick, onBack }: { repo: string; current: 
     };
   }, [repo, kind, asked]);
   const here = found?.kind === kind ? found : null;
-  const { icon } = KINDS.find((k) => k.kind === kind)!;
+  const { icon, search } = KINDS.find((k) => k.kind === kind)!;
   return (
     <>
       <Header label={repo} back={t("draft.githubOtherRepo")} onBack={onBack}>
@@ -252,7 +252,7 @@ function RepoContents({ repo, current, pick, onBack }: { repo: string; current: 
         key={kind}
         query={query}
         onQuery={(text) => (isGithubLink(text) ? pick(text) : setQuery(text))}
-        placeholder={t("draft.githubSearch")}
+        placeholder={t(search)}
         rows={(here?.rows ?? []).map((e) => ({
           key: e.link,
           icon,

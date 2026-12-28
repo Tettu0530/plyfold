@@ -13,6 +13,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Changed
 
 - The new session screen is laid out anew. What to start is a row of tabs, the message box is in the middle, and below it are labelled rows for the profile, the repository and the workspace, each showing what is set and opening when you click it. A comparison, an Ultra Workflow and a session to continue use the same rows, and the sessions you can continue are listed right on the screen.
+- The hints in empty fields are rewritten: they say what to write, searches name what they search, and examples are marked as examples.
 - An Ultra Workflow opens in a tab of its own, built around its plan. The tasks stand in a map in the order they can run, with lines for what each waits on. Beside it is the task you select, with its conversation, or the orchestrator's. Allowing the request, answering its questions and reading the result happen in the same tab.
 - A session started with `delegate` edits files in its own worktree but runs no commands unless the agent asks for full access. Tests and builds need full access.
 - Before a delegated session starts with full access, Plyfold asks you once for each call, on the computer and on a linked phone. It does not ask when the session already runs commands without asking, or when the repository's settings allow commands. If you decline or do not answer in time, nothing starts and the agent is told.

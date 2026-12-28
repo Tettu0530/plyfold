@@ -150,7 +150,7 @@ function Form({ choices, onStarted }: { choices: Choices; onStarted: OnStarted }
             className="min-h-20"
             readOnly={busy}
             aria-label={t("remote.message")}
-            placeholder={t("pane.placeholder")}
+            placeholder={t("draft.firstPromptPlaceholder")}
             onChange={(e) => {
               changed();
               setText(e.target.value);

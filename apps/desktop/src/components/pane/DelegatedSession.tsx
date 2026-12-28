@@ -121,9 +121,11 @@ export function DelegatedSessionView({
             ? t("pane.placeholderRestart")
             : view.permissions.length
               ? t("pane.placeholderPermission")
-              : view.transcript.inTurn
-                ? t("pane.placeholderWorking")
-                : t("pane.placeholder")
+              : view.forms.length
+                ? t("pane.placeholderQuestion")
+                : view.transcript.inTurn
+                  ? t("pane.placeholderWorking")
+                  : t("pane.placeholder")
         }
         onSend={(text, attachments) => submitPrompt(sessionId, text, attachments)}
         onStop={() => void cancel(sessionId)}

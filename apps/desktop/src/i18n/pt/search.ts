@@ -13,7 +13,7 @@ export const search: Record<keyof typeof source, string> = {
   commands: "Comandos",
   close: "Fechar pesquisa",
   label: "Pesquisar",
-  placeholder: "Pesquisar sessões, comparações, arquivos, mensagens e comandos",
+  placeholder: "Pesquisar sessões, arquivos, comandos e mais",
   noResults: "Nenhum resultado",
   navigate: "Navegar",
   open: "Abrir",

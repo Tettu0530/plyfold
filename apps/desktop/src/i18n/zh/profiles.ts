@@ -68,7 +68,7 @@ export const profiles: Record<keyof typeof source, string> = {
   save: "保存",
   addAgent: "添加智能体",
   registryTitle: "ACP Registry",
-  registrySearch: "搜索",
+  registrySearch: "搜索智能体",
   registryHint: "支持 ACP 的智能体列表。添加后会在本设备上运行对应的 CLI，请先确认发布方。添加的智能体沿用 CLI 自身的登录",
   registryLoading: "加载中",
   registryAdd: "添加",

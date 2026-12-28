@@ -12,7 +12,7 @@ export const composer: Record<keyof typeof source, string> = {
   compactContext: "压缩上下文",
   shellMode: "Shell 模式",
   shellModeHint: "在会话文件夹中运行命令（不会发送给智能体）。按 Esc，或在为空时按 ⌫ 返回",
-  shellPlaceholder: "输入命令",
+  shellPlaceholder: "输入要运行的命令",
   contextUsage: "上下文用量",
   context: "上下文",
   reportedModel: "响应模型",

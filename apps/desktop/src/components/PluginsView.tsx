@@ -107,8 +107,8 @@ export function PluginsView() {
             <div className="relative w-56">
               <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <Input
-                aria-label={t("profiles.registrySearch")}
-                placeholder={t("profiles.registrySearch")}
+                aria-label={t("settings.pluginsSearch")}
+                placeholder={t("settings.pluginsSearch")}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 className="h-8 pl-7"

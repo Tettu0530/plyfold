@@ -10,7 +10,7 @@ export const composer = {
   compactContext: "コンテキストを圧縮",
   shellMode: "シェルモード",
   shellModeHint: "作業フォルダでコマンドを実行します（エージェントには送信されません）。Esc、または空の状態で ⌫ で終了します。",
-  shellPlaceholder: "コマンドを入力",
+  shellPlaceholder: "実行するコマンドを入力",
   contextUsage: "コンテキストの使用量",
   context: "コンテキスト",
   reportedModel: "応答モデル",
