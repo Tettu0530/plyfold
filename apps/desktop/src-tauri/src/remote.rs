@@ -35,6 +35,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::{Notify, OnceCell, broadcast, mpsc, watch};
 
+use crate::remote_manage::{folder_of, known_branch};
 use crate::remote_push::{self, Sender, Subscription};
 use crate::remote_serve::{self, Network, Reach};
 use crate::{AppState, CmdResult, err, link, platform};
@@ -326,7 +327,7 @@ impl Remote {
         self.devices.access(id)
     }
 
-    fn operates(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
+    pub(crate) fn operates(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
         self.devices.operates(headers)
     }
 
@@ -636,6 +637,7 @@ fn router(remote: Arc<Remote>) -> axum::Router {
         .route("/api/files", get(files))
         .route("/api/form", post(form).layer(DefaultBodyLimit::max(MAX_BODY)))
         .merge(crate::link_host::routes())
+        .merge(crate::remote_manage::routes())
         .fallback(page)
         .layer(DefaultBodyLimit::max(1024))
         .layer(middleware::from_fn_with_state(remote.clone(), guard))
@@ -846,10 +848,15 @@ struct PromptBody {
 struct StartBody {
     /// The phone's own id for this session
     id: String,
-    /// One of the folders and profiles `choices` gave
-    folder: String,
+    /// One of the folders `choices` gave. None: a conversation without one
+    #[serde(default)]
+    folder: Option<String>,
+    /// One of the profiles it gave
     profile: String,
     worktree: bool,
+    /// The branch the worktree starts from, when not the usual one
+    #[serde(default)]
+    base: Option<String>,
     text: String,
     #[serde(default)]
     images: Vec<String>,
@@ -885,13 +892,13 @@ fn refusal(error: &CoreError) -> (StatusCode, &'static str) {
     }
 }
 
-fn refused(error: &CoreError) -> Response {
+pub(crate) fn refused(error: &CoreError) -> Response {
     let (status, reason) = refusal(error);
     (status, Json(json!({ "reason": reason, "message": error.to_string() }))).into_response()
 }
 
 /// Do something in the engine to its end, even if the phone goes away meanwhile, and answer with how it went
-async fn act(work: impl Future<Output = Result<(), CoreError>> + Send + 'static) -> Response {
+pub(crate) async fn act(work: impl Future<Output = Result<(), CoreError>> + Send + 'static) -> Response {
     match tauri::async_runtime::spawn(work).await {
         Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
         Ok(Err(error)) => refused(&error),
@@ -1062,12 +1069,12 @@ fn workflow_view(w: &WorkflowRecord) -> Value {
 }
 
 /// A folder's id for the phone, which is not told its path
-fn folder_id(path: &str) -> String {
+pub(crate) fn folder_id(path: &str) -> String {
     hash(path)[..16].to_string()
 }
 
 /// Folders sessions have worked in that are still there, the latest first
-fn folders(engine: &Engine) -> Vec<String> {
+pub(crate) fn folders(engine: &Engine) -> Vec<String> {
     let mut sessions: Vec<_> = engine.store().list_sessions().unwrap_or_default().into_iter().filter(|s| !s.chat && s.side_of.is_none()).collect();
     sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
     let mut seen = HashSet::new();
@@ -1126,24 +1133,31 @@ async fn start(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bod
     let mode = state.settings.read().unwrap().default_mode.clone();
     let cell = remote.sent.lock().unwrap().cell(format!("{device} {}", body.id));
     let engine = remote.engine.clone();
+    let folder_given = body.folder.is_some();
     // To its end, even if the phone goes away meanwhile. Asked again, it gives the session it made
     let done = tauri::async_runtime::spawn(async move {
         cell.get_or_try_init(async || {
-            let from = engine.clone();
-            let folder = tauri::async_runtime::spawn_blocking(move || folders(&from).into_iter().find(|p| folder_id(p) == body.folder));
-            let repo = folder.await.ok().flatten().ok_or_else(|| CoreError::Io(std::io::ErrorKind::NotFound.into()))?;
-            let worktree = body.worktree && crate::dirs::is_git(Path::new(&repo));
-            let request = StartSession {
-                title: title_of(&body.text),
-                branch_hint: Some(body.text.clone()).filter(|t| worktree && !t.trim().is_empty()),
-                profile: body.profile.clone(),
-                repo: repo.into(),
-                worktree,
-                base: None,
+            let title = title_of(&body.text);
+            let id = if let Some(folder) = body.folder {
+                let from = engine.clone();
+                let place = tauri::async_runtime::spawn_blocking(move || {
+                    let repo = folder_of(&from, &folder).ok_or_else(|| CoreError::Io(std::io::ErrorKind::NotFound.into()))?;
+                    let worktree = body.worktree && crate::dirs::is_git(Path::new(&repo));
+                    let base = known_branch(&from, &repo, body.base.filter(|_| worktree))?;
+                    Ok::<_, CoreError>((repo, worktree, base))
+                });
+                let (repo, worktree, base) = place.await.map_err(|_| CoreError::Io(std::io::ErrorKind::Other.into()))??;
+                let branch_hint = Some(body.text.clone()).filter(|t| worktree && !t.trim().is_empty());
+                let request = StartSession { title, branch_hint, profile: body.profile.clone(), repo: repo.into(), worktree, base };
+                engine.start_session(request).await?.id
+            } else {
+                engine.start_chat(&body.profile, &title).await?.id
             };
-            let id = engine.start_session(request).await?.id;
             let first = async {
-                use_mode(&engine, &id, &mode).await?;
+                // As in the window, a conversation without a folder starts as its agent does
+                if folder_given {
+                    use_mode(&engine, &id, &mode).await?;
+                }
                 engine.prompt_from_outside(&id, &body.text, &images).await
             };
             let unsent = first.await.err().map(|e| e.to_string());
@@ -1910,6 +1924,8 @@ fn state_data(remote: &Remote, access: Access) -> Option<Value> {
     let state = remote.app.try_state::<AppState>()?;
     let labels: HashMap<String, String> = state.config.read().unwrap().profiles.iter().filter_map(|(name, p)| Some((name.clone(), p.label.clone()?))).collect();
     let mut names: HashMap<String, String> = HashMap::new();
+    // Sessions that are there for an Ultra Workflow, which the window lists in their place
+    let runs: HashSet<String> = engine.ultra_runs().unwrap_or_default().into_iter().filter(|r| r.own).map(|r| r.session_id).collect();
     let sessions: Vec<Value> = engine
         .store()
         .list_sessions()
@@ -1925,7 +1941,7 @@ fn state_data(remote: &Remote, access: Access) -> Option<Value> {
             json!({
                 "id": s.id, "title": s.title, "agent": s.agent, "profile": s.profile, "label": labels.get(&s.profile), "status": s.status, "chat": s.chat,
                 "branch": s.branch, "folder": folder, "repo_path": repo.map(folder_id), "updated_at": s.updated_at,
-                "pinned_at": s.pinned_at, "sort_rank": s.sort_rank, "delegate_of": s.delegate_of,
+                "pinned_at": s.pinned_at, "sort_rank": s.sort_rank, "delegate_of": s.delegate_of, "ultra": runs.contains(&s.id),
             })
         })
         .collect();
@@ -1945,7 +1961,7 @@ fn state_data(remote: &Remote, access: Access) -> Option<Value> {
         "order": settings.sidebar_group_order.iter().map(|g| if g.starts_with('\0') { g.clone() } else { folder_id(g) }).collect::<Vec<_>>(),
     });
     Some(
-        json!({ "protocol": PROTOCOL, "computer": remote.name.get(), "access": access, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list }),
+        json!({ "protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "computer": remote.name.get(), "access": access, "sessions": sessions, "waiting": waiting, "workflows": workflows, "list": list }),
     )
 }
 
@@ -1960,7 +1976,7 @@ fn workflows_data(engine: &Engine, session: &str) -> Option<Value> {
 }
 
 /// Sessions a person would look for: not in the trash, and not a side chat or a reviewer
-fn visible(s: &plyfold_store::SessionRecord) -> bool {
+pub(crate) fn visible(s: &plyfold_store::SessionRecord) -> bool {
     s.trashed_at.is_none() && s.side_of.is_none() && !s.review
 }
 

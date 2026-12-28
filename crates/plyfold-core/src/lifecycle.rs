@@ -371,6 +371,14 @@ impl Engine {
         Ok(rec)
     }
 
+    /// Give a session a name of the person's own, which its agent's titles no longer replace
+    pub fn rename_session(&self, id: &str, title: &str) -> Result<SessionRecord, CoreError> {
+        self.inner.store.rename_by_user(id, title)?;
+        let rec = self.inner.store.get_session(id)?;
+        self.inner.emit(EngineEvent::WorkspaceChanged { session: rec.clone() });
+        Ok(rec)
+    }
+
     /// Take a session out of the trash (it stays stopped until it is opened)
     pub fn restore_session(&self, id: &str) -> Result<SessionRecord, CoreError> {
         self.inner.store.set_trashed(id, None)?;
