@@ -42,6 +42,30 @@ struct State {
     authed: std::sync::atomic::AtomicBool,
 }
 
+/// MOCK_LIST_TOOLS=1: while the session opens, as Claude Code does, ask Plyfold's own server which tools it gives this
+/// session, and note the answer in the folder
+fn list_roles(params: &Value) {
+    if std::env::var("MOCK_LIST_TOOLS").as_deref() != Ok("1") {
+        return;
+    }
+    use std::io::{BufRead as _, Write as _};
+    let ask = || {
+        let server = params["mcpServers"].as_array()?.iter().find(|s| s["name"] == "plyfold-mailbox")?;
+        let arg = |i: usize| server["args"][i].as_str();
+        let token = std::fs::read_to_string(arg(4)?).ok()? + arg(3)?;
+        let mut socket = std::net::TcpStream::connect(format!("127.0.0.1:{}", arg(1)?)).ok()?;
+        writeln!(socket, "{}", json!({"op": "role", "session": arg(2)?, "token": token})).ok()?;
+        let mut answer = String::new();
+        std::io::BufReader::new(socket).read_line(&mut answer).ok()?;
+        Some(answer)
+    };
+    let answer = ask().unwrap_or_else(|| "no answer\n".into());
+    let path = PathBuf::from(params["cwd"].as_str().unwrap_or(".")).join("roles.txt");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = file.write_all(answer.as_bytes());
+    }
+}
+
 const CONFIG: &[(&str, &str, &[&str])] = &[
     ("model", "model", &["mock-large", "mock-small"]),
     ("effort", "thought_level", &["low", "medium", "high"]),
@@ -737,6 +761,7 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
             st.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "Authentication required"}}));
         }
         "session/new" => {
+            list_roles(&params);
             let n = st.seq.fetch_add(1, Ordering::SeqCst);
             let sid = format!("mock-{}-{n}", std::process::id());
             let cwd = PathBuf::from(params["cwd"].as_str().unwrap_or("."));
@@ -749,6 +774,7 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
             }));
         }
         "session/load" => {
+            list_roles(&params);
             let sid = params["sessionId"].as_str().unwrap_or_default().to_string();
             let cwd = PathBuf::from(params["cwd"].as_str().unwrap_or("."));
             let Some(path) = history_file(&sid, &cwd) else {

@@ -51,6 +51,10 @@ fn engine(state: &Path, stall_ms: u64) -> Engine {
 # A literal string, so Windows backslashes stay as they are
 command = '{mock_path}'
 
+[agents.mock-lister]
+command = '{mock_path}'
+env = {{ MOCK_LIST_TOOLS = "1" }}
+
 [agents.agy-cli]
 command = '{mock_path}'
 env = {{ MOCK_AGENT_NAME = "Antigravity ACP Server" }}
@@ -3724,6 +3728,32 @@ async fn an_ultra_workflow_hands_the_summary_to_the_session_that_started_it() {
     .await
     .expect("the summary was not handed back");
     assert!(log_holds(&eng, &parent.id, &["Workflow: ultra", summary, "\\\"goal\\\": \\\"hang\\\""]).await);
+    eng.close_session(&parent.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_orchestrator_is_known_as_one_while_its_agent_starts_and_reopens() {
+    use serde_json::{Value, json};
+    let root = tmp("ultra-role");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    eng.enable_session_mailbox(std::env::current_exe().unwrap()).await.unwrap();
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    // Its turn ends without finish, so Plyfold reopens it once to ask for that
+    let w = eng.request_ultra_workflow(&parent.id, ultra_request("Ship it", json!({ "profile": "mock-lister" }))).await.unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
+    let done = ultra_finished(&eng, &w.id).await;
+    let u = done.ultra.unwrap();
+    assert_eq!(u.nudges, 1);
+    let worktree = eng.store().get_session(u.orchestrator.as_deref().unwrap()).unwrap().worktree_path.unwrap();
+    let roles = std::fs::read_to_string(Path::new(&worktree).join("roles.txt")).unwrap();
+    let roles: Vec<Value> = roles.lines().map(|l| serde_json::from_str(l).unwrap_or(Value::Null)).collect();
+    assert_eq!(roles, [json!({ "workflow": true, "orchestrator": true }), json!({ "workflow": true, "orchestrator": true })]);
     eng.close_session(&parent.id).await.unwrap();
 }
 

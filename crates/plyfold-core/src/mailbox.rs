@@ -590,7 +590,9 @@ async fn serve_op(engine: &Engine, op: &str, request: &Value) -> Result<Value, C
         // Both must be there: a session without a mailbox (a reviewer) has no token to match
         matches!((mailbox.clients.lock().unwrap().get(session), request["token"].as_str()), (Some(known), Some(sent)) if known == sent)
     };
-    if !known || !engine.is_running(session) {
+    // An agent lists its tools while its session is still being opened, before the session counts as running. The token
+    // alone answers for it: it is known only while the agent it was made for lives
+    if !known || (op != "role" && !engine.is_running(session)) {
         return Err(unavailable());
     }
     match op {
@@ -895,7 +897,7 @@ pub fn run_stdio(port: u16, session: String, token: String, key_file: PathBuf) -
                     }
                 }]);
                 // Only a session a workflow started gets the shared state
-                let role = relay(port, &json!({"op":"role","session":session,"token":token}), SOCKET_WAIT).unwrap_or_default();
+                let role = relay(port, &json!({"op":"role","session":session,"token":token}), LOOKUP_WAIT).unwrap_or_default();
                 if let Some(tools) = list.as_array_mut() {
                     // The orchestrator reads and sets the same values with its own state tools
                     if role["orchestrator"] == true {

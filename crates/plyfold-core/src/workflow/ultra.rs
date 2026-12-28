@@ -446,6 +446,10 @@ impl Engine {
                 None,
                 |rec| {
                     let _ = store.set_delegate_of(&rec.id, &parent);
+                    // Before its agent starts: it lists its tools while it does, and gets the orchestrator's only by this
+                    if let Some(u) = running.record.lock().unwrap().ultra.as_mut() {
+                        u.orchestrator = Some(rec.id.clone());
+                    }
                     // Before its agent can ask anything, so no request reaches the person
                     access_map.lock().unwrap().insert(rec.id.clone(), (access, Some(workflow_id.clone())));
                 },
@@ -466,9 +470,6 @@ impl Engine {
                 reasks: 0,
                 retries: 0,
             });
-            if let Some(u) = w.ultra.as_mut() {
-                u.orchestrator = Some(child.id.clone());
-            }
             push_audit(w, "started", Some(&child.id), format!("orchestrator on {profile}"));
         });
         if running.stop.stopped() {
