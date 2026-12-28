@@ -1,7 +1,6 @@
 // SettingsView.tsx (settings screen)
 export const settings = {
   title: "設定",
-  back: "戻る",
   sectionSession: "セッション",
   workspace: "新規セッションのワークスペース",
   workspaceInPlace: "他のセッションと変更が競合することがあります",

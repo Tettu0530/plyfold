@@ -27,6 +27,8 @@ import { inTauri } from "./lib/api";
 import { leaves } from "./state/layout";
 import { tabsAt } from "./state/paneTabs";
 import { filesSessionOf, isFiles, isSubagent, subagentTargetOf, useStore } from "./state/store";
+import { atHome } from "./state/store/settings";
+import { keepFullScreen } from "./lib/escape";
 import { DragLayer } from "./components/pane/dnd";
 import { actionFor, comboOf, type Action, VIEW_MODS } from "./lib/keymap";
 import { currentBindings } from "./state/keys";
@@ -43,6 +45,23 @@ const RemoteView = lazy(() => import("./components/RemoteView").then((m) => ({ d
 const PluginsView = lazy(() => import("./components/PluginsView").then((m) => ({ default: m.PluginsView })));
 const SearchCard = lazy(() => import("./components/SearchCard").then((m) => ({ default: m.SearchCard })));
 const QuickOpen = lazy(() => import("./components/QuickOpen").then((m) => ({ default: m.QuickOpen })));
+
+/** What works on the panes in view does nothing on the other screens, where they cannot be seen */
+const HOME_ONLY = new Set<Action>([
+  "find",
+  "toggleSidebar",
+  "stop",
+  "splitRight",
+  "splitDown",
+  "evenLayout",
+  "closePane",
+  "focusNext",
+  "focusPrev",
+  "closeView",
+  "openDiff",
+  "sideChat",
+  "quickOpen",
+]);
 
 function useShortcuts() {
   // A hidden window (minimized, or behind a full-screen app) pauses every CSS animation (see index.css)
@@ -65,6 +84,8 @@ function useShortcuts() {
     const tabShortcut = (index: number | null) => {
       if (updatePromptIsOpen(useUpdate.getState().state)) return;
       const s = useStore.getState();
+      // The tabs are out of sight on the other screens
+      if (!atHome(s)) return;
       const slot = s.focusedPane;
       if (index === null) {
         const active = s.panes[slot];
@@ -88,7 +109,7 @@ function useShortcuts() {
       if (updatePromptIsOpen(useUpdate.getState().state)) return;
       const s = useStore.getState();
       const view = s.viewTabs[Math.min(index, s.viewTabs.length) - 1];
-      if (view?.view) s.showView(view.id);
+      if (view) s.showView(view.id);
     };
     const viewListener = nativeTabShortcuts ? listen<number>("view-shortcut", ({ payload }) => viewShortcut(payload)) : undefined;
     const onKey = (e: KeyboardEvent) => {
@@ -109,6 +130,7 @@ function useShortcuts() {
       // ⌘U (attach) is handled by the focused composer, ⌘⇧M by the focused Markdown file
       if (!action || action === "attach" || action === "markdownSource") return;
       e.preventDefault();
+      if (HOME_ONLY.has(action) && !atHome(s)) return;
       const shown = leaves(s.layout);
       const zoom = (d: number) => {
         const next = nextScale(s.settings.ui_scale ?? 100, d);
@@ -129,7 +151,7 @@ function useShortcuts() {
           const id = s.panes[s.focusedPane];
           if (id && (s.sessions[id] || s.subagents[id])) s.toggleFind(id);
         },
-        settings: () => (s.settingsView ? s.closeSettings() : s.openSettings()),
+        settings: () => (s.settingsView ? s.goHome() : s.openSettings()),
         toggleSidebar: () => s.toggleSidebar(),
         newSession: () => s.newDraft(),
         stop: () => {
@@ -211,6 +233,7 @@ export default function App() {
   const pluginsOpen = useStore((s) => s.pluginsView);
   const reposOpen = useStore((s) => s.reposView !== null);
   const remoteOpen = useStore((s) => s.remoteView);
+  const home = useStore(atHome);
   const searchOpen = useStore((s) => s.searchOpen);
   const quickOpen = useStore((s) => s.quickOpen !== null);
   const uiScale = useStore((s) => s.settings.ui_scale ?? 100);
@@ -225,7 +248,7 @@ export default function App() {
     if (!isMac || !fullscreen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing || !e.target) return;
-      e.target.addEventListener("keydown", (ev) => ev.preventDefault(), { once: true });
+      e.target.addEventListener("keydown", keepFullScreen, { once: true });
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -252,7 +275,8 @@ export default function App() {
               title={sidebarOpen ? t("app.hideSidebar") : t("app.showSidebar")}
               aria-pressed={sidebarOpen}
               onClick={toggleSidebar}
-              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              disabled={!home}
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
             >
               <PanelLeft className="size-4" aria-hidden />
             </button>
@@ -276,14 +300,14 @@ export default function App() {
               While closed it is inert, so focus and screen readers skip it */}
             <div
               style={{ width: sidebarOpen ? sidebarWidth : 0 }}
-              inert={!sidebarOpen}
+              inert={!sidebarOpen || !home}
               data-sidebar-closed={sidebarOpen ? undefined : ""}
               className="flex shrink-0 overflow-hidden"
             >
               <Sidebar />
             </div>
             <PaneGrid />
-            {/* The screens the rail opens cover the area beside the rail, under the header */}
+            {/* The other screens the rail switches to are drawn over Home, which stays loaded */}
             <Suspense fallback={null}>
               {profilesOpen && <ProfilesView />}
               {settingsOpen && <SettingsView />}

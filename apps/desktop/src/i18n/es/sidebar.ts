@@ -16,6 +16,7 @@ export const sidebar: Record<keyof typeof source, string> = {
   resizeHint: "Arrastra para cambiar el tamaño. Haz doble clic para restablecer.",
   conversations: "Conversaciones",
   updateAvailable: "Descargar {version}",
+  home: "Inicio",
   rail: "Menú",
   trash: "Papelera",
   trashEmpty: "La papelera está vacía",

@@ -3,7 +3,6 @@ import type { settings as source } from "../ja/settings";
 
 export const settings: Record<keyof typeof source, string> = {
   title: "设置",
-  back: "返回",
   sectionSession: "会话",
   workspace: "新建会话的工作区",
   workspaceInPlace: "可能与其他会话的更改冲突",

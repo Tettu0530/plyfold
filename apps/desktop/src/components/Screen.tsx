@@ -1,44 +1,34 @@
-// What Settings, Repositories, Plyfold Remote and Plugins share: the frame that covers the area beside the rail, and
-// the rows and parts settings are laid out in
-import { ChevronLeft } from "lucide-react";
+// What the screens beside Home share (Repositories, Plyfold Remote, Plugins, Profiles, Settings): the frame, and the
+// rows and parts settings are laid out in
 import { useCallback, useEffect, useState } from "react";
 
 import { useT } from "@/i18n";
 import type { AppSettings } from "@/lib/types";
+import { escapeTaken } from "@/lib/escape";
+import { isImeKey } from "@/lib/keys";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
-import { Keys } from "./Keys";
 
 /** A row in the list at a screen's left */
 export const LIST_ITEM = "flex w-full gap-2 rounded-md px-2 text-left hover:bg-accent";
 
-/** A screen over the panes, with the way back at the top. Esc goes back too */
-export function Screen({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  const t = useT();
+/** One of the screens the rail switches between. Home stays loaded under it. Esc leaves a field, then goes Home */
+export function Screen({ title, children }: { title: string; children: React.ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) onClose();
+      if (e.key !== "Escape" || isImeKey(e) || escapeTaken(e)) return;
+      const at = document.activeElement;
+      if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) at.blur();
+      else useStore.getState().goHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
   return (
-    <div role="dialog" aria-label={title} className="absolute inset-0 z-40 flex flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-2">
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex h-7 items-center gap-1 rounded-lg pr-2 pl-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <ChevronLeft className="size-4" aria-hidden />
-          {t("settings.back")}
-          <Keys keys={["esc"]} />
-        </button>
-        <span className="text-muted-foreground">/</span>
-        <span className="font-medium">{title}</span>
-      </div>
+    <section data-screen aria-label={title} className="absolute inset-0 z-40 flex flex-col bg-background">
+      <h1 className="flex h-10 shrink-0 items-center border-b px-4 font-medium">{title}</h1>
       {children}
-    </div>
+    </section>
   );
 }
 

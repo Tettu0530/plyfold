@@ -213,9 +213,7 @@ function Computer({ device }: { device: Device }) {
   const there = useMemo(() => Object.values(records).filter((r) => !!pc && computerOf(r.id) === pc && isListedRecord(r)), [records, pc]);
   const working = there.filter((r) => isBusyStatus(r.status)).length;
   const start = () => {
-    const s = useStore.getState();
-    s.closeScreens();
-    s.newDraft(undefined, undefined, true, pc);
+    useStore.getState().newDraft(undefined, undefined, true, pc);
   };
   return (
     <>

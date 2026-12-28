@@ -9,6 +9,7 @@ import { tabsAt } from "@/state/paneTabs";
 import { parkedTerminals } from "@/state/sessionLayouts";
 import { putAway } from "@/state/viewTabs";
 import { isTerminal, useStore } from "@/state/store";
+import { atHome } from "@/state/store/settings";
 import { EmptyPane, Pane } from "./Pane";
 import { PaneMenu } from "./PaneMenu";
 import { PaneTabBar, panelDomId, tabDomId } from "./PaneTabs";
@@ -293,8 +294,9 @@ function Node({ node, path }: NodeProps) {
 
 export function PaneGrid() {
   const layout = useStore((s) => s.layout);
+  const home = useStore(atHome);
   return (
-    <main className="relative flex min-w-0 grow overflow-hidden">
+    <main inert={!home} className="relative flex min-w-0 grow overflow-hidden">
       {/* A lone pane is drawn as a split with one child, so splitting it keeps the pane's component (and its
           scroll position and typed text) instead of rebuilding it under a new parent */}
       <Node node={layout.kind === "leaf" ? { kind: "split", axis: "row", sizes: [1], children: [layout] } : layout} path={[]} />

@@ -14,6 +14,7 @@ export const sidebar = {
   resizeHint: "ドラッグで幅を変更。ダブルクリックで既定の幅に戻します",
   conversations: "会話",
   updateAvailable: "{version} をダウンロード",
+  home: "ホーム",
   rail: "メニュー",
   trash: "ゴミ箱",
   trashEmpty: "ゴミ箱は空です",

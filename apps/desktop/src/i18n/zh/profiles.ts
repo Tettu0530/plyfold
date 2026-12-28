@@ -6,7 +6,6 @@ export const profiles: Record<keyof typeof source, string> = {
   authLogin: "CLI 登录",
   authCustom: "自定义提供商",
   title: "配置文件",
-  back: "返回",
   agents: "智能体",
   keychainNote: "API 密钥保存在系统凭据存储中，在日志中以掩码显示",
   agentProfiles: "{agent} 的配置文件",

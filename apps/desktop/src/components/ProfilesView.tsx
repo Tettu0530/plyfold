@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpCircle, ChevronLeft, CircleAlert, CircleCheck, Coins, Plus, RotateCw, Save, TriangleAlert } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpCircle, CircleAlert, CircleCheck, Coins, Plus, RotateCw, Save, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { Input } from "@/components/ui/input";
@@ -12,7 +12,7 @@ import type { AgentInfo, AuthKind, CheckResult, DailyLimit, ProfileDetail, Profi
 import { cn } from "@/lib/utils";
 import { useStore, isListedRecord } from "@/state/store";
 import { agentName, ProfileOption, profileTitle, ProviderLogo, Spinner } from "./icons";
-import { Keys } from "./Keys";
+import { Screen } from "./Screen";
 import { ProviderChoice, ProviderKeyLink, useProviderModels, useProviders, providerFamily } from "./ProviderPicker";
 import { Segmented } from "./Segmented";
 import { QuotaSection, supportsQuota } from "./QuotaSection";
@@ -46,7 +46,6 @@ function ProfilesViewContent({ view }: { view: NonNullable<ReturnType<typeof use
   const t = useT();
   const profiles = useStore((s) => s.profiles);
   const records = useStore((s) => s.records);
-  const close = useStore((s) => s.closeProfiles);
 
   const agents = useMemo(() => profiles.filter((p) => p.name === p.agent && (p.agent !== "mock" || import.meta.env.DEV)).map((p) => p.agent), [profiles]);
   const [agent, setAgent] = useState<string>("claude");
@@ -71,16 +70,6 @@ function ProfilesViewContent({ view }: { view: NonNullable<ReturnType<typeof use
     request: typeof usageRequest;
     byProfile: Map<string, ProfileUsage> | null;
   }>();
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
-      else close();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
 
   useEffect(() => {
     let active = true;
@@ -118,21 +107,7 @@ function ProfilesViewContent({ view }: { view: NonNullable<ReturnType<typeof use
   };
 
   return (
-    <div data-profiles-view role="dialog" aria-label={t("profiles.title")} className="absolute inset-0 z-40 flex flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-2">
-        <button
-          type="button"
-          onClick={close}
-          className="flex h-7 items-center gap-1 rounded-lg pr-2 pl-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <ChevronLeft className="size-4" aria-hidden />
-          {t("profiles.back")}
-          <Keys keys={["esc"]} />
-        </button>
-        <span className="text-muted-foreground">/</span>
-        <span className="font-medium">{t("profiles.title")}</span>
-      </div>
-
+    <Screen title={t("profiles.title")}>
       <div className="flex min-h-0 grow">
         <nav aria-label={t("profiles.agents")} className="flex w-[220px] shrink-0 flex-col gap-0.5 border-r bg-sidebar p-2">
           {agents.map((a) => (
@@ -300,7 +275,7 @@ function ProfilesViewContent({ view }: { view: NonNullable<ReturnType<typeof use
           </>
         )}
       </div>
-    </div>
+    </Screen>
   );
 }
 

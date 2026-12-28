@@ -16,6 +16,7 @@ export const sidebar: Record<keyof typeof source, string> = {
   resizeHint: "拖动以调整宽度，双击恢复默认宽度",
   conversations: "对话",
   updateAvailable: "下载 {version}",
+  home: "主页",
   rail: "菜单",
   trash: "废纸篓",
   trashEmpty: "废纸篓为空",

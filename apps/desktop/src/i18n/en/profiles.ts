@@ -6,7 +6,6 @@ export const profiles: Record<keyof typeof source, string> = {
   authLogin: "CLI sign-in",
   authCustom: "Custom provider",
   title: "Profiles",
-  back: "Back",
   agents: "Agents",
   keychainNote: "API keys are stored in the OS credential store and masked in logs",
   agentProfiles: "{agent} profiles",

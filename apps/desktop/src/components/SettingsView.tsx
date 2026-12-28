@@ -58,7 +58,6 @@ const DONE = ["notify_turn_end", "notify_delegate", "notify_workflow"] as const;
 export function SettingsView() {
   const t = useT();
   const view = useStore((s) => s.settingsView);
-  const close = useStore((s) => s.closeSettings);
   const settings = useStore((s) => s.settings);
   const pluginThemes = usePluginThemes();
   const themeMissing = isPluginTheme(settings.theme ?? "") && !pluginThemes.some((p) => p.id === settings.theme);
@@ -106,7 +105,7 @@ export function SettingsView() {
   if (!view) return null;
 
   return (
-    <Screen title={t("settings.title")} onClose={close}>
+    <Screen title={t("settings.title")}>
       <div className="flex min-h-0 grow">
         {/* Section list: picks the one section shown on the right */}
         <div

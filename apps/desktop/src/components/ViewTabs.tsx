@@ -10,6 +10,7 @@ import { isImeKey } from "@/lib/keys";
 import type { SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { awaitsWorkflow, isArtifact, isAsking, isCompare, isDraft, isFiles, isGit, isResting, isTerminal, useStore, type State } from "@/state/store";
+import { atHome } from "@/state/store/settings";
 import { leaves } from "@/state/layout";
 import { ultraTargetOf } from "@/state/paneIds";
 import { frontSessions, viewNames, type ViewTab } from "@/state/viewTabs";
@@ -188,7 +189,9 @@ function Names({ view }: { view: ReturnType<typeof useView> }) {
 const View = memo(function View({ tab, others }: { tab: ViewTab; others: boolean }) {
   const t = useT();
   const view = useView(tab);
-  const current = tab.view === null;
+  // On the other screens none is current: a click goes Home, to that view
+  const home = useStore(atHome);
+  const current = tab.view === null && home;
   const [editing, setEditing] = useState(false);
   const cancelled = useRef(false);
   const renamePicked = useRef(false);
@@ -320,9 +323,10 @@ const View = memo(function View({ tab, others }: { tab: ViewTab; others: boolean
 
 function ListItem({ tab }: { tab: ViewTab }) {
   const view = useView(tab);
+  const home = useStore(atHome);
   return (
     <DropdownMenu.CheckboxItem
-      checked={tab.view === null}
+      checked={tab.view === null && home}
       onSelect={() => useStore.getState().showView(tab.id)}
       className={cn(MENU_ITEM, "max-w-96 gap-1.5 data-[state=checked]:bg-accent/60")}
     >

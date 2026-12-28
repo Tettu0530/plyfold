@@ -16,6 +16,7 @@ export const sidebar: Record<keyof typeof source, string> = {
   resizeHint: "크기를 조절하려면 드래그하세요. 재설정하려면 이중 클릭하세요.",
   conversations: "대화",
   updateAvailable: "{version} 다운로드",
+  home: "홈",
   rail: "메뉴",
   trash: "휴지통",
   trashEmpty: "휴지통이 비어 있습니다",

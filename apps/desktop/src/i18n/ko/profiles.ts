@@ -6,7 +6,6 @@ export const profiles: Record<keyof typeof source, string> = {
   authLogin: "CLI 로그인",
   authCustom: "사용자 지정 제공자",
   title: "프로필",
-  back: "뒤로",
   agents: "에이전트",
   agentProfiles: "{agent} 프로필",
   add: "추가하기",

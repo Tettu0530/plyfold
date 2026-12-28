@@ -4,7 +4,8 @@ import { api } from "@/lib/api";
 import type { SessionRecord, ShellEvent, WorkflowRecord } from "@/lib/types";
 import { leaves, preset } from "./layout";
 import { tabsAt } from "./paneTabs";
-import { ARTIFACT_LIBRARY_PANE, openTabs, turnDiffPaneOf, useStore, type SessionView } from "./store";
+import { atHome } from "./store/settings";
+import { ARTIFACT_LIBRARY_PANE, isArtifact, openTabs, turnDiffPaneOf, useStore, type SessionView } from "./store";
 import { emptyTranscript } from "./transcript";
 
 const record = (id: string, patch: Partial<SessionRecord> = {}): SessionRecord => ({
@@ -129,15 +130,30 @@ describe("app screens and settings", () => {
     expect(get().reposView).toEqual({ repo: null });
     get().openRemote();
     expect(get()).toMatchObject({ reposView: null, remoteView: true });
-    get().closeScreens();
+    get().goHome();
     expect(get().remoteView).toBe(false);
     get().openSettings();
     get().openPlugins();
     expect(get()).toMatchObject({ settingsView: null, pluginsView: true });
-    get().closePlugins();
     get().openProfiles();
-    get().closeProfiles();
+    get().goHome();
     expect(get()).toMatchObject({ profilesView: null, pluginsView: false });
+  });
+
+  it("goes Home when something is opened in a pane", () => {
+    get().openSettings();
+    get().newDraft();
+    expect(atHome(get())).toBe(true);
+    get().openRemote();
+    get().splitFocused("right");
+    expect(atHome(get())).toBe(true);
+  });
+
+  it("stays on the screen when an agent opens an artifact", () => {
+    get().openRepos("/r");
+    get().applyArtifactEvent({ kind: "open_artifact", url: "http://127.0.0.1:1/a/x" } as Parameters<ReturnType<typeof get>["applyArtifactEvent"]>[0]);
+    expect(get().reposView).toEqual({ repo: "/r" });
+    expect(openTabs(get()).some(isArtifact)).toBe(true);
   });
 
   it("puts the settings back when they could not be saved", async () => {

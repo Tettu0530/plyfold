@@ -3,7 +3,6 @@ import type { settings as source } from "../ja/settings";
 
 export const settings: Record<keyof typeof source, string> = {
   title: "설정",
-  back: "뒤로",
   sectionSession: "세션",
   workspace: "새 세션의 작업 공간",
   workspaceInPlace: "다른 세션의 변경과 충돌할 수 있습니다",

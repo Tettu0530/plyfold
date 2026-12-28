@@ -3,7 +3,6 @@ import type { settings as source } from "../ja/settings";
 
 export const settings: Record<keyof typeof source, string> = {
   title: "Paramètres",
-  back: "Retour",
   sectionSession: "Sessions",
   workspace: "Espace de travail des nouvelles sessions",
   workspaceInPlace: "Les modifications peuvent entrer en conflit avec d'autres sessions",

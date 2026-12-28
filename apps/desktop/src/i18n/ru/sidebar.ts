@@ -16,6 +16,7 @@ export const sidebar: Record<keyof typeof source, string> = {
   resizeHint: "Можно перетащить элемент для изменения размера. Для восстановления значений необходимо двойной клик на соответств",
   conversations: "Разговоры",
   updateAvailable: "Скачать {version}",
+  home: "Главная",
   rail: "Меню",
   trash: "Корзина",
   trashEmpty: "Корзина пуста",

@@ -362,23 +362,18 @@ export interface State extends PaneTabs {
   readAttention: Record<string, { status: SessionRecord["status"]; at: number }>;
   markNotificationsRead: (targets: NotificationReadTarget[]) => void;
   openSettings: () => void;
-  closeSettings: () => void;
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
   reloadSessions: () => Promise<void>;
   /** Move a session working in a folder directly to another folder (/cd); the error, if any */
   changeFolder: (id: string, path: string) => Promise<string | null>;
   openProfiles: () => void;
-  closeProfiles: () => void;
   openPlugins: () => void;
-  closePlugins: () => void;
   /** `repo`: the path of the repository whose settings to show */
   openRepos: (repo?: string) => void;
-  closeRepos: () => void;
   openRemote: () => void;
-  closeRemote: () => void;
-  /** Back to the panes, whichever screen covers them */
-  closeScreens: () => void;
+  /** To the panes, from whichever screen is open. Opening something in a pane goes there too */
+  goHome: () => void;
   refreshProfiles: () => Promise<void>;
   focusPane: (pane: number) => void;
   setSearchOpen: (open: boolean) => void;

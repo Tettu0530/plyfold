@@ -6,6 +6,7 @@ import { clampSidebar, SIDEBAR_DEFAULT } from "./savedLayout";
 import { detachTabs, paneOf, placeTab, setTabs, tabsAt } from "../paneTabs";
 import { focusAfterClose, markTabRead, openTabs, withoutTabResources } from "./tabs";
 import { evictInactiveTranscripts } from "./eviction";
+import { NO_SCREEN } from "./settings";
 import { isDraft } from "../paneIds";
 import { viewWith } from "../viewTabs";
 import { loadSession } from "./history";
@@ -22,9 +23,9 @@ export const paneActions = (set: SetState, get: GetState) =>
 
     splitFocused: (edge) => {
       const slot = get().splitPane(get().focusedPane, edge, null);
-      set({ focusedPane: slot });
+      set({ ...NO_SCREEN, focusedPane: slot });
     },
-    evenLayout: () => set((s) => ({ layout: evenSizes(s.layout) })),
+    evenLayout: () => set((s) => ({ ...NO_SCREEN, layout: evenSizes(s.layout) })),
     setSplitSizes: (path, sizes) => set((s) => ({ layout: setSizes(s.layout, path, sizes) })),
     splitPane: (target, edge, id, from) => {
       const s = get();
@@ -74,7 +75,7 @@ export const paneActions = (set: SetState, get: GetState) =>
       }
       const next = placeTab(get(), id, pane);
       if (!next) return;
-      set(next);
+      set({ ...NO_SCREEN, ...next });
       markTabRead(get(), id);
       if (!get().sessions[id]) return;
       await loadSession(id);

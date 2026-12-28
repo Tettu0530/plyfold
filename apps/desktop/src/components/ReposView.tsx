@@ -38,7 +38,6 @@ export function ReposView() {
   const t = useT();
   const open = useStore((s) => s.reposView?.repo ?? null);
   const pick = useStore((s) => s.openRepos);
-  const close = useStore((s) => s.closeRepos);
   const { change, error, setError } = useChangeSetting();
   const [repos, setRepos] = useState<RepoEntry[] | null>(null);
   const [query, setQuery] = useState("");
@@ -67,7 +66,7 @@ export function ReposView() {
     );
   };
   return (
-    <Screen title={t("settings.sectionRepos")} onClose={close}>
+    <Screen title={t("settings.sectionRepos")}>
       <div className="flex min-h-0 grow">
         <nav aria-label={t("settings.sectionRepos")} className="flex w-64 shrink-0 flex-col gap-2 border-r py-3">
           {repos && repos.length > SEARCH_FROM && (

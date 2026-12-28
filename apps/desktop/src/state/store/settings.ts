@@ -26,8 +26,19 @@ export function applyLang(setting: AppSettings["language"] | undefined) {
   if (inTauri) void api.setUiLang(lang).catch(() => {});
 }
 
-/** The screens over the panes, all closed. They cover the same area, so opening one closes the others */
+/** At home: the panes, with none of the other screens. The screens share one area, so opening one closes the others */
 export const NO_SCREEN = { profilesView: null, settingsView: null, pluginsView: false, reposView: null, remoteView: false } satisfies Partial<State>;
+
+type Screens = Pick<State, keyof typeof NO_SCREEN>;
+
+export const atHome = (s: Screens) => !s.profilesView && !s.settingsView && !s.pluginsView && !s.reposView && !s.remoteView;
+
+/** Put something in the panes that nobody just asked for, and stay on the screen that is open */
+export function withoutLeaving(set: SetState, get: GetState, show: () => void) {
+  const { profilesView, settingsView, pluginsView, reposView, remoteView } = get();
+  show();
+  set({ profilesView, settingsView, pluginsView, reposView, remoteView });
+}
 
 export const settingsActions = (set: SetState, get: GetState) =>
   ({
@@ -59,27 +70,18 @@ export const settingsActions = (set: SetState, get: GetState) =>
     openProfiles: () => {
       if (!get().profilesView) set({ ...NO_SCREEN, profilesView: { closing: false } });
     },
-    closeProfiles: () => {
-      if (!get().profilesView?.closing) set({ profilesView: null });
-    },
-
     openSettings: () => {
       if (!get().settingsView) set({ ...NO_SCREEN, settingsView: { closing: false } });
     },
-    closeSettings: () => {
-      if (!get().settingsView?.closing) set({ settingsView: null });
-    },
 
     openPlugins: () => set({ ...NO_SCREEN, pluginsView: true }),
-    closePlugins: () => set({ pluginsView: false }),
-
     openRepos: (repo) => set({ ...NO_SCREEN, reposView: { repo: repo ?? null } }),
-    closeRepos: () => set({ reposView: null }),
-
     openRemote: () => set({ ...NO_SCREEN, remoteView: true }),
-    closeRemote: () => set({ remoteView: false }),
-
-    closeScreens: () => set(NO_SCREEN),
+    goHome: () => {
+      if (atHome(get())) return;
+      set(NO_SCREEN);
+      get().focusPaneInput(get().focusedPane);
+    },
 
     saveSettings: async (patch) => {
       const prev = get().settings;

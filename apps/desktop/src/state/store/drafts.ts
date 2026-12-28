@@ -8,6 +8,7 @@ import { ultraTitleOf } from "@/lib/ultraTitle";
 import { computerOf, markFor, plainOf } from "@/lib/computerMark";
 import type { Draft, GetState, SetState, State } from "./types";
 import { storeApi } from "./access";
+import { withoutLeaving } from "./settings";
 import { profilesOn } from "./links";
 import { addNotice, promptItem, type TranscriptItem } from "../transcript";
 import { isListed, isListedRecord, newView } from "./sessions";
@@ -122,7 +123,7 @@ export const draftActions = (set: SetState, get: GetState) =>
           if (placed.length > 0) {
             const last = placed[placed.length - 1];
             const slot = paneOf(get(), last);
-            if (slot !== undefined) get().splitPane(slot, "right", rec.id, `session:${rec.id}`);
+            if (slot !== undefined) withoutLeaving(set, get, () => get().splitPane(slot, "right", rec.id, `session:${rec.id}`));
             else {
               // The user went on to another view: the candidates still gather in theirs
               const viewTabs = besideInViews(get().viewTabs, last, rec.id);

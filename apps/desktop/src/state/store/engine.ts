@@ -18,7 +18,7 @@ import { loadSession, maybeUpdateInfoCache } from "./history";
 import { ultraTargetOf } from "../paneIds";
 import { openTabs, visibleSessions } from "./tabs";
 import { readLayout, restoreLayout } from "./savedLayout";
-import { applyLang, applyScale } from "./settings";
+import { applyLang, applyScale, withoutLeaving } from "./settings";
 import { leaves } from "../layout";
 import { changeView } from "./views";
 import { computerOf } from "@/lib/computerMark";
@@ -40,7 +40,8 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
     applyArtifactEvent: (event) => {
       switch (event.kind) {
         case "open_artifact":
-          get().openArtifact(event.url, "app:artifacts");
+          // An agent made it, so it waits at Home when another screen is open
+          withoutLeaving(set, get, () => get().openArtifact(event.url, "app:artifacts"));
           break;
         case "turn_started":
           // Do not flush buffered streaming updates first so the user bubble precedes any chunks from this turn.

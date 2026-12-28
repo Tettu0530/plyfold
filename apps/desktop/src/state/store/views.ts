@@ -13,7 +13,7 @@ import { markTabRead, openTabs, visibleSessions, withoutTabResources } from "./t
 import { loadSession } from "./history";
 import { evictInactiveTranscripts } from "./eviction";
 import { readSessionLayouts } from "./savedLayout";
-import { NO_SCREEN } from "./settings";
+import { NO_SCREEN, withoutLeaving } from "./settings";
 import { hasComposerDraft } from "../composerDrafts";
 
 export const shapeOf = (s: State): ViewShape => ({ layout: s.layout, panes: s.panes, paneTabs: s.paneTabs, focusedPane: s.focusedPane });
@@ -163,8 +163,11 @@ export const viewActions = (set: SetState, get: GetState) =>
     },
 
     showView: (viewId) => {
+      if (!get().viewTabs.some((v) => v.id === viewId)) return;
+      get().goHome();
       const s = get();
       const view = s.viewTabs.find((v) => v.id === viewId)?.view;
+      // The one on screen already
       if (!view) return;
       set(changeView(s, viewId, view));
       afterViewChange();
@@ -176,7 +179,8 @@ export const viewActions = (set: SetState, get: GetState) =>
       if (at < 0) return;
       if (!s.viewTabs[at].view) {
         const next = s.viewTabs[at + 1] ?? s.viewTabs[at - 1];
-        if (next) get().showView(next.id);
+        // Closed from another screen, that one stays
+        if (next) withoutLeaving(set, get, () => get().showView(next.id));
         else {
           // The only one: an empty view takes over
           if (openTabs(s).length === 0) return;

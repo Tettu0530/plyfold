@@ -30,7 +30,9 @@ Visual and motion rules follow `.claude/skills/no-ai-slop-ui/SKILL.md`.
 ```
 
 - **Sessions come first; panes are views**. Closing a pane keeps the session, which can be reopened from the sidebar (arranging panes Herdr-style does not conflict with organizing history)
-- A strip of icons at the left edge (search, past comparisons, plugins, trash, profiles, settings) is always there, also with the sidebar closed or Settings open. The sidebar beside it holds sessions only
+- A strip of icons at the left edge is always there. It switches between Home (the sidebar and the panes) and the other screens: repositories, Plyfold Remote, plugins, profiles and settings. They are equals, so none has a Back button. Search, past comparisons and the trash are there too
+- The view tabs in the title bar belong to Home. On another screen none is marked, and a click goes Home to that view. So does anything that opens in a pane, except what an agent opens by itself
+- The sidebar holds sessions only
 - Each sidebar row shows its status (working, awaiting permission, unresponsive, idle, stopped, error) as both a colored dot and text
 
 ## Input (the best of Claude Code and OpenCode)

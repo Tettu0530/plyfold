@@ -6,7 +6,6 @@ export const profiles: Record<keyof typeof source, string> = {
   authLogin: "Вход через CLI",
   authCustom: "Свой поставщик",
   title: "Профили",
-  back: "Назад",
   agents: "Агенты",
   agentProfiles: "Профили {agent}",
   add: "Добавить",

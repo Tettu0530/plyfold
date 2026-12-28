@@ -17,7 +17,6 @@ import { Segmented } from "./Segmented";
 
 export function PluginsView() {
   const t = useT();
-  const close = useStore((s) => s.closePlugins);
   const records = useStore((s) => s.records);
   const repoKey = useMemo(() => [...new Set(listedRecords(records).flatMap((r) => (r.repo_path ? [r.repo_path] : [])))].sort().join("\n"), [records]);
   // Bumping makes this screen and open composers read the plugins again; installs elsewhere (a drop, a double-click) do it too
@@ -60,7 +59,7 @@ export function PluginsView() {
   const busy = usePluginPackage((s) => s.busy);
   const waiting = (plugins ?? []).some((p) => p.state.kind === "needs_approval");
   return (
-    <Screen title={t("settings.sectionPlugins")} onClose={close}>
+    <Screen title={t("settings.sectionPlugins")}>
       <div className="min-h-0 grow overflow-y-auto">
         <div className="mx-auto flex max-w-[1040px] flex-col gap-6 px-6 py-6">
           <div className="flex flex-wrap items-center gap-2">

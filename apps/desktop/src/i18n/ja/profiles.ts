@@ -4,7 +4,6 @@ export const profiles = {
   authLogin: "CLI のログイン",
   authCustom: "カスタムプロバイダー",
   title: "プロファイル",
-  back: "戻る",
   agents: "エージェント",
   keychainNote: "API キーは OS の資格情報ストアに保存され、ログではマスクされます。",
   agentProfiles: "{agent} のプロファイル",

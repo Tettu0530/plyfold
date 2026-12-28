@@ -56,12 +56,11 @@ function useRemoteStatus(enabled: boolean) {
 
 export function RemoteView() {
   const t = useT();
-  const close = useStore((s) => s.closeRemote);
   const enabled = useStore((s) => s.settings.remote ?? false);
   const { change, error } = useChangeSetting();
   const turn = (remote: boolean) => change({ remote });
   return (
-    <Screen title={t("remote.title")} onClose={close}>
+    <Screen title={t("remote.title")}>
       {enabled ? <Remote onTurnOff={() => turn(false)} saveError={error} /> : <Intro onTurnOn={() => turn(true)} saveError={error} />}
     </Screen>
   );
