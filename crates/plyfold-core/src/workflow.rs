@@ -650,12 +650,32 @@ impl Engine {
     pub fn workflow_activity(&self, id: &str) -> Result<HashMap<String, ToolActivity>, CoreError> {
         // While it runs, its sessions are in memory: no need to read the whole record back
         let running = self.inner.workflows.lock().unwrap().get(id).cloned();
+        let is_running = running.is_some();
         let sessions: Vec<String> = match running {
             Some(running) => running.record.lock().unwrap().agents.iter().filter(|a| !a.queued()).map(|a| a.session.clone()).collect(),
             None => self.workflow(id)?.agents.iter().filter(|a| !a.queued()).map(|a| a.session.clone()).collect(),
         };
         let mut out = HashMap::new();
         for session in &sessions {
+            if !is_running {
+                let latest = self.store().last_event_id(session)?;
+                if let Some((cached_id, activity)) = self.inner.finished_activity.lock().unwrap().get(session)
+                    && *cached_id == latest
+                {
+                    out.insert(session.clone(), activity.clone());
+                    continue;
+                }
+                let mut tally = plyfold_store::ToolTally::default();
+                self.store().tally_tools(session, &mut tally)?;
+                let activity = tally.activity();
+                let mut cache = self.inner.finished_activity.lock().unwrap();
+                if cache.len() >= MAX_FINISHED_ACTIVITY && !cache.contains_key(session) {
+                    cache.clear();
+                }
+                cache.insert(session.clone(), (tally.last_id(), activity.clone()));
+                out.insert(session.clone(), activity);
+                continue;
+            }
             // Read on from the last count, so a poll reads only what is new
             let mut tally = self.inner.tool_tallies.lock().unwrap().remove(session).unwrap_or_default();
             let read = self.store().tally_tools(session, &mut tally);
@@ -671,6 +691,9 @@ impl Engine {
         Ok(out)
     }
 }
+
+/// Bound on cached finished-session tool activity entries
+const MAX_FINISHED_ACTIVITY: usize = 256;
 
 /// Commands a workflow may declare, and how long each may be
 const MAX_COMMANDS: usize = 10;
@@ -689,4 +712,71 @@ pub(crate) fn audit(inner: &Arc<Inner>, workflow: &str, kind: &str, session: Opt
     let Some(running) = inner.workflows.lock().unwrap().get(workflow).cloned() else { return };
     // Declined requests can come in bursts: saved with the progress, at most every PROGRESS_SAVE
     Engine { inner: inner.clone() }.change_workflow_soon(&running, |w| push_audit(w, kind, session, text.to_string()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::EngineOptions;
+
+    #[test]
+    fn finished_workflow_activity_caches_until_new_event() {
+        let dir = std::env::temp_dir().join(format!("plyfold-wf-act-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = Engine::open(EngineOptions {
+            state_dir: dir.clone(),
+            data_dir: None,
+            config: plyfold_profile::Config::from_toml("").unwrap(),
+            secrets: Arc::new(plyfold_profile::MemoryStore::default()),
+            stall_after: Duration::from_secs(60),
+        })
+        .unwrap();
+        let make = |title: &str| {
+            engine
+                .store()
+                .create_session(plyfold_store::NewSession {
+                    title: title.into(),
+                    profile: "mock".into(),
+                    agent: "mock".into(),
+                    repo_path: None,
+                    worktree_path: None,
+                    branch: None,
+                    base_ref: None,
+                    side_of: None,
+                    chat: false,
+                    review: false,
+                    model: None,
+                    effort: None,
+                    delegate_of: None,
+                    base_branch: None,
+                })
+                .unwrap()
+        };
+        let (parent, child) = (make("parent"), make("child"));
+        let tc1 = json!({"params":{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","kind":"read","locations":[{"path":"a.rs"}]}}}).to_string();
+        let id1 = engine.store().append_event(&child.id, plyfold_store::EventKind::FrameIn, &tc1).unwrap();
+        let wf: WorkflowRecord = serde_json::from_value(json!({
+            "id": "w1", "session_id": parent.id, "title": "t", "script": "", "inputs": null, "concurrency": 1, "status": "done",
+            "log": [], "agents": [{ "session": child.id }], "created_at": 0,
+        }))
+        .unwrap();
+        engine.store().insert_workflow(&wf).unwrap();
+
+        let first = engine.workflow_activity("w1").unwrap();
+        assert_eq!(first[&child.id].read, 1);
+        assert_eq!(engine.inner.finished_activity.lock().unwrap().get(&child.id).map(|(id, _)| *id), Some(id1));
+
+        let second = engine.workflow_activity("w1").unwrap();
+        assert_eq!(second, first);
+
+        // Appending a new tool call invalidates the cached entry for that session
+        let tc2 = json!({"params":{"update":{"sessionUpdate":"tool_call","toolCallId":"t2","kind":"edit","locations":[{"path":"b.rs"}]}}}).to_string();
+        let id2 = engine.store().append_event(&child.id, plyfold_store::EventKind::FrameIn, &tc2).unwrap();
+        let third = engine.workflow_activity("w1").unwrap();
+        assert_eq!(third[&child.id].written, 1);
+        assert_eq!(engine.inner.finished_activity.lock().unwrap().get(&child.id).map(|(id, _)| *id), Some(id2));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
