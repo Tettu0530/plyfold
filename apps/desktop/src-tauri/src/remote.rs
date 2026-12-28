@@ -1131,6 +1131,18 @@ fn pretty_cut(value: &Value, limit: usize) -> String {
     }
     impl std::io::Write for Bounded {
         fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if data.is_ascii() {
+                let rem = self.limit - self.chars;
+                if data.len() > rem {
+                    self.buf.extend_from_slice(&data[..rem]);
+                    self.chars = self.limit;
+                    self.cut = true;
+                    return Err(std::io::Error::other("limit"));
+                }
+                self.buf.extend_from_slice(data);
+                self.chars += data.len();
+                return Ok(data.len());
+            }
             for &b in data {
                 if (b & 0xC0) != 0x80 {
                     if self.chars == self.limit {
@@ -1147,7 +1159,7 @@ fn pretty_cut(value: &Value, limit: usize) -> String {
             Ok(())
         }
     }
-    let mut out = Bounded { buf: Vec::new(), chars: 0, limit, cut: false };
+    let mut out = Bounded { buf: Vec::with_capacity(1024), chars: 0, limit, cut: false };
     match serde_json::to_writer_pretty(&mut out, value) {
         Ok(()) => String::from_utf8(out.buf).unwrap_or_default(),
         Err(_) if out.cut => {
