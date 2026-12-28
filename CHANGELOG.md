@@ -44,6 +44,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - The orchestrator of an Ultra Workflow has its tools with agents that list tools while they start, such as Claude Code. Without them it could not plan or finish. Sessions of other workflows get their shared-state tools the same way.
 - In the folder, GitHub, profile and branch pickers, and in the notification lists, only the list scrolls: the heading and the search field stay in view. Where little room is left below, they open upward.
 - Stopping a workflow just as it ends no longer shows an error.
+- A permission you allow always disappears before the agent's turn ends, also when the agent finishes at once.
 - While an Ultra Workflow starts, its tab shows the goal and limits instead of an empty conversation. If it cannot start, the goal and settings are kept.
 
 ### Security

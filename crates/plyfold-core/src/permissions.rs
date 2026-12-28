@@ -71,13 +71,14 @@ impl Engine {
         // cannot leave it asleep on a permission that is gone
         live.touch();
         live.watchdog_changed.notify_one();
-        pending.asked_by.answer(&live, option_id, &pending.options).await?;
+        // Told before the agent hears of it: a quick agent could end its turn first, and the card would outlive the turn
         self.inner.emit(EngineEvent::PermissionResolved {
             session_id: id.into(),
             permission_id: permission_id.into(),
             subagent_id: pending.subagent_id,
             option_id: option_id.map(str::to_string),
         });
+        pending.asked_by.answer(&live, option_id, &pending.options).await?;
         elicitation::continue_if_ready(&self.inner, id, &live);
         Ok(())
     }
@@ -231,8 +232,9 @@ pub(crate) async fn answer_permissions(
 ) -> Result<(), CoreError> {
     for (pid, p) in taken {
         let option_id = choose(&p);
+        // Before the agent hears of it, as in respond_permission
+        inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid, subagent_id: p.subagent_id, option_id: option_id.clone() });
         p.asked_by.answer(live, option_id.as_deref(), &p.options).await?;
-        inner.emit(EngineEvent::PermissionResolved { session_id: id.into(), permission_id: pid, subagent_id: p.subagent_id, option_id });
     }
     Ok(())
 }
