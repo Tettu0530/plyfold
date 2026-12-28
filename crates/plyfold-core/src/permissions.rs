@@ -461,8 +461,9 @@ fn input_paths(v: &Value, wanted: impl Fn(&str) -> bool) -> impl Iterator<Item =
 fn read_locations(v: &Value, cwd: &Path) -> Option<Vec<PathBuf>> {
     // A pattern is a path when it picks files by name (Glob) rather than by what is in them
     let by_name = tool_name(v).is_some_and(|name| name.eq_ignore_ascii_case("glob"));
-    let named = input_paths(v, move |key| FILE_INPUTS.contains(&key) || PLACE_INPUTS.contains(&key) || (by_name && key == "pattern"));
-    let named = named.map(|raw| {
+    let files = input_paths(v, move |key| FILE_INPUTS.contains(&key) || (by_name && key == "pattern"));
+    let places = input_paths(v, |key| PLACE_INPUTS.contains(&key)).filter(|raw| !raw.is_empty());
+    let named = files.chain(places).map(|raw| {
         let path = Path::new(raw);
         let relative = !path.has_root() && !matches!(path.components().next(), Some(std::path::Component::Prefix(_)));
         (!raw.is_empty() && !raw.starts_with('~') && (path.is_absolute() || relative)).then(|| cwd.join(path))
@@ -996,6 +997,9 @@ mod policy_tests {
         }
         assert!(!allowed(read(json!({ "paths": ["src/a.rs", out] }))));
         assert!(allowed(read(json!({ "paths": ["src/a.rs", "src/*.rs"] }))));
+        // An optional place left empty says nothing; an empty file name cannot be told
+        assert!(allowed(read(json!({ "path": "src/a.rs", "cwd": "", "include": "", "dir_path": "" }))));
+        assert!(!allowed(read(json!({ "path": "", "cwd": "" }))));
         // A pattern of file names is a path; one of text is not
         let search = |name: &str, input: Value| json!({ "toolCall": { "kind": "search", "name": name, "rawInput": input } });
         assert!(!allowed(search("Glob", json!({ "pattern": format!("{out}/*") }))));
