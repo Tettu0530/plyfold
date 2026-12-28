@@ -1,5 +1,5 @@
 import { ArrowUp, AtSign, ImagePlus, ListPlus, Plus, Square, SquareSlash } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { COMPOSER_FRAME, ContextRing } from "@/components/pane/composerParts";
 import { COMPOSER_PRIMARY_BUTTON } from "@/components/pane/chip";
@@ -40,30 +40,39 @@ const placeholder = (status: SessionStatus, asking: boolean): MessageKey =>
           ? "pane.placeholderWorking"
           : "pane.placeholder";
 
+/** How long after the focus went it counts as gone */
+const LEFT_MS = 60;
+
 /** A keyboard on a tablet, or one connected to the phone: Return alone starts a new line, as on the screen's keyboard */
 export const sendsIt = (e: React.KeyboardEvent) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing;
 
-/** The text of a message box, as tall as what is written. The phone draws the letters itself: on an iPhone nothing laid
+/** The text of a message box, as tall as what is written, or only its first line (`line`). The phone draws the letters itself: on an iPhone nothing laid
  * over a field lines up with them, so what the text names is shown above it (Mentioned) instead of colored in it */
 export function MessageText({
   ref,
   value,
+  line = false,
   className,
   ...rest
-}: { ref: React.RefObject<HTMLTextAreaElement | null>; value: string } & Omit<React.ComponentProps<"textarea">, "ref" | "value">) {
+}: { ref: React.RefObject<HTMLTextAreaElement | null>; value: string; line?: boolean } & Omit<React.ComponentProps<"textarea">, "ref" | "value">) {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [ref, value]);
+    el.style.height = line ? "" : "auto";
+    if (line) el.scrollTo(0, 0);
+    else el.style.height = `${el.scrollHeight}px`;
+  }, [ref, value, line]);
   return (
     <textarea
       ref={ref}
       rows={1}
       value={value}
       className={cn(
-        "max-h-40 w-full min-w-0 shrink-0 resize-none overflow-y-auto overscroll-contain bg-transparent px-1.5 py-1 leading-6 outline-none placeholder:text-muted-foreground",
+        "min-w-0 resize-none bg-transparent leading-6 outline-none placeholder:text-muted-foreground",
+        // What does not fit fades out at the end, since a text field cannot end in "…"
+        line
+          ? "h-10 grow basis-0 overflow-hidden mask-r-from-[calc(100%-1.5rem)] px-2.5 py-2 whitespace-pre"
+          : "max-h-40 w-full shrink-0 overflow-y-auto overscroll-contain px-1.5 py-1",
         className,
       )}
       {...rest}
@@ -94,11 +103,18 @@ export function Composer({
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [sheet, setSheet] = useState<"add" | "commands" | null>(null);
+  /** The person is at the box, or in a sheet opened from it */
+  const [writing, setWriting] = useState(false);
+  const left = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(left.current), []);
   // Stays the same while the same text is tried again, so the computer can tell it is one message
   const id = useRef<string | null>(null);
   const photos = usePhotos(() => (id.current = null), unsent.get(session.id)?.photos);
+  const form = useRef<HTMLFormElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
+  /** One line that leaves the screen to the conversation, until it is pressed */
+  const resting = !writing && !photos.reading && photos.photos.length === 0;
   const profiles = useProfiles();
   const send = useSend();
   const commands = info?.commands ?? [];
@@ -171,6 +187,8 @@ export function Composer({
     setCaret(null);
     photos.clear();
     unsent.delete(session.id);
+    // The answer needs the room more than the next message. With a keyboard of its own, there is enough
+    if (matchMedia("(pointer: coarse)").matches) box.current?.blur();
     onSent();
   };
   const stop = async () => {
@@ -179,9 +197,20 @@ export function Composer({
     setStopping(false);
   };
   const used = info?.used && info.size ? Math.round((info.used / info.size) * 100) : null;
-  const button = cn(COMPOSER_PRIMARY_BUTTON, "size-10");
+  const button = cn(COMPOSER_PRIMARY_BUTTON, "size-10", resting && "rounded-full!");
   return (
     <form
+      ref={form}
+      onBlur={() => {
+        clearTimeout(left.current);
+        // Once what is pressed instead has the focus, and has been pressed where it was
+        left.current = setTimeout(() => {
+          const at = document.activeElement;
+          if (form.current?.contains(at) || at?.closest("[role=dialog]")) return;
+          setWriting(false);
+          setCaret(null);
+        }, LEFT_MS);
+      }}
       className="flex max-h-[70%] shrink-0 flex-col pb-[calc(var(--home)+0.5rem)]"
       onSubmit={(e) => {
         e.preventDefault();
@@ -196,14 +225,16 @@ export function Composer({
           ))}
         </div>
       )}
-      <div className={cn(COMPOSER_FRAME, "mx-3 shrink-0 p-1.5")}>
+      <div className={cn(COMPOSER_FRAME, "mx-3 shrink-0", resting ? "flex-row items-center gap-2 rounded-full! p-1 pl-2" : "p-1.5")}>
         <div className="px-1.5 pt-1.5 pb-1 empty:hidden">
           <PhotoRow photos={photos} disabled={busy} />
         </div>
-        <Mentioned named={named} profiles={profiles} sessions={sessions} />
+        {!resting && <Mentioned named={named} profiles={profiles} sessions={sessions} />}
         <MessageText
           ref={box}
           value={text}
+          line={resting}
+          onFocus={() => setWriting(true)}
           readOnly={busy}
           aria-label={t("remote.message")}
           placeholder={t(placeholder(session.status, asking))}
@@ -218,23 +249,32 @@ export function Composer({
             void submit();
           }}
         />
-        <div className="flex min-w-0 items-center gap-0.5">
-          <IconButton Icon={Plus} label={t("remote.add")} disabled={busy} onClick={() => setSheet("add")} className="size-10" iconClassName="size-5" />
-          {info && <ModeChip info={info} />}
-          <span className="grow" />
-          {used !== null && (
-            <button type="button" aria-label={`${t("remote.context")}: ${used}%`} onClick={onDetails} className={cn(CHIP, "shrink-0 text-muted-foreground")}>
-              <ContextRing pct={used} />
-              <span className="font-mono tabular">{used}%</span>
-            </button>
-          )}
-          {info && <ModelChip agent={session.agent} info={info} />}
+        {/* Pressing a button here leaves the focus, and with it the keyboard, at the text */}
+        <div className="flex min-w-0 shrink-0 items-center gap-0.5" onMouseDown={(e) => e.preventDefault()}>
+          {/* Hidden rather than gone: a sheet of theirs may still be open */}
+          <div className={cn("flex min-w-0 grow items-center gap-0.5", resting && "hidden")}>
+            <IconButton Icon={Plus} label={t("remote.add")} disabled={busy} onClick={() => setSheet("add")} className="size-10" iconClassName="size-5" />
+            {info && <ModeChip info={info} />}
+            <span className="grow" />
+            {used !== null && (
+              <button type="button" aria-label={`${t("remote.context")}: ${used}%`} onClick={onDetails} className={cn(CHIP, "shrink-0 text-muted-foreground")}>
+                <ContextRing pct={used} />
+                <span className="font-mono tabular">{used}%</span>
+              </button>
+            )}
+            {info && <ModelChip agent={session.agent} info={info} />}
+          </div>
           {running && !written ? (
             <button type="button" aria-label={t("remote.stop")} disabled={stopping} onClick={() => void stop()} className={button}>
               <Square className="size-3.5 fill-current" aria-hidden />
             </button>
           ) : (
-            <button type="submit" aria-label={t(running ? "composer.addToQueue" : "composer.send")} disabled={!ready} className={button}>
+            <button
+              type="submit"
+              aria-label={t(running ? "composer.addToQueue" : "composer.send")}
+              disabled={!ready}
+              className={cn(button, resting && !written && "hidden")}
+            >
               {running ? <ListPlus className="size-5" aria-hidden /> : <ArrowUp className="size-5" aria-hidden />}
             </button>
           )}
