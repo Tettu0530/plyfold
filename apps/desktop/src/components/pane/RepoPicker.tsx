@@ -1,4 +1,4 @@
-// Repository picker: recent repositories plus completion of folders continuing the input, or a GitHub link to clone
+// Repository picker: recent repositories plus completion of folders continuing the input
 //   ↑↓ to select, Tab to descend into that folder (keeps completing), ⏎ to confirm.
 //   Right after descending nothing is selected: ⏎ confirms that folder itself, and ↑↓ start selecting inside it
 import { computerOf, markFor, plainOf } from "@/lib/computerMark";
@@ -11,11 +11,9 @@ import { api, inTauri } from "@/lib/api";
 import { baseName } from "@/lib/paths";
 import type { DirCandidate } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { clearGithubLink, isGithubLink, setGithubText, startFromGithub, useGithubStart } from "@/state/githubStart";
+import { isGithubLink } from "@/state/githubStart";
 import { useStore, isListedRecord } from "@/state/store";
-import { GithubLogo } from "../icons";
 import { Keys } from "../Keys";
-import { GithubDetails } from "./GithubPicker";
 import { isImeKey } from "@/lib/keys";
 import { useT } from "@/i18n";
 import { isMac, isWindows } from "@/lib/platform";
@@ -42,11 +40,8 @@ function useRecent(current: string): DirCandidate[] {
   }, [records, current, pc]);
 }
 
-/** `linkFor` is the draft a GitHub link may be given for; without it, only folders are taken */
-export function RepoPicker({ value, onPick, linkFor, onLinked }: { value: string; onPick: (path: string) => void; linkFor?: string; onLinked?: () => void }) {
+export function RepoPicker({ value, onPick, onLink }: { value: string; onPick: (path: string) => void; onLink?: (link: string) => void }) {
   const t = useT();
-  const github = useGithubStart(linkFor ?? "");
-  const link = linkFor ? github.text : "";
   // What is typed and shown is the path as its own computer knows it
   const pc = computerOf(value);
   const onIt = (path: string) => (pc ? markFor(pc, path) : path);
@@ -92,19 +87,8 @@ export function RepoPicker({ value, onPick, linkFor, onLinked }: { value: string
     listRef.current?.querySelector<HTMLElement>(`[data-row="${cur}"]`)?.scrollIntoView({ block: "nearest" });
   }, [cur]);
 
-  const start = async () => {
-    if (linkFor && (await startFromGithub(linkFor))) onLinked?.();
-  };
-
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (isImeKey(e)) return;
-    if (link) {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        void start();
-      }
-      return;
-    }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (descended) {
@@ -129,16 +113,14 @@ export function RepoPicker({ value, onPick, linkFor, onLinked }: { value: string
 
   // The system's folder chooser (Finder, File Explorer), starting from the folder in the input when it is a full path
   const browse = async () => {
-    const from = query.replace(/\/+$/, "");
+    const start = query.replace(/\/+$/, "");
     const picked = await openDialog({
       directory: true,
       multiple: false,
       title: t("draft.browseTitle"),
-      defaultPath: from.startsWith("/") || /^[A-Za-z]:[\\/]/.test(from) ? from : undefined,
+      defaultPath: start.startsWith("/") || /^[A-Za-z]:[\\/]/.test(start) ? start : undefined,
     }).catch(() => null);
-    if (typeof picked !== "string" || !picked) return;
-    if (linkFor) clearGithubLink(linkFor);
-    onPick(picked);
+    if (typeof picked === "string" && picked) onPick(picked);
   };
   const browseLabel = t(isMac ? "draft.browseMac" : isWindows ? "draft.browseWindows" : "draft.browseLinux");
 
@@ -146,28 +128,26 @@ export function RepoPicker({ value, onPick, linkFor, onLinked }: { value: string
     <div className="flex flex-col gap-1">
       <div className="flex gap-1">
         <input
-          aria-label={t(linkFor ? "draft.repoPathOrLink" : "draft.repoPath")}
+          aria-label={t("draft.repoPath")}
           {...PLAIN_TEXT}
           role="combobox"
-          aria-expanded={!link && rows.length > 0}
+          aria-expanded={rows.length > 0}
           aria-controls="repo-picker-list"
-          aria-activedescendant={!link && rows[cur] ? `repo-row-${cur}` : undefined}
+          aria-activedescendant={rows[cur] ? `repo-row-${cur}` : undefined}
           autoFocus
           spellCheck={false}
-          value={link || query}
-          disabled={!!link && !!github.busy}
+          value={query}
           onChange={(e) => {
-            if (linkFor && isGithubLink(e.target.value)) return setGithubText(linkFor, e.target.value);
-            if (linkFor && link) clearGithubLink(linkFor);
+            if (onLink && isGithubLink(e.target.value)) return onLink(e.target.value);
             setDescended(false);
             setQuery(e.target.value);
           }}
           onFocus={(e) => e.currentTarget.select()}
           onKeyDown={onKeyDown}
-          placeholder={linkFor ? "~/projects/…  https://github.com/…" : "~/projects/…"}
-          className="h-8 min-w-0 grow rounded-md border border-input bg-transparent px-2 font-mono text-xs outline-none focus:border-ring disabled:opacity-60"
+          placeholder="~/projects/…"
+          className="h-8 min-w-0 grow rounded-md border border-input bg-transparent px-2 font-mono text-xs outline-none focus:border-ring"
         />
-        {inTauri && !pc && !(link && github.busy) && (
+        {inTauri && !pc && (
           <button
             type="button"
             aria-label={browseLabel}
@@ -179,14 +159,7 @@ export function RepoPicker({ value, onPick, linkFor, onLinked }: { value: string
           </button>
         )}
       </div>
-      {linkFor && link && <GithubDetails id={linkFor} onStart={() => void start()} />}
-      {linkFor && !link && (!touched || !query) && (
-        <p className="m-0 flex items-start gap-1.5 px-2 py-1 text-xs text-muted-foreground">
-          <GithubLogo className="mt-0.5 size-3 shrink-0" />
-          {t("draft.githubHint")}
-        </p>
-      )}
-      {!link && rows.length > 0 && (
+      {rows.length > 0 && (
         <div ref={listRef} id="repo-picker-list" role="listbox" aria-label={t("draft.repoSuggestions")} className="max-h-64 overflow-y-auto">
           {rows.map((r, i) => {
             const Icon = r.git ? GitBranch : Folder;

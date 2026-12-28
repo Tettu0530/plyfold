@@ -161,30 +161,153 @@ pub fn read_item(link: &Link) -> Result<Option<Item>, WorktreeError> {
         _ => return Ok(None),
     };
     let path = format!("repos/{}/{}/{kind}/{number}", link.owner, link.repo);
+    let json = read_api(&path)?;
+    parse_item(link, &json).map(Some).ok_or_else(unreadable)
+}
+
+fn unreadable() -> WorktreeError {
+    fail(plyfold_i18n::tr!(
+        "GitHub の応答を読めません",
+        "Cannot read GitHub's answer",
+        "无法读取 GitHub 的响应",
+        "No se puede leer la respuesta de GitHub",
+        "Não é possível ler a resposta do GitHub",
+        "Impossible de lire la réponse de GitHub",
+        "GitHub의 응답을 읽을 수 없습니다",
+        "Не удалось прочитать ответ GitHub"
+    ))
+}
+
+/// Read from GitHub's API, as the person when gh is signed in, else what is public
+fn read_api(path: &str) -> Result<String, WorktreeError> {
     let dir = std::env::temp_dir();
-    let by_gh = crate::remote::has_gh().then(|| crate::remote::run_network("gh", &dir, &["api", "--hostname", "github.com", &path]).ok()).flatten();
-    let json = match by_gh {
-        Some(json) => json,
-        None => {
-            let url = format!("https://api.github.com/{path}");
-            crate::remote::run_network(
-                "curl",
-                &dir,
-                &["-fsSL", "--max-time", "20", "--max-filesize", MAX_ITEM, "--proto", "=https", "--proto-redir", "=https", &url],
-            )?
-        }
-    };
-    parse_item(link, &json).map(Some).ok_or_else(|| {
+    let by_gh = crate::remote::has_gh().then(|| crate::remote::run_network("gh", &dir, &["api", "--hostname", "github.com", path]).ok()).flatten();
+    if let Some(json) = by_gh {
+        return Ok(json);
+    }
+    let url = format!("https://api.github.com/{path}");
+    crate::remote::run_network(
+        "curl",
+        &dir,
+        &["-fsSL", "--globoff", "--max-time", "20", "--max-filesize", MAX_ITEM, "--proto", "=https", "--proto-redir", "=https", &url],
+    )
+}
+
+/// A repository in the person's list
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RepoEntry {
+    /// `owner/name`
+    pub name: String,
+    pub private: bool,
+}
+
+/// What a repository's lists hold
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListKind {
+    Issues,
+    Pulls,
+    Branches,
+}
+
+/// An open issue or pull request, or a branch
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Entry {
+    /// None for a branch
+    pub number: Option<u64>,
+    /// The title, or the branch's name
+    pub title: String,
+    /// What it is started from
+    pub link: String,
+}
+
+/// The repositories the person can work in, the last pushed to first (at most 100). Only gh knows who the person is
+pub fn list_repos() -> Result<Vec<RepoEntry>, WorktreeError> {
+    let needs_gh = || {
         fail(plyfold_i18n::tr!(
-            "GitHub の応答を読めません",
-            "Cannot read GitHub's answer",
-            "无法读取 GitHub 的响应",
-            "No se puede leer la respuesta de GitHub",
-            "Não é possível ler a resposta do GitHub",
-            "Impossible de lire la réponse de GitHub",
-            "GitHub의 응답을 읽을 수 없습니다",
-            "Не удалось прочитать ответ GitHub"
+            "リポジトリの一覧には、GitHub CLI（gh）のログインが必要です。ターミナルで gh auth login を実行してください。リンクか「所有者/リポジトリ」の入力なら、ログインなしで使えます",
+            "Listing your repositories needs the GitHub CLI (gh) signed in: run gh auth login in a terminal. A link or owner/repository works without it",
+            "列出仓库需要登录 GitHub CLI（gh）：请在终端运行 gh auth login。输入链接或“所有者/仓库”则无需登录",
+            "Para ver tus repositorios hace falta iniciar sesión en GitHub CLI (gh): ejecuta gh auth login en una terminal. Un enlace o propietario/repositorio funciona sin ello",
+            "Para listar seus repositórios é preciso entrar no GitHub CLI (gh): execute gh auth login em um terminal. Um link ou proprietário/repositório funciona sem isso",
+            "Pour lister vos dépôts, connectez-vous à GitHub CLI (gh) : exécutez gh auth login dans un terminal. Un lien ou propriétaire/dépôt fonctionne sans cela",
+            "저장소 목록을 보려면 GitHub CLI(gh) 로그인이 필요합니다. 터미널에서 gh auth login을 실행하세요. 링크나 소유자/저장소 입력은 로그인 없이 사용할 수 있습니다",
+            "Чтобы увидеть список репозиториев, войдите в GitHub CLI (gh): выполните gh auth login в терминале. Ссылка или владелец/репозиторий работают и без этого"
         ))
+    };
+    if !crate::remote::has_gh() {
+        return Err(needs_gh());
+    }
+    let path = "user/repos?sort=pushed&per_page=100";
+    let json = crate::remote::run_network("gh", &std::env::temp_dir(), &["api", "--hostname", "github.com", path]).map_err(|e| match e {
+        WorktreeError::Git { stderr, .. } if stderr.contains("gh auth login") || stderr.contains("401") => needs_gh(),
+        e => e,
+    })?;
+    parse_repos(&json).ok_or_else(unreadable)
+}
+
+fn parse_repos(json: &str) -> Option<Vec<RepoEntry>> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let entry = |r: &Value| Some(RepoEntry { name: r["full_name"].as_str()?.to_string(), private: r["private"].as_bool().unwrap_or(false) });
+    Some(v.as_array()?.iter().filter_map(entry).collect())
+}
+
+/// `owner/name` of the repository a folder's main remote leads to, when that is on github.com
+pub fn repo_of(dir: &Path) -> Option<String> {
+    let remote = crate::start::main_remote(dir)?;
+    let url = git(dir, &["config", "--get", &format!("remote.{remote}.url")]).ok()?;
+    let link = parse_link(&crate::remote::web_url(&url)?)?;
+    Some(format!("{}/{}", link.owner, link.repo))
+}
+
+/// The open issues or pull requests of the link's repository, the last changed first, or its branches. `query` narrows
+/// them: words, the number of one, or the start of a branch's name
+pub fn list(link: &Link, kind: ListKind, query: &str) -> Result<Vec<Entry>, WorktreeError> {
+    let (query, repo) = (query.trim(), format!("{}/{}", link.owner, link.repo));
+    let what = match kind {
+        ListKind::Branches => {
+            let path = match query {
+                "" => format!("repos/{repo}/branches?per_page=100"),
+                q => format!("repos/{repo}/git/matching-refs/heads/{}", percent_encode(q, true)),
+            };
+            return parse_branches(link, &read_api(&path)?).ok_or_else(unreadable);
+        }
+        ListKind::Issues => "issue",
+        ListKind::Pulls => "pr",
+    };
+    if let Some(number) = query.strip_prefix('#').unwrap_or(query).parse::<u64>().ok().filter(|n| *n > 0) {
+        // The number of the other kind, or of none, is nothing found
+        let one = read_api(&format!("repos/{repo}/issues/{number}")).ok().and_then(|json| serde_json::from_str::<Value>(&json).ok());
+        return Ok(one.iter().filter(|v| v["pull_request"].is_object() == (kind == ListKind::Pulls)).filter_map(|v| entry(link, kind, v)).collect());
+    }
+    let q = percent_encode(&format!("repo:{repo} is:{what} is:open {query}"), false);
+    let json = read_api(&format!("search/issues?per_page=50&sort=updated&q={q}"))?;
+    let v: Value = serde_json::from_str(&json).map_err(|_| unreadable())?;
+    Ok(v["items"].as_array().ok_or_else(unreadable)?.iter().filter_map(|v| entry(link, kind, v)).collect())
+}
+
+fn entry(link: &Link, kind: ListKind, v: &Value) -> Option<Entry> {
+    let number = v["number"].as_u64()?;
+    let page = if kind == ListKind::Pulls { "pull" } else { "issues" };
+    Some(Entry { number: Some(number), title: v["title"].as_str()?.to_string(), link: format!("{}/{page}/{number}", link.page()) })
+}
+
+/// Branches come as `{name}`, and those that match as `{ref: "refs/heads/name"}`
+fn parse_branches(link: &Link, json: &str) -> Option<Vec<Entry>> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let name = |b: &Value| b["name"].as_str().or_else(|| b["ref"].as_str()?.strip_prefix("refs/heads/")).map(str::to_string);
+    let entry = |name: String| Entry { number: None, link: format!("{}/tree/{}", link.page(), percent_encode(&name, true)), title: name };
+    Some(v.as_array()?.iter().filter_map(name).take(100).map(entry).collect())
+}
+
+fn percent_encode(s: &str, keep_slash: bool) -> String {
+    s.bytes().fold(String::new(), |mut out, b| {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') || (keep_slash && b == b'/') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+        out
     })
 }
 
@@ -527,6 +650,34 @@ mod tests {
         ] {
             assert_eq!(parse_link(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn lists_lead_to_links_that_can_be_read() {
+        let l = link(Target::Repo);
+        let odd = "feat/a#b c%d";
+        let branches = parse_branches(&l, &serde_json::json!([{ "name": "main" }, { "ref": format!("refs/heads/{odd}") }, {}]).to_string()).unwrap();
+        assert_eq!(branches.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["main", odd]);
+        assert_eq!(parse_link(&branches[1].link), Some(link(Target::Branch { path: odd.into() })));
+        let v = serde_json::json!({ "number": 7, "title": "T" });
+        assert_eq!(parse_link(&entry(&l, ListKind::Issues, &v).unwrap().link), Some(link(Target::Issue { number: 7 })));
+        assert_eq!(parse_link(&entry(&l, ListKind::Pulls, &v).unwrap().link), Some(link(Target::Pull { number: 7 })));
+        let repos = parse_repos(r#"[{"full_name":"octo/a","private":true},{"full_name":"octo/b"}]"#).unwrap();
+        assert_eq!(repos, [RepoEntry { name: "octo/a".into(), private: true }, RepoEntry { name: "octo/b".into(), private: false }]);
+        assert_eq!(percent_encode("repo:a/b x&q=あ", false), "repo%3Aa%2Fb%20x%26q%3D%E3%81%82");
+    }
+
+    #[test]
+    #[ignore = "reads from GitHub"]
+    fn lists_are_read_from_github() {
+        let l = parse_link("https://github.com/cli/cli").unwrap();
+        for (kind, query) in [(ListKind::Issues, ""), (ListKind::Pulls, ""), (ListKind::Issues, "auth"), (ListKind::Branches, ""), (ListKind::Branches, "tru")]
+        {
+            assert!(!list(&l, kind, query).unwrap().is_empty(), "{kind:?} {query}");
+        }
+        let first = &list(&l, ListKind::Issues, "").unwrap()[0];
+        assert_eq!(&list(&l, ListKind::Issues, &format!("#{}", first.number.unwrap())).unwrap()[0], first);
+        assert!(list(&l, ListKind::Pulls, &first.number.unwrap().to_string()).unwrap().is_empty());
     }
 
     #[test]

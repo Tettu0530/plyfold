@@ -8,7 +8,8 @@ import { askTrust } from "@/state/repoTrust";
 import { useStore } from "@/state/store";
 
 export interface GithubStart {
-  /** The link in the folder picker's box; empty while it holds a folder */
+  open: boolean;
+  /** The link that was picked or pasted; empty while the lists are shown */
   text: string;
   /** What the link points at; null until it is read, or when the text is no such link */
   link: GithubLink | null;
@@ -24,6 +25,7 @@ export interface GithubStart {
 }
 
 const EMPTY: GithubStart = {
+  open: false,
   text: "",
   link: null,
   item: null,
@@ -54,17 +56,32 @@ export function itemPrompt(link: GithubLink, item: GithubItem): string {
 
 export function setGithubText(id: string, text: string) {
   if (of(id).busy) return;
-  patch(id, { ...EMPTY, text, reading: isGithubLink(text) });
+  patch(id, { ...EMPTY, open: of(id).open, text, reading: isGithubLink(text) });
 }
 
-/** Read the link in the box. What arrives after the text changed is dropped */
+export function openGithub(id: string, open: boolean) {
+  // What was left unused is not there the next time; why a clone failed is there to read until the picker closes
+  if (!open) clearGithubLink(id);
+  patch(id, { open });
+}
+
+/** Show what a link points at. One picked from a list starts at once when its repository is here already */
+export async function pickGithub(id: string, text: string, fromList = false) {
+  if (of(id).busy) return;
+  setGithubText(id, text);
+  await readGithubLink(id);
+  const now = of(id);
+  if (fromList && now.text === text && now.link?.existing && !now.itemError) await startFromGithub(id);
+}
+
+/** Read the link. What arrives after the text changed is dropped */
 export async function readGithubLink(id: string) {
   const { text, busy } = of(id);
   if (busy || !isGithubLink(text)) return;
   const current = () => of(id).text === text && !of(id).busy;
   patch(id, { reading: true, error: null });
   try {
-    const link = await api.githubLink(text);
+    const link = await api.githubLink(text, useStore.getState().drafts[id]?.repo || null);
     if (!current()) return;
     const needsItem = link.target.kind === "issue" || link.target.kind === "pull";
     patch(id, { link, reading: needsItem });
@@ -81,10 +98,10 @@ export async function readGithubLink(id: string) {
   }
 }
 
-/** The picker shows a folder again. A clone that is running keeps its link */
+/** Back to the lists. A clone that is running keeps its link */
 export function clearGithubLink(id: string) {
-  const { busy, suggest } = of(id);
-  if (!busy) patch(id, { ...EMPTY, suggest });
+  const { busy, open, suggest } = of(id);
+  if (!busy) patch(id, { ...EMPTY, open, suggest });
 }
 
 /** Clone the repository unless it is here, and set the draft to start from the link. Whether the draft was set */
@@ -117,7 +134,9 @@ export async function startFromGithub(id: string): Promise<boolean> {
       useGithubStarts.setState({ [id]: EMPTY });
       return false;
     }
-    store.updateDraft(id, { repo: path, base, ...(base ? { worktree: true } : {}) });
+    // An issue leaves the start branch that was picked in the same repository
+    const kept = link.target.kind === "issue" && store.drafts[id].repo === path ? (store.drafts[id].base ?? null) : null;
+    store.updateDraft(id, { repo: path, base: base ?? kept, ...(base ? { worktree: true } : {}) });
     if (item) store.insertIntoComposer(id, itemPrompt(link, item));
     useGithubStarts.setState({ [id]: setup ? { ...EMPTY, suggest: { repo: path, command: setup } } : EMPTY });
     return true;

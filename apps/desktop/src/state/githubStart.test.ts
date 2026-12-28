@@ -14,7 +14,18 @@ vi.mock("@/lib/api", async (original) => ({ ...(await original<object>()), api, 
 vi.mock("@/state/repoTrust", () => trust);
 
 import type { GithubLink } from "@/lib/types";
-import { acceptSetup, cancelGithubClone, clearGithubLink, isGithubLink, readGithubLink, setGithubText, startFromGithub, useGithubStarts } from "./githubStart";
+import {
+  acceptSetup,
+  cancelGithubClone,
+  clearGithubLink,
+  isGithubLink,
+  openGithub,
+  pickGithub,
+  readGithubLink,
+  setGithubText,
+  startFromGithub,
+  useGithubStarts,
+} from "./githubStart";
 import { useStore } from "./store";
 
 const LINK: GithubLink = {
@@ -74,6 +85,26 @@ describe("starting from a GitHub link", () => {
     done(LINK.dest);
     expect(await started).toBe(true);
     expect(useGithubStarts.getState().d1.text).toBe("");
+  });
+
+  it("starts at once with one picked from a list, keeping the start branch of the same repository", async () => {
+    api.githubLink.mockResolvedValue({ ...LINK, existing: "/old" });
+    useStore.setState({ drafts: { d1: { ...draft(), base: "origin/dev" } } });
+    openGithub("d1", true);
+    await pickGithub("d1", ITEM.url, true);
+    expect(api.githubLink).toHaveBeenCalledWith(ITEM.url, "/old");
+    expect(api.githubClone).not.toHaveBeenCalled();
+    expect(draft()).toMatchObject({ repo: "/old", base: "origin/dev" });
+    expect(useGithubStarts.getState().d1.open).toBe(false);
+  });
+
+  it("asks before it clones one picked from a list", async () => {
+    openGithub("d1", true);
+    await pickGithub("d1", ITEM.url, true);
+    expect(api.githubClone).not.toHaveBeenCalled();
+    expect(useGithubStarts.getState().d1).toMatchObject({ open: true, text: ITEM.url, link: LINK, reading: false });
+    openGithub("d1", false);
+    expect(useGithubStarts.getState().d1).toMatchObject({ open: false, text: "" });
   });
 
   it("uses the clone that is here, and starts a branch in a worktree", async () => {

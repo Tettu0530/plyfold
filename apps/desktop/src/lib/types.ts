@@ -648,6 +648,21 @@ export interface GithubItem {
   head: string | null;
 }
 
+export type GithubListKind = "issues" | "pulls" | "branches";
+
+export interface GithubRepo {
+  /** owner/name */
+  name: string;
+  private: boolean;
+}
+
+/** An open issue or pull request, or a branch (without a number) */
+export interface GithubEntry {
+  number: number | null;
+  title: string;
+  link: string;
+}
+
 export interface GithubCloneProgress {
   /** The draft that asked for the clone */
   id: string;

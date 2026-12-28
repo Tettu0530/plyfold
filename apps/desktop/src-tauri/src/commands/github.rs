@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use plyfold_worktree::github::{self, Item, Link, Progress};
+use plyfold_worktree::github::{self, Entry, Item, Link, ListKind, Progress, RepoEntry};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter as _, State};
 
@@ -64,15 +64,17 @@ fn parse(link: &str) -> CmdResult<Link> {
     })
 }
 
+/// `folder` is the one the draft is set to: when it is a clone of the link's repository, that one is used
 #[tauri::command]
-pub(crate) async fn github_link(state: State<'_, AppState>, link: String) -> CmdResult<GithubLink> {
+pub(crate) async fn github_link(state: State<'_, AppState>, link: String, folder: Option<String>) -> CmdResult<GithubLink> {
     let link = parse(&link)?;
     let dest = github::destination(&clone_folder(&state.settings.read().unwrap().clone_dir), &link);
     blocking(&state, move |e| {
+        let own = folder.filter(|f| link.is_cloned_at(&dirs::expand(f, &home())));
         let known = e.known_repos()?.into_iter().map(|p| dirs::expand(&p, &home()));
         let existing = known.chain([dest.clone()]).find(|dir| dir.is_dir() && link.is_cloned_at(dir));
         Ok(GithubLink {
-            existing: existing.map(|p| p.to_string_lossy().into_owned()),
+            existing: own.or_else(|| existing.map(|p| p.to_string_lossy().into_owned())),
             dest_label: dirs::shorten(&dest, &home()),
             dest: dest.to_string_lossy().into_owned(),
             link,
@@ -86,6 +88,25 @@ pub(crate) async fn github_link(state: State<'_, AppState>, link: String) -> Cmd
 pub(crate) async fn github_item(link: String) -> CmdResult<Option<Item>> {
     let link = parse(&link)?;
     tauri::async_runtime::spawn_blocking(move || github::read_item(&link)).await.map_err(err)?.map_err(err)
+}
+
+/// The person's repositories, to choose one from
+#[tauri::command]
+pub(crate) async fn github_repos() -> CmdResult<Vec<RepoEntry>> {
+    tauri::async_runtime::spawn_blocking(github::list_repos).await.map_err(err)?.map_err(err)
+}
+
+/// `owner/name` of the repository a folder is a clone of, when it is on GitHub
+#[tauri::command]
+pub(crate) async fn github_repo_of(path: String) -> CmdResult<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || github::repo_of(&dirs::expand(&path, &home()))).await.map_err(err)
+}
+
+/// The issues, pull requests or branches of a repository (`owner/name`)
+#[tauri::command]
+pub(crate) async fn github_list(repo: String, kind: ListKind, query: String) -> CmdResult<Vec<Entry>> {
+    let link = parse(&format!("https://github.com/{repo}"))?;
+    tauri::async_runtime::spawn_blocking(move || github::list(&link, kind, &query)).await.map_err(err)?.map_err(err)
 }
 
 /// Clone the link's repository into the folder for clones. Returns where it is
