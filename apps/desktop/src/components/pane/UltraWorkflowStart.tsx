@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { Check, Play, SlidersHorizontal, SquareTerminal, Users, Workflow, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverList, PopoverTrigger } from "@/components/ui/popover";
 import { useT, type MessageKey } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Attached } from "@/lib/attachments";
@@ -92,14 +92,14 @@ function TaskProfiles({ form, onChange, profiles }: { form: UltraForm; onChange:
           <SetupChevron />
         </button>
       </PopoverTrigger>
-      <PopoverContent inset="compact" align="start" className={cn(SETUP_POPOVER, "flex w-72 flex-col gap-0.5")}>
+      <PopoverContent inset="compact" align="start" className={cn(SETUP_POPOVER, "w-72 gap-0.5")}>
         <span className="px-2 py-1 text-xs text-muted-foreground">{t("subagent.ultraTaskProfiles")}</span>
         <button type="button" role="checkbox" aria-checked={any} onClick={() => onChange({ profiles: [] })} className={cn(row, any && "bg-accent")}>
           <Users className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           <span className="min-w-0 grow truncate">{t("subagent.ultraAllProfiles")}</span>
           <Check className={cn("size-3.5 shrink-0", !any && "invisible")} aria-hidden />
         </button>
-        <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
+        <PopoverList className="flex max-h-64 flex-col gap-0.5">
           {profiles.map((p) => {
             const on = form.profiles.includes(p.name);
             return (
@@ -110,7 +110,7 @@ function TaskProfiles({ form, onChange, profiles }: { form: UltraForm; onChange:
               </button>
             );
           })}
-        </div>
+        </PopoverList>
       </PopoverContent>
     </Popover>
   );
@@ -178,7 +178,7 @@ export function UltraRows({
               <SetupChevron />
             </button>
           </PopoverTrigger>
-          <PopoverContent inset="normal" align="start" className={cn(SETUP_POPOVER, "flex w-64 flex-col gap-3")}>
+          <PopoverContent inset="normal" align="start" className={cn(SETUP_POPOVER, "w-64 gap-3")}>
             <NumberField
               label={t("subagent.ultraMaxSessions", { max: MAX_SESSIONS })}
               value={form.maxSessions}

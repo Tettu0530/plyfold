@@ -9,6 +9,7 @@ import { api, inTauri } from "@/lib/api";
 import { PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import type { GithubEntry, GithubLink, GithubListKind, GithubRepo } from "@/lib/types";
+import { PopoverList } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import {
   acceptSetup,
@@ -78,7 +79,7 @@ function SearchList({
   };
   return (
     <>
-      <label className="flex h-8 items-center gap-2 rounded-md border border-input px-2 focus-within:border-ring">
+      <label className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-input px-2 focus-within:border-ring">
         <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <input
           autoFocus
@@ -111,7 +112,7 @@ function SearchList({
       </label>
       {error && <p className="m-0 px-1 py-1 whitespace-pre-wrap text-muted-foreground">{error}</p>}
       {!error && rows.length === 0 && <p className="m-0 px-1 py-1 text-muted-foreground">{t(loading ? "draft.sourceLoading" : "draft.sourceEmpty")}</p>}
-      <div ref={listRef} id="github-list" role="listbox" aria-label={placeholder} className={cn("max-h-72 overflow-y-auto", rows.length === 0 && "hidden")}>
+      <PopoverList ref={listRef} id="github-list" role="listbox" aria-label={placeholder} className={cn("max-h-72", rows.length === 0 && "hidden")}>
         {rows.map((r, i) => (
           <button
             key={r.key}
@@ -130,7 +131,7 @@ function SearchList({
             {r.locked && <Lock className="ml-auto size-3 shrink-0 text-muted-foreground" aria-label={t("draft.githubPrivate")} />}
           </button>
         ))}
-      </div>
+      </PopoverList>
     </>
   );
 }
@@ -230,7 +231,7 @@ function RepoContents({ repo, current, pick, onBack }: { repo: string; current: 
           </button>
         )}
       </Header>
-      <div role="radiogroup" aria-label={repo} className="flex flex-wrap gap-1">
+      <div role="radiogroup" aria-label={repo} className="flex shrink-0 flex-wrap gap-1">
         {KINDS.map((k) => (
           <button
             key={k.kind}
@@ -270,7 +271,7 @@ function RepoContents({ repo, current, pick, onBack }: { repo: string; current: 
 
 function Header({ label, back, onBack, children }: { label: string; back: string; onBack?: () => void; children?: React.ReactNode }) {
   return (
-    <div className="flex min-h-7 min-w-0 items-center gap-1">
+    <div className="flex min-h-7 min-w-0 shrink-0 items-center gap-1">
       {onBack && (
         <button
           type="button"
@@ -396,7 +397,7 @@ export function GithubPanel({ id, folder, onDone }: { id: string; folder: string
   }, [folder]);
   const pick: Pick = (link, fromList) => void pickGithub(id, link, fromList).then((set) => set && onDone());
   return (
-    <div className="flex flex-col gap-1.5 text-xs">
+    <div className="flex min-h-0 flex-col gap-1.5 text-xs">
       {text ? (
         <LinkDetails id={id} onStart={() => void startFromGithub(id).then((set) => set && onDone())} />
       ) : current === undefined ? (

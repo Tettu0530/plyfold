@@ -8,6 +8,7 @@ import { PLAIN_TEXT } from "@/lib/fields";
 import { chosenBase, filterBranches } from "@/lib/startBranchParts";
 import type { StartBranches } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { PopoverList } from "@/components/ui/popover";
 
 export function StartBranchPicker({
   id,
@@ -33,15 +34,15 @@ export function StartBranchPicker({
       ] as const)
     : [];
   return (
-    <div className="flex flex-col gap-1.5 border-t border-border px-1 pt-2 pb-1">
-      <span id={`${id}-start-branch`} className="px-1 text-xs text-muted-foreground">
+    <div className="flex min-h-0 flex-col gap-1.5 border-t border-border px-1 pt-2 pb-1">
+      <span id={`${id}-start-branch`} className="shrink-0 px-1 text-xs text-muted-foreground">
         {t("draft.startBranch")}
       </span>
       {!shown ? (
         <p className="px-1 text-xs text-muted-foreground">{t("draft.startBranchLoading")}</p>
       ) : (
         <>
-          <label className="flex h-7 items-center gap-2 rounded-md border px-2 focus-within:outline focus-within:outline-ring">
+          <label className="flex h-7 shrink-0 items-center gap-2 rounded-md border px-2 focus-within:outline focus-within:outline-ring">
             <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <input
               value={query}
@@ -52,7 +53,7 @@ export function StartBranchPicker({
               className="min-w-0 grow bg-transparent text-xs outline-none placeholder:text-muted-foreground"
             />
           </label>
-          <div role="radiogroup" aria-labelledby={`${id}-start-branch`} className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
+          <PopoverList role="radiogroup" aria-labelledby={`${id}-start-branch`} className="flex max-h-48 flex-col gap-0.5">
             {groups.map(
               ([key, label, names]) =>
                 names.length > 0 && (
@@ -85,7 +86,7 @@ export function StartBranchPicker({
                 ),
             )}
             {shown.local.length + shown.remote.length === 0 && <p className="px-1 py-1 text-xs text-muted-foreground">{t("draft.startBranchNone")}</p>}
-          </div>
+          </PopoverList>
         </>
       )}
     </div>

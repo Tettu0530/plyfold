@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { isGithubLink } from "@/state/githubStart";
 import { useStore, isListedRecord } from "@/state/store";
 import { GithubLogo } from "../icons";
+import { PopoverList } from "../ui/popover";
 import { Keys } from "../Keys";
 import { isImeKey } from "@/lib/keys";
 import { useT } from "@/i18n";
@@ -127,8 +128,8 @@ export function RepoPicker({ value, onPick, onGithub }: { value: string; onPick:
   const browseLabel = t(isMac ? "draft.browseMac" : isWindows ? "draft.browseWindows" : "draft.browseLinux");
 
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex gap-1">
+    <div className="flex min-h-0 flex-col gap-1">
+      <div className="flex shrink-0 gap-1">
         <input
           aria-label={t("draft.repoPath")}
           {...PLAIN_TEXT}
@@ -173,7 +174,7 @@ export function RepoPicker({ value, onPick, onGithub }: { value: string; onPick:
         )}
       </div>
       {rows.length > 0 && (
-        <div ref={listRef} id="repo-picker-list" role="listbox" aria-label={t("draft.repoSuggestions")} className="max-h-64 overflow-y-auto">
+        <PopoverList ref={listRef} id="repo-picker-list" role="listbox" aria-label={t("draft.repoSuggestions")} className="max-h-64">
           {rows.map((r, i) => {
             const Icon = r.git ? GitBranch : Folder;
             const head = (i === 0 && r.recent) || (!r.recent && (i === 0 || rows[i - 1].recent));
@@ -203,7 +204,7 @@ export function RepoPicker({ value, onPick, onGithub }: { value: string; onPick:
               </div>
             );
           })}
-        </div>
+        </PopoverList>
       )}
     </div>
   );

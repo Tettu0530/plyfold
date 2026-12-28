@@ -17,6 +17,7 @@ function PopoverContent({
   align = "center",
   sideOffset = 4,
   inset = "spacious",
+  collisionPadding = 8,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content> & { inset?: keyof typeof INSETS }) {
   return (
@@ -25,6 +26,7 @@ function PopoverContent({
         data-slot="popover-content"
         align={align}
         sideOffset={sideOffset}
+        collisionPadding={collisionPadding}
         className={cn(
           "z-50 w-72 origin-(--radix-popover-content-transform-origin) border bg-popover text-popover-foreground shadow-md outline-hidden",
           INSETS[inset],
@@ -34,6 +36,20 @@ function PopoverContent({
       />
     </PopoverPrimitive.Portal>
   );
+}
+
+/**
+ * A popover that holds more than one thing: never taller than the room it has, and only its `PopoverList` scrolls. Where
+ * less than 16rem is left it does not shrink further but opens on the other side, which then has more
+ */
+const POPOVER_FIT = "flex max-h-[max(16rem,var(--radix-popover-content-available-height))] flex-col overflow-y-auto";
+
+/**
+ * The part of a popover that scrolls. It gives up height first, so the heading, the search field and the buttons around
+ * it stay where they are. Everything between it and the popover needs `min-h-0`, and what must not shrink `shrink-0`
+ */
+function PopoverList({ className, ...props }: React.ComponentProps<"div">) {
+  return <div data-slot="popover-list" className={cn("min-h-0 overflow-y-auto overscroll-contain", className)} {...props} />;
 }
 
 function PopoverAnchor({ ...props }: React.ComponentProps<typeof PopoverPrimitive.Anchor>) {
@@ -52,4 +68,4 @@ function PopoverDescription({ className, ...props }: React.ComponentProps<"p">) 
   return <p data-slot="popover-description" className={cn("text-muted-foreground", className)} {...props} />;
 }
 
-export { Popover, PopoverTrigger, PopoverContent, PopoverAnchor, PopoverHeader, PopoverTitle, PopoverDescription };
+export { POPOVER_FIT, Popover, PopoverTrigger, PopoverContent, PopoverList, PopoverAnchor, PopoverHeader, PopoverTitle, PopoverDescription };

@@ -5,7 +5,7 @@ import { CircleX, Columns2, Inbox as InboxIcon, MessageCircleQuestionMark, Netwo
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { POPOVER_FIT, Popover, PopoverContent, PopoverList, PopoverTrigger } from "@/components/ui/popover";
 import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { age } from "@/lib/format";
@@ -98,7 +98,7 @@ export function Inbox({ bar = false }: { bar?: boolean }) {
         inset="compact"
         align="end"
         sideOffset={6}
-        className="z-[58] flex max-h-[28rem] w-96 flex-col gap-1 overflow-y-auto"
+        className={cn(POPOVER_FIT, "z-[58] max-h-[min(28rem,var(--radix-popover-content-available-height))] w-96 gap-1")}
         onOpenAutoFocus={(e) => {
           const first = (e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>(ROW);
           if (first) {
@@ -108,9 +108,11 @@ export function Inbox({ bar = false }: { bar?: boolean }) {
         }}
         onKeyDown={moveFocus}
       >
-        <div className="px-2 pt-1 pb-0.5 text-xs font-medium text-muted-foreground">{t("notifications.inboxTitle")}</div>
+        <div className="shrink-0 px-2 pt-1 pb-0.5 text-xs font-medium text-muted-foreground">{t("notifications.inboxTitle")}</div>
         {count === 0 && <p className="px-2 pb-2 text-xs text-muted-foreground">{t("notifications.inboxEmpty")}</p>}
-        <InboxList items={items} />
+        <PopoverList className="flex flex-col gap-1">
+          <InboxList items={items} />
+        </PopoverList>
       </PopoverContent>
     </Popover>
   );

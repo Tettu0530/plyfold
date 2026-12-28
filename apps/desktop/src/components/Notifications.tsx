@@ -2,7 +2,7 @@ import { Bell, Check, type LucideIcon, Monitor, Smartphone } from "lucide-react"
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { POPOVER_FIT, Popover, PopoverContent, PopoverList, PopoverTrigger } from "@/components/ui/popover";
 import { useT, type MessageKey } from "@/i18n";
 import { age } from "@/lib/format";
 import type { SessionStatus, WaitingDevice } from "@/lib/types";
@@ -155,8 +155,13 @@ export function Notifications({ bar = false }: { bar?: boolean }) {
           )}
         </button>
       </PopoverTrigger>
-      <PopoverContent inset="compact" align="end" sideOffset={6} className={cn("z-[58] flex max-h-96 w-80 flex-col gap-0.5 overflow-y-auto")}>
-        <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
+      <PopoverContent
+        inset="compact"
+        align="end"
+        sideOffset={6}
+        className={cn(POPOVER_FIT, "z-[58] max-h-[min(24rem,var(--radix-popover-content-available-height))] w-80 gap-0.5")}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
           <span>{t("notifications.title")}</span>
           {unreadItems.length + outcomes.length > 0 && (
             <button
@@ -171,74 +176,76 @@ export function Notifications({ bar = false }: { bar?: boolean }) {
             </button>
           )}
         </div>
-        {waiting.map((d) => (
-          <DeviceRequest key={d.id} device={d} />
-        ))}
-        {outcomes.map((o) => (
-          <div key={o.id} className="flex items-start rounded-md">
-            <div className="flex min-w-0 grow items-start gap-2.5 px-2 py-1.5">
-              <Monitor className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="min-w-0 grow">{t(o.linked ? "remote.pcDone" : "remote.pcRefusedThere", { name: o.name })}</span>
-              <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{age(o.at)}</span>
-            </div>
-            <button
-              type="button"
-              aria-label={t("notifications.markRead")}
-              title={t("notifications.markRead")}
-              className="m-0.5 flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground"
-              onClick={() => linkOutcomeSeen(o.id)}
-            >
-              <Check className="size-3.5" aria-hidden />
-            </button>
-          </div>
-        ))}
-        {items.length + devices === 0 && <p className="px-2 pb-2 text-xs text-muted-foreground">{t("notifications.empty")}</p>}
-        {items.map((i) => {
-          const Icon = i.background?.Icon;
-          return (
-            <div
-              key={JSON.stringify([i.target.kind, i.id, i.background?.id, i.at])}
-              className="flex items-start rounded-md hover:bg-accent focus-within:bg-accent"
-            >
+        <PopoverList className="flex flex-col gap-0.5">
+          {waiting.map((d) => (
+            <DeviceRequest key={d.id} device={d} />
+          ))}
+          {outcomes.map((o) => (
+            <div key={o.id} className="flex items-start rounded-md">
+              <div className="flex min-w-0 grow items-start gap-2.5 px-2 py-1.5">
+                <Monitor className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 grow">{t(o.linked ? "remote.pcDone" : "remote.pcRefusedThere", { name: o.name })}</span>
+                <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{age(o.at)}</span>
+              </div>
               <button
                 type="button"
-                onClick={() => {
-                  if (!i.read) markNotificationsRead([i.target]);
-                  setOpen(false);
-                  void useStore.getState().switchToSession(i.id);
-                }}
-                className="flex min-w-0 grow items-start gap-2.5 rounded-md px-2 py-1.5 text-left"
+                aria-label={t("notifications.markRead")}
+                title={t("notifications.markRead")}
+                className="m-0.5 flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground"
+                onClick={() => linkOutcomeSeen(o.id)}
               >
-                {Icon ? (
-                  <Icon className={cn("mt-0.5 size-3.5 shrink-0", i.color)} aria-hidden />
-                ) : (
-                  <StatusIcon status={i.status} asking={i.asking} className="mt-0.5 size-3.5 shrink-0" />
-                )}
-                <span className="flex min-w-0 grow flex-col gap-0.5">
-                  <span className="truncate">{i.title}</span>
-                  <span className={cn("text-xs", i.color)}>{i.reason}</span>
-                  {i.background && (
-                    <span className="line-clamp-2 text-xs text-muted-foreground" title={i.background.detail}>
-                      {i.background.detail}
-                    </span>
-                  )}
-                </span>
-                <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{age(i.at)}</span>
+                <Check className="size-3.5" aria-hidden />
               </button>
-              {!i.read && (
+            </div>
+          ))}
+          {items.length + devices === 0 && <p className="px-2 pb-2 text-xs text-muted-foreground">{t("notifications.empty")}</p>}
+          {items.map((i) => {
+            const Icon = i.background?.Icon;
+            return (
+              <div
+                key={JSON.stringify([i.target.kind, i.id, i.background?.id, i.at])}
+                className="flex items-start rounded-md hover:bg-accent focus-within:bg-accent"
+              >
                 <button
                   type="button"
-                  aria-label={t("notifications.markRead")}
-                  title={t("notifications.markRead")}
-                  className="m-0.5 flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground"
-                  onClick={() => markNotificationsRead([i.target])}
+                  onClick={() => {
+                    if (!i.read) markNotificationsRead([i.target]);
+                    setOpen(false);
+                    void useStore.getState().switchToSession(i.id);
+                  }}
+                  className="flex min-w-0 grow items-start gap-2.5 rounded-md px-2 py-1.5 text-left"
                 >
-                  <Check className="size-3.5" aria-hidden />
+                  {Icon ? (
+                    <Icon className={cn("mt-0.5 size-3.5 shrink-0", i.color)} aria-hidden />
+                  ) : (
+                    <StatusIcon status={i.status} asking={i.asking} className="mt-0.5 size-3.5 shrink-0" />
+                  )}
+                  <span className="flex min-w-0 grow flex-col gap-0.5">
+                    <span className="truncate">{i.title}</span>
+                    <span className={cn("text-xs", i.color)}>{i.reason}</span>
+                    {i.background && (
+                      <span className="line-clamp-2 text-xs text-muted-foreground" title={i.background.detail}>
+                        {i.background.detail}
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 font-mono text-xs text-muted-foreground tabular">{age(i.at)}</span>
                 </button>
-              )}
-            </div>
-          );
-        })}
+                {!i.read && (
+                  <button
+                    type="button"
+                    aria-label={t("notifications.markRead")}
+                    title={t("notifications.markRead")}
+                    className="m-0.5 flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground"
+                    onClick={() => markNotificationsRead([i.target])}
+                  >
+                    <Check className="size-3.5" aria-hidden />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </PopoverList>
       </PopoverContent>
     </Popover>
   );

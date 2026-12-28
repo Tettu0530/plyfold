@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { POPOVER_FIT, Popover, PopoverContent, PopoverList, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useT, type MessageKey } from "@/i18n";
 import { plainOf } from "@/lib/computerMark";
@@ -38,7 +38,7 @@ import { StartBranchPicker } from "./StartBranchPicker";
 /** What a row's value looks like: a plain button, its menu behind it */
 export const SETUP_BUTTON =
   "relative flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-xs hover:bg-accent disabled:opacity-40 data-[state=open]:bg-accent";
-export const SETUP_POPOVER = "z-[58] max-h-(--radix-popover-content-available-height) overflow-y-auto";
+export const SETUP_POPOVER = cn("z-[58]", POPOVER_FIT);
 
 export function SetupChevron() {
   return <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />;
@@ -281,14 +281,14 @@ export function ProfilePicker({
       <PopoverContent
         inset="compact"
         align="start"
-        className={cn(SETUP_POPOVER, "flex w-[min(30rem,calc(100vw-2rem))] flex-col gap-1")}
+        className={cn(SETUP_POPOVER, "w-[min(30rem,calc(100vw-2rem))] gap-1")}
         onCloseAutoFocus={(e) => {
           if (!settled.current || !onPicked) return;
           e.preventDefault();
           onPicked();
         }}
       >
-        <div className="flex items-center justify-between px-2.5 pt-1 text-xs text-muted-foreground">
+        <div className="flex shrink-0 items-center justify-between px-2.5 pt-1 text-xs text-muted-foreground">
           <span>{picks ? t("draft.compareProfiles", { count: picks.length, max: COMPARE_MAX }) : t("draft.profiles")}</span>
           <span>{t("draft.last30Days")}</span>
         </div>
@@ -320,12 +320,12 @@ export function ProfilePicker({
             />
           </label>
         )}
-        <div
+        <PopoverList
           ref={listRef}
           role={picks ? "group" : "radiogroup"}
           aria-label={label}
           onKeyDown={onArrow}
-          className="@container flex max-h-80 min-h-0 flex-col gap-0.5 overflow-y-auto text-sm"
+          className="@container flex max-h-80 flex-col gap-0.5 text-sm"
         >
           {shown.map((p) => (
             <ProfileRow
@@ -339,7 +339,7 @@ export function ProfilePicker({
           ))}
           {profiles.length === 0 && <p className="px-2.5 py-2 text-xs text-muted-foreground">{t("draft.noProfiles")}</p>}
           {profiles.length > 0 && shown.length === 0 && <p className="px-2.5 py-2 text-xs text-muted-foreground">{t("draft.noMatches")}</p>}
-        </div>
+        </PopoverList>
       </PopoverContent>
     </Popover>
   );
@@ -402,7 +402,7 @@ export function PlacePicker({
           <SetupChevron />
         </button>
       </PopoverTrigger>
-      <PopoverContent inset="compact" align="start" className={cn(SETUP_POPOVER, "flex w-[min(30rem,calc(100vw-2rem))] flex-col gap-1.5")}>
+      <PopoverContent inset="compact" align="start" className={cn(SETUP_POPOVER, "w-[min(30rem,calc(100vw-2rem))] gap-1.5")}>
         {!isGit && (
           <div className="flex flex-col gap-2 px-1 py-1">
             <p className="m-0 text-xs text-muted-foreground">{t("draft.notGit")}</p>
@@ -411,7 +411,7 @@ export function PlacePicker({
         )}
         {isGit && compare && <p className="m-0 px-1 py-1 text-xs text-muted-foreground">{t("draft.compareWorktree")}</p>}
         {isGit && !compare && (
-          <div role="radiogroup" aria-label={t("draft.workspaceMode")} className="flex flex-col gap-0.5">
+          <div role="radiogroup" aria-label={t("draft.workspaceMode")} className="flex shrink-0 flex-col gap-0.5">
             {(
               [
                 { value: true, icon: GitBranch, label: t("draft.worktree"), detail: t("draft.worktreeDetail") },

@@ -3,7 +3,7 @@
 import { ListTodo, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { POPOVER_FIT, Popover, PopoverContent, PopoverList, PopoverTrigger } from "@/components/ui/popover";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
 import type { PluginInfo, SourceItem } from "@/lib/types";
@@ -96,9 +96,9 @@ export function SourcePicker({ repo, disabled, onPick }: { repo: string; disable
           {t("draft.fromSource")}
         </button>
       </PopoverTrigger>
-      <PopoverContent inset="compact" side="top" align="start" sideOffset={6} className="z-[58] flex w-96 flex-col gap-1">
+      <PopoverContent inset="compact" side="top" align="start" sideOffset={6} className={cn(POPOVER_FIT, "z-[58] w-96 gap-1")}>
         {sources.length > 1 && (
-          <div role="radiogroup" aria-label={t("draft.sourceList")} className="flex flex-wrap gap-1 px-1 pt-1">
+          <div role="radiogroup" aria-label={t("draft.sourceList")} className="flex shrink-0 flex-wrap gap-1 px-1 pt-1">
             {sources.map((s) => {
               const on = s.key === source?.key;
               return (
@@ -119,7 +119,7 @@ export function SourcePicker({ repo, disabled, onPick }: { repo: string; disable
             })}
           </div>
         )}
-        <label className="mx-1 flex h-7 items-center gap-1.5 rounded-md border border-input px-2">
+        <label className="mx-1 flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-input px-2">
           <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           <input
             autoFocus
@@ -133,7 +133,7 @@ export function SourcePicker({ repo, disabled, onPick }: { repo: string; disable
         {loading && <p className="px-2 py-1 text-xs text-muted-foreground">{t("draft.sourceLoading")}</p>}
         {error && <p className="px-2 py-1 text-xs whitespace-pre-wrap text-error">{t("draft.sourceError", { error })}</p>}
         {!loading && !error && items.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{t("draft.sourceEmpty")}</p>}
-        <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto">
+        <PopoverList className="flex max-h-72 flex-col gap-0.5">
           {items.map((item) => (
             <button
               key={item.id}
@@ -143,13 +143,13 @@ export function SourcePicker({ repo, disabled, onPick }: { repo: string; disable
                 setOpen(false);
                 onPick(sourcePrompt(item));
               }}
-              className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
+              className="flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
             >
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{item.id}</span>
               <span className="min-w-0 truncate">{item.title}</span>
             </button>
           ))}
-        </div>
+        </PopoverList>
       </PopoverContent>
     </Popover>
   );
