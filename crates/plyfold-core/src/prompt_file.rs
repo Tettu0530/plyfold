@@ -221,7 +221,7 @@ fn put_file_into(dir: &Path, place: &Place, source: &Path, name: &str) -> io::Re
 
 /// Put a copy of `source` where the session can read it, as `name` (one plain component), and out of git as a long
 /// prompt is; its absolute path. A copy that is there already is kept if it is the same, else replaced. Blocking
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn put_file(place: &Place, source: &Path, name: &str) -> io::Result<PathBuf> {
     let dir = prepare_files_dir(place)?;
     put_file_into(&dir, place, source, name)
