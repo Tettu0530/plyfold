@@ -22,8 +22,10 @@ import {
   isPreview,
   isSubagent,
   isTerminal,
+  isUltra,
   subagentTargetOf,
   terminalSessionOf,
+  ultraTargetOf,
 } from "./paneIds";
 import { setTabs, tabsAt, type PaneTabs } from "./paneTabs";
 
@@ -50,8 +52,8 @@ export const SESSION_LAYOUTS_KEY = "plyfold.sessionLayouts";
 /** Companion tabs: they belong to a session's working view rather than standing on their own */
 export const isCompanion = (id: string) => isGit(id) || isFiles(id) || isDiff(id) || isTerminal(id) || isPreview(id) || isFile(id) || isSubagent(id);
 
-/** A tab that shows a session itself (not a draft, companion, comparison or artifact) */
-export const isSessionTab = (id: string): boolean => !isDraft(id) && !isCompanion(id) && !isCompare(id) && !isArtifact(id);
+/** A tab that shows a session itself (not a draft, companion, comparison, artifact or Ultra Workflow) */
+export const isSessionTab = (id: string): boolean => !isDraft(id) && !isCompanion(id) && !isCompare(id) && !isArtifact(id) && !isUltra(id);
 
 /**
  * The session a tab belongs to: a session tab is its own; a Git, Files, diff or terminal tab names its session; a
@@ -66,6 +68,7 @@ export function tabOwner(id: string, previews: Record<string, { anchor: string }
     return s === HOME_TERMINAL ? null : s;
   }
   if (isSubagent(id)) return subagentTargetOf(id)?.parentId ?? null;
+  if (isUltra(id)) return ultraTargetOf(id)?.sessionId ?? null;
   if (isPreview(id)) {
     // Anchors look like "<session id>" or "<session id>:<what opened it>"
     const anchor = previews[id]?.anchor ?? "";

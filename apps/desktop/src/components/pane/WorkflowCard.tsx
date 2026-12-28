@@ -15,6 +15,7 @@ import {
   PanelRight,
   RotateCcw,
   Square,
+  Workflow,
   Wrench,
 } from "lucide-react";
 
@@ -29,7 +30,6 @@ import type { ToolCall } from "@/state/transcript";
 import { agentName, ProviderLogo, Spinner, StatusIcon } from "../icons";
 import { TOOL_ICONS } from "./ToolCalls";
 import { AuditList, GovernanceLimits, StateList } from "./WorkflowGovernance";
-import { OrchestratorProfile, UltraPlan } from "./WorkflowPlan";
 import {
   AccessPicker,
   Code,
@@ -38,7 +38,6 @@ import {
   Fold,
   type Group,
   StatusMark,
-  UltraGoal,
   WORKFLOW_SENDER,
   agentDone,
   phaseGroups,
@@ -46,14 +45,15 @@ import {
   workflowOutcome,
 } from "./workflowParts";
 
-/** Show a workflow in the session's side panel */
+/** Show a workflow: in the session's side panel, or an Ultra Workflow in its own tab */
 export function openWorkflowPanel(sessionId: string, workflowId: string) {
+  if (useStore.getState().workflows[workflowId]?.ultra) return useStore.getState().openUltra(sessionId, workflowId);
   useStore.getState().openSidePanel(sessionId, { tab: "workflow", workflowId, sessionId: null });
 }
 
 /** Tool use of the workflow's sessions: read now, again every few seconds while it runs and can be seen (new sessions
  * show up at the next read) */
-function useActivity(id: string, running: boolean, any: boolean): Record<string, ToolActivity> {
+export function useActivity(id: string, running: boolean, any: boolean): Record<string, ToolActivity> {
   const [activity, setActivity] = useState<Record<string, ToolActivity>>({});
   const visible = useVisible();
   useEffect(() => {
@@ -152,7 +152,7 @@ function useAgentLine(agent: WorkflowAgent) {
   return { agent: agentKind, profile, model: model ?? agent.model, effort: effort ?? agent.effort, record };
 }
 
-const AgentRow = memo(
+export const AgentRow = memo(
   function AgentRow({ agent, onOpen, activity }: { agent: WorkflowAgent; onOpen: (session: string) => void; activity?: ToolActivity }) {
     const t = useT();
     const [open, setOpen] = useState(false);
@@ -345,8 +345,10 @@ export function WorkflowCard({
   const activity = useActivity(workflow.id, running, full && workflow.agents.length > 0);
   const firstStart = Math.min(...workflow.agents.map((a) => a.started_at ?? Infinity));
   const since = Number.isFinite(firstStart) ? firstStart : null;
-  const done = workflow.agents.filter((a) => agentDone(a)).length;
   const ultra = workflow.ultra ?? null;
+  // An Ultra Workflow counts the tasks of its plan, a script the sessions it started
+  const total = ultra ? ultra.tasks.length : workflow.agents.length;
+  const done = ultra ? ultra.tasks.filter((x) => x.status === "done" || x.status === "skipped").length : workflow.agents.filter((a) => agentDone(a)).length;
 
   return (
     <div className="overflow-hidden rounded-[10px] border bg-card text-xs">
@@ -386,11 +388,9 @@ export function WorkflowCard({
 
       {pending && full && (
         <div className="flex flex-col gap-2 border-t px-2.5 py-2">
-          <p className="m-0 text-muted-foreground">{t(ultra ? "subagent.wfUltraAsk" : "subagent.wfAsk")}</p>
-          {ultra && <UltraGoal goal={ultra.goal} />}
+          <p className="m-0 text-muted-foreground">{t("subagent.wfAsk")}</p>
           <span className="flex flex-wrap gap-x-3 font-mono text-muted-foreground tabular">
             <span>{t("subagent.wfConcurrency", { count: workflow.concurrency })}</span>
-            {ultra && <OrchestratorProfile ultra={ultra} />}
           </span>
           <GovernanceLimits workflow={workflow} />
           <CommandList workflow={workflow} />
@@ -420,26 +420,26 @@ export function WorkflowCard({
           </div>
         </div>
       )}
-      {pending && full && !ultra && (
+      {pending && full && (
         <Fold label={t("subagent.wfScript")} defaultOpen>
           {() => <Code text={script || "—"} />}
         </Fold>
       )}
-      {pending && full && !ultra && workflow.inputs != null && (
+      {pending && full && workflow.inputs != null && (
         <Fold label={t("subagent.wfInputs")}>{() => <Code text={JSON.stringify(workflow.inputs, null, 2)} />}</Fold>
       )}
 
-      {!pending && !full && workflow.agents.length > 0 && (
+      {!pending && !full && total > 0 && (
         <div className="flex min-w-0 flex-col gap-1.5 border-t px-2.5 py-2">
           <span
             role="progressbar"
             aria-label={t("subagent.wfProgress")}
             aria-valuenow={done}
             aria-valuemin={0}
-            aria-valuemax={workflow.agents.length}
+            aria-valuemax={total}
             className="block h-1 overflow-hidden rounded-sm bg-muted"
           >
-            <span className="block h-full bg-foreground" style={{ width: `${Math.round((done / workflow.agents.length) * 100)}%` }} />
+            <span className="block h-full bg-foreground" style={{ width: `${Math.round((done / total) * 100)}%` }} />
           </span>
           <span className="flex min-w-0 items-center gap-3 text-muted-foreground">
             {running && workflow.phase && (
@@ -448,11 +448,11 @@ export function WorkflowCard({
                 <span className="truncate text-foreground">{workflow.phase}</span>
               </span>
             )}
-            <span className="ml-auto shrink-0 font-mono tabular">{t("subagent.wfSessionsDone", { done, count: workflow.agents.length })}</span>
+            <span className="ml-auto shrink-0 font-mono tabular">{t(ultra ? "subagent.wfAgentsDone" : "subagent.wfSessionsDone", { done, count: total })}</span>
           </span>
         </div>
       )}
-      {!pending && !full && (
+      {(!pending || ultra) && !full && (
         <div className="flex min-w-0 items-center gap-2 border-t px-2.5 py-1.5">
           <span className="grow" />
           <button
@@ -460,30 +460,14 @@ export function WorkflowCard({
             onClick={() => openWorkflowPanel(parentId, workflow.id)}
             className="flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-foreground hover:bg-accent"
           >
-            <PanelRight className="size-3.5" aria-hidden />
-            {t("subagent.wfShowDetails")}
+            {ultra ? <Workflow className="size-3.5" aria-hidden /> : <PanelRight className="size-3.5" aria-hidden />}
+            {t(ultra ? "subagent.ultraOpen" : "subagent.wfShowDetails")}
           </button>
         </div>
       )}
 
-      {/* An Ultra Workflow: the orchestrator and the plan take the place of phases; every session it started, a
-          task's earlier runs included, stays one fold away */}
-      {!pending && full && ultra && workflow.status !== "denied" && <UltraPlan workflow={workflow} onOpen={onOpenAgent} />}
-      {!pending && full && ultra && <Fold label={t("subagent.wfGoal")}>{() => <UltraGoal goal={ultra.goal} />}</Fold>}
-      {!pending && full && ultra && workflow.agents.length > 0 && (
-        <Fold label={t("subagent.wfSessions", { count: workflow.agents.length })}>
-          {() => (
-            <ul className="m-0 flex list-none flex-col p-0">
-              {workflow.agents.map((agent) => (
-                <AgentRow key={agent.session} agent={agent} onOpen={onOpenAgent ?? NO_OPEN} activity={activity[agent.session]} />
-              ))}
-            </ul>
-          )}
-        </Fold>
-      )}
       {!pending &&
         full &&
-        !ultra &&
         phaseGroups(workflow).map((group, i) => (
           <PhaseGroup
             key={`${i}-${group.name ?? ""}`}
@@ -606,8 +590,8 @@ export function WorkflowDone({ sessionId, peer, text, at }: { sessionId?: string
               onClick={() => openWorkflowPanel(sessionId, id)}
               className="flex h-6 w-fit items-center gap-1 rounded-md px-2 text-xs text-foreground hover:bg-accent"
             >
-              <PanelRight className="size-3.5" aria-hidden />
-              {t("subagent.wfShowDetails")}
+              {workflow?.ultra ? <Workflow className="size-3.5" aria-hidden /> : <PanelRight className="size-3.5" aria-hidden />}
+              {t(workflow?.ultra ? "subagent.ultraOpen" : "subagent.wfShowDetails")}
             </button>
           )}
         </div>

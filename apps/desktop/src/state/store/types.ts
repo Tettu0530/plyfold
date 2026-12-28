@@ -300,7 +300,7 @@ export interface State extends PaneTabs {
   /** Start a draft as a real session (swapped in place in the same pane) */
   /** Start the draft's session (with a first prompt, if any); the new session's id, or null when it did not start */
   startDraft: (id: string, prompt: string, attachments?: Attached[], recipients?: SessionRecipient[], title?: string) => Promise<string | null>;
-  /** Start the draft's session without a prompt and ask it for an Ultra Workflow (the approval card follows) */
+  /** Start the draft's session without a prompt and ask it for an Ultra Workflow, whose tab takes the draft's place */
   startUltraDraft: (id: string, request: UltraRequest) => Promise<void>;
   closePane: (pane: number) => void;
   /** Diff screen. With `file`, that file's diff is shown in it */
@@ -321,6 +321,8 @@ export interface State extends PaneTabs {
   openTerminal: (id: string, anchor?: string) => void;
   /** The comparison a session belongs to, as a pane beside it (it grows out of that session's compare button) */
   openCompare: (group: string, from: string) => void;
+  /** An Ultra Workflow's own tab */
+  openUltra: (sessionId: string, workflowId: string) => void;
   /** Start one session per chosen profile, each in a worktree of its own, with the same prompt, side by side */
   startCompare: (draftId: string, prompt: string, attachments?: Attached[]) => Promise<void>;
   /** Run a finished session's first instruction again with another profile (and model) in a new worktree, side by side with it */

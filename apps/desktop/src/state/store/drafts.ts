@@ -15,7 +15,8 @@ import { openTabs, swapTab } from "./tabs";
 import { paneOf, placeTab, tabsAt } from "../paneTabs";
 import { besideInViews } from "../viewTabs";
 import { applyStartingChoices, draftModelChoice, handoffPrompts, sendStartingPrompt } from "./starting";
-import { isDraft } from "../paneIds";
+import { isDraft, ultraPaneOf } from "../paneIds";
+import { indexWorkflows, mergeWorkflow } from "./reduce";
 import { shownTabs } from "../sessionLayouts";
 import { loadSession } from "./history";
 import { askTrust, mayUse } from "../repoTrust";
@@ -199,7 +200,13 @@ export const draftActions = (set: SetState, get: GetState) =>
       const session = await get().startDraft(id, "", [], [], request.title ?? request.goal.trim().split("\n")[0].slice(0, 40));
       if (!session) return;
       try {
-        await api.requestUltraWorkflow(session, request);
+        const workflow = await api.requestUltraWorkflow(session, request);
+        // The workflow's own tab takes the place of its session's, which has nothing to show yet
+        set((s) => ({
+          ...swapTab(s, session, ultraPaneOf(session, workflow.id)),
+          workflows: { ...s.workflows, [workflow.id]: mergeWorkflow(s.workflows[workflow.id], workflow) },
+          workflowsBySession: indexWorkflows(s.workflowsBySession, [workflow]),
+        }));
       } catch (e) {
         // The session is there: say why nothing waits for approval, where the person now looks
         set((s) => {

@@ -352,20 +352,26 @@ Both have the limits one click away, with the engine's defaults: any profile for
 ceiling, no commands, 50 sessions, 4 at once, no budget. The form checks what `run_ultra_workflow` would refuse (an
 empty goal or one over 20,000 bytes, an unknown profile, more than 10 commands or one over 500 bytes, numbers out of
 range) before sending. Sending records the request as `run_ultra_workflow` does, from that session (the draft starts
-its session first, without a prompt), so the same approval card appears above its composer; nothing runs until the
-person allows it there. The result comes back to that session as a message, as for any workflow.
+its session first, without a prompt) and opens the workflow's own tab, which shows the request in full; nothing runs
+until the person allows it there or on the card above the asking session's composer. From a draft, the tab takes the
+draft's place. The result comes back to the asking session as a message, as for any workflow.
 
-**Following.** The workflow side panel shows, in place of phases:
+**Following.** An Ultra Workflow has a tab of its own (`ultra:<session>:<workflow>`, `UltraPane.tsx`), which comes back
+after a restart. It opens from the strip on top of the asking session while the workflow waits or runs, from its card
+and result in the transcript, from the workflow side panel and from the inbox. It shows:
 
-- The orchestrator, pinned on top: its session's state, its profile, how often Plyfold restarted, woke or reminded
-  it, and a way to its session.
-- The plan as a task list, each task after the tasks it depends on (otherwise in plan order): its state as an icon
-  (waiting on dependencies, ready, queued, working, waiting for review, failed, stopped, done, skipped), its title,
-  its profile, the number of runs when it ran more than once, and a way to its session. Hovering a task shows its
-  state, detail, dependencies and the orchestrator's note; opening it shows the same with each dependency's state, and
-  the error of a failed run. Done and skipped tasks fold into one row, closed by default.
-- The goal, every session it started (a task's earlier runs included), the limits, the shared state and the record,
-  each folded.
+- **The plan as a map**: one row per stage, each task after every task it depends on, with a line from each dependency
+  (dashed until that task is done). A stage wraps to the width there is, and a line that passes other rows runs beside
+  them (`state/ultraMap.ts`). A task shows its state as an icon (waiting on dependencies, ready, queued, working,
+  waiting for permission, waiting for review, failed, stopped, done, skipped), its title, profile, time and the number
+  of runs when it ran more than once.
+- **The orchestrator**, above the map: its state, its profile, and how often Plyfold restarted, woke or reminded it.
+- **What is selected**, beside the map (over it in a narrow pane): a task's detail, dependencies, note and error with
+  its session's conversation; the orchestrator's conversation (shown first while the workflow runs); or the overview
+  (shown first once it ended).
+- **The overview**: the summary and the branches `finish` named (a branch opens the Git tab of the session it belongs
+  to), the goal, the limits, every session it started (a task's earlier runs included), the shared state and the record.
+- **A question** the orchestrator asks the person, above the map.
 
 The sidebar groups the orchestrator and the task sessions under the session that asked, as for a script workflow.
 
@@ -377,7 +383,7 @@ The sidebar groups the orchestrator and the task sessions under the session that
   `workflow_of` column on sessions, delivery of the result, and the `run_workflow` and `workflow_status` tools in the
   mailbox MCP server. Ultra Workflows live in `workflow/ultra.rs` (the orchestrator, its tools and its supervision);
   their goal and plan are the `ultra` column of the `workflows` table.
-- Desktop: the approval card, the workflow card, sidebar grouping, and settings for the limits.
+- Desktop: the approval card, the workflow card, the Ultra Workflow tab, sidebar grouping, and settings for the limits.
 
 ## Phases
 

@@ -1,5 +1,19 @@
 import { useProfilesOf } from "@/state/store/links";
-import { AppWindow, Bot, ChevronDown, ExternalLink, Globe, ListX, MessageSquarePlus, PanelTopClose, Pencil, Plus, SquareTerminal, X } from "lucide-react";
+import {
+  AppWindow,
+  Bot,
+  ChevronDown,
+  ExternalLink,
+  Globe,
+  ListX,
+  MessageSquarePlus,
+  PanelTopClose,
+  Pencil,
+  Plus,
+  SquareTerminal,
+  Workflow,
+  X,
+} from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
@@ -21,6 +35,8 @@ import {
   isAsking,
   isResting,
   isCompare,
+  isUltra,
+  ultraTargetOf,
   isDraft,
   isDiff,
   isSessionDiff,
@@ -38,7 +54,7 @@ import {
 } from "@/state/store";
 import { MENU_ITEM, pickByKey } from "../SessionMenu";
 import { openTerminalHere } from "../TerminalButton";
-import { agentName, ProviderLogo, StatusIcon, statusLabelKey, profileOf } from "../icons";
+import { agentName, ProviderLogo, Spinner, StatusIcon, statusLabelKey, profileOf } from "../icons";
 import { startDrag } from "./dnd";
 import { useWidth } from "./columnLayout";
 import { MenuDivider, PaneMenu, SplitItems } from "./PaneMenu";
@@ -67,6 +83,10 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
     const session = terminalSessionOf(id);
     return session === HOME_TERMINAL ? "~" : s.records[session]?.title;
   });
+  const ultra = useStore((s) => {
+    const target = ultraTargetOf(id);
+    return target ? s.workflows[target.workflowId] : undefined;
+  });
   const asking = useStore((s) => isAsking(s.pending[id]));
   const resting = useStore((s) => isResting(s.sessions[id]));
   // A workflow waiting to be allowed reads as a permission request
@@ -86,6 +106,7 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
       if (r.status === "awaiting_permission" || awaitsWorkflow(s, session)) return "permission";
       return null;
     };
+    if (ultra) return ultra.status === "pending" ? "permission" : ultra.status === "running" && ultra.question ? "question" : null;
     const main = kind(id);
     if (main === "permission") return "permission";
     const side = s.sideChats[id]?.id;
@@ -143,7 +164,9 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
                         ? t("compare.history")
                         : isCompare(id)
                           ? t("compare.title")
-                          : id);
+                          : isUltra(id)
+                            ? (ultra?.title ?? t("subagent.ultraTitle"))
+                            : id);
 
   const tabLabel = attention === "question" ? t("pane.tabQuestion", { title }) : attention ? t("pane.tabAttention", { title }) : title;
   const profile = record && agentName(record.agent);
@@ -236,6 +259,12 @@ function Tab({ id, slot, selected, hasOtherTabs }: { id: string; slot: number; s
               className="pane-tab-label max-w-40 cursor-grab"
             >
               {agent && <ProviderLogo agent={agent} className="size-3.5 shrink-0" />}
+              {isUltra(id) &&
+                (ultra?.status === "running" ? (
+                  <Spinner className="size-3.5 shrink-0 text-working" aria-hidden />
+                ) : (
+                  <Workflow className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                ))}
               {isSubagent(id) && <Bot className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
               {isSubagent(id) &&
                 subagent &&

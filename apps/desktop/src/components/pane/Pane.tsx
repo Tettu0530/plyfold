@@ -21,6 +21,7 @@ import {
   listedRecords,
   isPreview,
   isSubagent,
+  isUltra,
   loadSession,
   subagentPaneOf,
   useStore,
@@ -33,6 +34,7 @@ import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
 import { HandoffCard } from "./HandoffCard";
 import { UltraWorkflowStart } from "./UltraWorkflowStart";
+import { UltraStrip } from "./UltraStrip";
 import { WorkflowApproval } from "./WorkflowApproval";
 import { QuestionForms } from "./QuestionForms";
 import { WorkflowQuestions } from "./WorkflowQuestion";
@@ -53,6 +55,7 @@ const FilePane = lazy(() => import("./FilesPane").then((m) => ({ default: m.File
 const FilesPane = lazy(() => import("./FilesPane").then((m) => ({ default: m.FilesPane })));
 const DiffPane = lazy(() => import("./GitPane").then((m) => ({ default: m.DiffPane })));
 const GitWorkspacePane = lazy(() => import("./GitWorkspacePane").then((m) => ({ default: m.GitWorkspacePane })));
+const UltraPane = lazy(() => import("./UltraPane").then((m) => ({ default: m.UltraPane })));
 const PreviewPane = lazy(() => import("./PreviewPane").then((m) => ({ default: m.PreviewPane })));
 
 const EMPTY_COMMANDS: SlashCommand[] = [];
@@ -150,6 +153,13 @@ export function Pane({ index, id, active }: { index: number; id: string; active:
     return (
       <Suspense fallback={null}>
         <ComparePane index={index} id={id} active={active} />
+      </Suspense>
+    );
+  }
+  if (isUltra(id)) {
+    return (
+      <Suspense fallback={null}>
+        <UltraPane index={index} id={id} />
       </Suspense>
     );
   }
@@ -297,6 +307,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
         <div data-drop-scope className="flex min-w-0 grow flex-col">
           {r.rewound_from && <CarriedOnFrom id={id} from={r.rewound_from} forked={false} />}
           {r.forked_from && <CarriedOnFrom id={id} from={r.forked_from} forked />}
+          <UltraStrip sessionId={id} />
           <Transcript
             items={view.transcript.items}
             info={view.info}

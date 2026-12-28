@@ -15,6 +15,7 @@ import { setSetupProgress } from "../setups";
 import { applyStreamEvents, indexWorkflows, mergeWorkflow, reduceEvent, updateLiveTurn } from "./reduce";
 import { reduceSubagentEvent } from "../subagentViews";
 import { loadSession, maybeUpdateInfoCache } from "./history";
+import { ultraTargetOf } from "../paneIds";
 import { openTabs, visibleSessions } from "./tabs";
 import { readLayout, restoreLayout } from "./savedLayout";
 import { applyLang, applyScale } from "./settings";
@@ -240,7 +241,10 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
       const sessions: Record<string, SessionView> = {};
       for (const r of [...records, ...(await rememberedSessions())]) sessions[r.id] = newView(r);
       // Restore the previous layout and the sessions shown in panes
-      const restored = restoreLayout(readLayout(), (id) => !!sessions[id] && isListed(sessions[id]));
+      const restored = restoreLayout(readLayout(), (id) => {
+        const session = sessions[ultraTargetOf(id)?.sessionId ?? id];
+        return !!session && isListed(session);
+      });
       const layout = restored;
       applyLang(sv.settings.language);
       applyScale(sv.settings.ui_scale);

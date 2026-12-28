@@ -12,7 +12,7 @@ import { deferredSteering, steeringRequests } from "./stream";
 import { openingSideChats } from "./sideChats";
 import { forgetGitStatus } from "../gitStatus";
 import { EFFORT_KEY } from "./starting";
-import { diffPaneOf, filesPaneOf, gitPaneOf, isTerminal, subagentTargetOf, terminalSessionOf } from "../paneIds";
+import { diffPaneOf, filesPaneOf, gitPaneOf, isTerminal, subagentTargetOf, terminalSessionOf, ultraTargetOf } from "../paneIds";
 import { openTabs } from "./tabs";
 import { paneOf } from "../paneTabs";
 import { emptyTranscript } from "../transcript";
@@ -117,7 +117,9 @@ export const removalActions = (set: SetState, get: GetState) =>
         diffPaneOf(id),
         diffPaneOf(id, "session"),
         filesPaneOf(id),
-        ...openTabs(get()).filter((tab) => (isTerminal(tab) && terminalSessionOf(tab) === id) || subagentTargetOf(tab)?.parentId === id),
+        ...openTabs(get()).filter(
+          (tab) => (isTerminal(tab) && terminalSessionOf(tab) === id) || subagentTargetOf(tab)?.parentId === id || ultraTargetOf(tab)?.sessionId === id,
+        ),
       ]) {
         const slot = paneOf(get(), pane);
         if (slot !== undefined) get().closeTab(slot, pane);
@@ -179,7 +181,9 @@ export const removalActions = (set: SetState, get: GetState) =>
         diffPaneOf(id),
         diffPaneOf(id, "session"),
         filesPaneOf(id),
-        ...openTabs(get()).filter((tab) => (isTerminal(tab) && terminalSessionOf(tab) === id) || subagentTargetOf(tab)?.parentId === id),
+        ...openTabs(get()).filter(
+          (tab) => (isTerminal(tab) && terminalSessionOf(tab) === id) || subagentTargetOf(tab)?.parentId === id || ultraTargetOf(tab)?.sessionId === id,
+        ),
       ]) {
         const slot = paneOf(get(), pane);
         if (slot !== undefined) get().closeTab(slot, pane);

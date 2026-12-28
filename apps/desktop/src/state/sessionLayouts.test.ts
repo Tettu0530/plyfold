@@ -40,6 +40,8 @@ describe("tabOwner", () => {
     expect(tabOwner("terminal:a#2")).toBe("a");
     expect(tabOwner("terminal:~#1")).toBeNull();
     expect(tabOwner("subagent:a:child")).toBe("a");
+    expect(tabOwner("ultra:a:w1")).toBe("a");
+    expect(tabOwner("ultra:pc-0123456789abcdef!a:w1")).toBe("pc-0123456789abcdef!a");
     expect(tabOwner("draft:1")).toBeNull();
     expect(tabOwner("compare:g")).toBeNull();
     expect(tabOwner("file:/r/x.ts")).toBeNull();

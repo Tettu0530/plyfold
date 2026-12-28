@@ -61,3 +61,11 @@ export function subagentTargetOf(id: string): { parentId: string; subagentId: st
   if (sep <= 0 || sep >= rest.length - 1) return null;
   return { parentId: rest.slice(0, sep), subagentId: rest.slice(sep + 1) };
 }
+
+/** An Ultra Workflow's own tab ("ultra:<asking session id>:<workflow id>"): the session is named so its record can be read */
+export const isUltra = (id: string | null | undefined): id is string => !!id && id.startsWith("ultra:");
+export const ultraPaneOf = (sessionId: string, workflowId: string) => `ultra:${sessionId}:${workflowId}`;
+export function ultraTargetOf(id: string): { sessionId: string; workflowId: string } | null {
+  const m = /^ultra:([^:]+):(.+)$/.exec(id);
+  return m ? { sessionId: m[1], workflowId: m[2] } : null;
+}

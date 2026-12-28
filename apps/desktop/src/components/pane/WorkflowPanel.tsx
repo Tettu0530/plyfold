@@ -48,7 +48,8 @@ export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: st
             {t("subagent.wfAll")}
           </button>
         )}
-        <WorkflowCard workflow={current} parentId={mainId} full onOpenAgent={openAgent} />
+        {/* An Ultra Workflow is followed in its own tab: here, how far it is and the way there */}
+        <WorkflowCard workflow={current} parentId={mainId} full={!current.ultra} onOpenAgent={openAgent} />
       </div>
     );
   }

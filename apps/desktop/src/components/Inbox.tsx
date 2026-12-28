@@ -42,6 +42,9 @@ function openItem(item: InboxItem) {
   if (item.kind === "checkFailed" && item.group?.kind === "comparison") return s.openCompare(item.group.id, item.sessionId);
   if (item.kind === "error") s.markNotificationsRead([{ kind: "attention", sessionId: item.sessionId, status: "error", at: item.at }]);
   void s.switchToSession(item.sessionId);
+  // What an Ultra Workflow needs is answered in its own tab
+  const ultra = "workflowId" in item ? s.workflows[item.workflowId] : undefined;
+  if (ultra?.ultra) return s.openUltra(ultra.session_id, ultra.id);
   // A failed workflow shows why in its side panel
   if (item.kind === "workflowFailed") s.openSidePanel(item.sessionId, { tab: "workflow", workflowId: item.workflowId, sessionId: null });
 }

@@ -206,7 +206,10 @@ export function UltraWorkflowStart({ sessionId, goal, onClose }: { sessionId: st
     setError(null);
     api
       .requestUltraWorkflow(sessionId, check.request)
-      .then(onClose)
+      .then((workflow) => {
+        onClose();
+        useStore.getState().openUltra(sessionId, workflow.id);
+      })
       .catch((e: unknown) => setError(String(e)))
       .finally(() => setBusy(false));
   };

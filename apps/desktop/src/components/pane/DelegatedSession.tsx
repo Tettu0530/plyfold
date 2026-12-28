@@ -51,7 +51,18 @@ export function DelegatedListRow({ mainId, sessionId }: { mainId: string; sessio
   );
 }
 
-export function DelegatedSessionView({ mainId, sessionId, onBack }: { mainId: string; sessionId: string; onBack?: () => void }) {
+/** `headless`: where the caller draws the title, state and Stop itself */
+export function DelegatedSessionView({
+  mainId,
+  sessionId,
+  onBack,
+  headless = false,
+}: {
+  mainId: string;
+  sessionId: string;
+  onBack?: () => void;
+  headless?: boolean;
+}) {
   const t = useT();
   const record = useStore((s) => s.records[sessionId]);
   const view = useStore((s) => s.sessions[sessionId]);
@@ -68,15 +79,17 @@ export function DelegatedSessionView({ mainId, sessionId, onBack }: { mainId: st
   const stopLabel = t("subagent.stopLabel", { title: record.title });
   return (
     <div className="flex min-h-0 grow flex-col">
-      <ChildHeader
-        title={record.title}
-        chip={{ logo: <ProviderLogo agent={line.agent} className="size-3" />, text: line.text }}
-        subtitle={record.branch}
-        state={sessionAsChild(record.status)}
-        onBack={onBack ?? (() => openSidePanel(mainId, { tab: "subagent", subagentId: CHILD_LIST }))}
-        stopLabel={stopLabel}
-        onStop={busy ? () => void cancel(sessionId) : undefined}
-      />
+      {!headless && (
+        <ChildHeader
+          title={record.title}
+          chip={{ logo: <ProviderLogo agent={line.agent} className="size-3" />, text: line.text }}
+          subtitle={record.branch}
+          state={sessionAsChild(record.status)}
+          onBack={onBack ?? (() => openSidePanel(mainId, { tab: "subagent", subagentId: CHILD_LIST }))}
+          stopLabel={stopLabel}
+          onStop={busy ? () => void cancel(sessionId) : undefined}
+        />
+      )}
       <Transcript
         items={view.transcript.items}
         info={view.info}

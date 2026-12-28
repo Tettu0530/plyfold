@@ -11,6 +11,7 @@ import type { SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { awaitsWorkflow, isArtifact, isAsking, isCompare, isDraft, isFiles, isGit, isResting, isTerminal, useStore, type State } from "@/state/store";
 import { leaves } from "@/state/layout";
+import { ultraTargetOf } from "@/state/paneIds";
 import { frontSessions, viewNames, type ViewTab } from "@/state/viewTabs";
 import { startDrag } from "./pane/dnd";
 import { MenuDivider, SplitItems } from "./pane/PaneMenu";
@@ -24,7 +25,10 @@ type Mark = { status: SessionRecord["status"]; chat: boolean; asking: boolean; r
 
 /** The state worth showing: the session that needs the user most, then one that runs. Idle ones show nothing */
 function markOf(s: State, ids: readonly string[]): Mark {
+  const ultraOf = (id: string) => s.workflows[ultraTargetOf(id)?.workflowId ?? ""];
   const urgency = (id: string) => {
+    const ultra = ultraOf(id);
+    if (ultra) return ultra.status === "pending" || (ultra.status === "running" && ultra.question) ? 5 : ultra.status === "running" ? 2 : 0;
     const status = s.records[id]?.status;
     if (status === "awaiting_permission" || awaitsWorkflow(s, id) || isAsking(s.pending[id])) return 5;
     if (status === "error") return 4;
@@ -34,6 +38,7 @@ function markOf(s: State, ids: readonly string[]): Mark {
   };
   const top = ids.reduce<string | null>((a, b) => (urgency(b) > (a ? urgency(a) : 0) ? b : a), null);
   if (!top) return null;
+  if (ultraOf(top)) return { status: urgency(top) === 5 ? "awaiting_permission" : "working", chat: false, asking: false, resting: false };
   const r = s.records[top];
   const status = urgency(top) === 5 ? "awaiting_permission" : r.status;
   return { status, chat: !!r.chat, asking: isAsking(s.pending[top]), resting: isResting(s.sessions[top]) };
@@ -87,15 +92,19 @@ function useView(tab: ViewTab) {
   const { ids, front, split } = useStore(selectShape);
   const selectMeta = useMemo(() => {
     let prevRecords: State["records"] | undefined;
+    let prevWorkflows: State["workflows"] | undefined;
     let prev: { titles: string[]; agents: string[] } = { titles: [], agents: [] };
     return (s: State) => {
-      if (s.records === prevRecords) return prev;
+      if (s.records === prevRecords && s.workflows === prevWorkflows) return prev;
       prevRecords = s.records;
+      prevWorkflows = s.workflows;
       const titles = ids.map((id) => {
         const record = s.records[id];
         if (record) return record.title;
         if (isDraft(id)) return t("draft.title");
         if (isCompare(id)) return t("compare.title");
+        const ultra = ultraTargetOf(id);
+        if (ultra) return s.workflows[ultra.workflowId]?.title ?? t("subagent.ultraTitle");
         if (isGit(id)) return t("pane.git");
         if (isFiles(id)) return t("pane.files");
         if (isTerminal(id)) return t("pane.terminal");
