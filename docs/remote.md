@@ -33,7 +33,10 @@ Plyfold uses port 443 of your computer's Tailscale name, or 8443 or 10443 when y
 | See changed files and diffs | Yes | Yes |
 | See the progress of workflows | Yes | Yes |
 | Get notifications | Yes | Yes |
-| Start a session in a folder you have worked in before | | Yes |
+| Start a session in a folder you have worked in before, or without one, and choose the branch it starts from | | Yes |
+| Rename and pin sessions, move them to the trash and back | | Yes |
+| Comment on lines of a diff and send the comments to the agent | | Yes |
+| See how much of a plan's limits is used | | Yes |
 | Send messages and photos, name files, sessions and profiles with `@`, use slash commands | | Yes |
 | Switch the mode, model and effort | | Yes |
 | Stop the agent | | Yes |
@@ -42,9 +45,18 @@ Plyfold uses port 443 of your computer's Tailscale name, or 8443 or 10443 when y
 
 **Operating is as good as running commands on your computer**, because the agent does what it is told. Allow it only for your own devices.
 
-No phone can use a terminal, edit files directly, change settings, profiles or keys, install plugins, merge or push from the Git pane, or delete sessions. Those have no route in the server. An agent that is told to push can still do so, within the permissions it is given.
+No phone can use a terminal, edit files directly, change settings, profiles or keys, install plugins, merge or push from the Git pane, or delete sessions for good. Those have no route in the server. An agent that is told to push can still do so, within the permissions it is given.
 
 A permission or workflow too long to show in full can only be refused from a phone. Allow it on the computer, where all of it can be read. When the phone and the computer both answer, the first answer counts.
+
+### Getting around
+
+- **Home** has what waits for you, what is working and what you last worked on. **Sessions** has all of them, with search. Touch the open tab again to go to the top.
+- Pull a session to the left to pin it or move it to the trash, or hold it for its menu. The same is in the menu of an open session. Moving to the trash can be undone.
+- Touch a line of a diff to comment on it. The comments stay on the phone until you send them together.
+- Touch a photo to open it: pinch or tap twice to zoom, pull down to close.
+- Hold a message of yours to copy it or put it back in the message box.
+- The theme, the language and the text size are the phone's own. On iPhone the text follows the size set in iOS.
 
 ## One phone, several computers
 
@@ -56,7 +68,7 @@ The page on your phone can hold all your computers. You add it to the Home Scree
 
 Waiting requests from all of them are in one list, notifications come from each, and the Sessions tab switches between them. All must be in the same tailnet and have Plyfold 0.31 or later.
 
-The phone connects to each computer directly, and none passes on what another one says. The page itself comes from the first computer, and the phone keeps a copy: when that computer is asleep, the others still work.
+The phone connects to each computer directly, and none passes on what another one says. The page itself comes from the first computer, and the phone keeps a copy: when that computer is asleep, the others still work. It also keeps the last list of sessions from each computer, with titles but no conversations, to show while it connects. Removing a computer in Settings on the phone deletes its list.
 
 ## Computer to computer
 
@@ -119,7 +131,7 @@ Lost your phone? Open it in Plyfold Remote, choose **Unpair**, and remove it fro
 | Plyfold says Tailscale was not found | Install it in its usual place and choose **Check again** |
 | "Tailscale refused the setup" | The message below it says why. Plyfold tries again every half minute |
 | The phone cannot open the address | Check that Tailscale is on, on both devices, and that Plyfold is running and the computer awake |
-| "Cannot reach the computer. Reconnecting" | The page reconnects by itself and picks up what it missed |
+| "Cannot reach" and a computer's name | The page reconnects by itself and picks up what it missed. **Reconnect** tries at once |
 | "Update Plyfold on that computer" | The two run different versions. Update the one it names |
 | Another computer does not know the repository | Start a session in that repository there once |
 | No notifications on iPhone | Open Plyfold from the Home Screen icon and turn them on there. Check that iOS allows them for Plyfold |
