@@ -25,6 +25,9 @@ struct Cli {
     /// the current directory, which a checkout could use to run commands of its own)
     #[arg(long, global = true)]
     config: Option<PathBuf>,
+    /// Also use the *.local.toml beside the config file (see README). The programs it names are run
+    #[arg(long, global = true)]
+    local: bool,
     /// Working directory (default: probe-runs/workspace)
     #[arg(long, global = true)]
     cwd: Option<PathBuf>,
@@ -115,7 +118,7 @@ async fn main() -> Result<()> {
 
     let config = cli.config.clone().unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../probe.toml"));
     eprintln!("config: {}", config.display());
-    let cfg = Config::load(&config)?;
+    let cfg = Config::load(&config, cli.local)?;
     let opts =
         Opts { root: scenario::root_of(&config), policy: Policy::Ask, quiet: false, cwd: cli.cwd.clone(), auth: cli.auth.clone(), mode: cli.mode.clone() };
 

@@ -4,6 +4,15 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Security
+
+- Linking two computers: each side now proves that it knows the code before anything that gives access is sent, and the code itself is no longer sent. Only computers in the same tailnet can be linked. Both need this version or later; computers that are linked already stay linked.
+- Trust in a repository now goes with its git directory. When another one lies in its place, Plyfold looks at what it brings again and asks if it names programs. This also covers sessions that work directly in the folder, without a worktree.
+- Plyfold asks before it uses a repository whose git settings are a link to another place or lie among its own files, since those can change with a pull.
+- An agent that wants to delegate with full access is asked about unless you chose a mode that never asks in Plyfold. The mode an agent reports by itself no longer counts, so after reopening a session you may be asked again.
+- The build checks that the bundled Open Artifact is exactly the published package.
+- `plyfold-probe` reads `probe.local.toml` only with `--local`, and regrades only from the private folder a run of this version made.
+
 ## [0.33.0] - 2026-12-28
 
 ### Added

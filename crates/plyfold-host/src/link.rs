@@ -21,6 +21,7 @@ use tokio::sync::oneshot;
 
 use crate::dispatch::{Reply as Answer, Sink};
 use crate::link_host::ErrandCall;
+use crate::pairing::Asking;
 use crate::remote::{COMPUTER, COOKIE, Devices, random_hex, write_private};
 use crate::{CmdResult, Host, err};
 
@@ -291,42 +292,93 @@ pub(crate) async fn link_add(state: &Arc<Host>, address: String, code: String) -
             "Сначала включите Remote на этом компьютере и дождитесь готовности"
         ));
     };
+    if !same_network(&address, &own) {
+        return Err(network_error());
+    }
     let name = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(own_name().await);
     let link = links.join(&state.remote.devices, address.clone(), async |back| pair(links, &address, code.trim(), &name, &own, back).await).await?;
     follow(state, &link);
     Ok(link.into())
 }
 
-/// Hand in the code, and with it the way back: this computer's address and what the other one shows to get in. Returns
-/// the cookie that gets this one in there
+/// The Host header of requests to an address: the port only where it is not the usual one
+fn host_of(address: &str) -> Option<String> {
+    let url = url::Url::parse(address).ok()?;
+    let host = url.host_str()?;
+    Some(url.port().map_or_else(|| host.to_string(), |port| format!("{host}:{port}")))
+}
+
+/// Whether an address is in the network of `other`, another address or its host: everything after the computer's name is
+/// the same
+pub(crate) fn same_network(address: &str, other: &str) -> bool {
+    fn network(address: &str) -> Option<&str> {
+        let host = address.split_once("://").map_or(address, |(_, host)| host);
+        host.split(':').next()?.split_once('.').map(|(_, network)| network).filter(|n| !n.is_empty())
+    }
+    network(address).is_some_and(|n| network(other).is_some_and(|o| o.eq_ignore_ascii_case(n)))
+}
+
+/// Link by the code: first both sides prove that they know it (pairing.rs), and only then does the other computer get the
+/// way back: this computer's address and what to show to get in. Returns the cookie it gives out
 async fn pair(links: &Links, address: &str, code: &str, name: &str, own: &str, back: &str) -> CmdResult<String> {
-    let reply = links
-        .plain(address, reqwest::Method::POST, "/api/pair")?
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(COMPUTER, name)
-        .body(json!({ "code": code, "back": { "address": own, "cookie": back } }).to_string())
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .map_err(|_| unreachable_error())?;
-    let cookie = reply
-        .headers()
-        .get(header::SET_COOKIE)
-        .and_then(|v| v.to_str().ok()?.split(';').next().map(str::to_string))
-        .filter(|c| reply.status().is_success() && is_cookie(c));
-    let Some(cookie) = cookie else {
-        return Err(plyfold_i18n::tr!(
-            "コードが違うか、期限が切れています。相手のパソコンで新しいコードを発行してください",
-            "The code is wrong or has expired. Get a new one on the other computer",
-            "验证码错误或已过期。请在另一台电脑上获取新的验证码",
-            "El código es incorrecto o ha caducado. Obtén uno nuevo en el otro equipo",
-            "O código está errado ou expirou. Gere um novo no outro computador",
-            "Le code est incorrect ou a expiré. Obtenez-en un nouveau sur l'autre ordinateur",
-            "코드가 틀렸거나 만료되었습니다. 다른 컴퓨터에서 새 코드를 발급하세요",
-            "Код неверен или истёк. Получите новый на другом компьютере"
-        ));
+    let post = async |path: &str, body: Value| {
+        links
+            .plain(address, reqwest::Method::POST, path)?
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(COMPUTER, name)
+            .body(body.to_string())
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+            .map_err(|_| unreachable_error())
     };
-    Ok(cookie)
+    let host = host_of(address).ok_or_else(unreachable_error)?;
+    let (asking, message) = Asking::new(code, &host);
+    let reply = post("/api/pair/begin", json!({ "message": message })).await?;
+    let answer = if reply.status().is_success() { short_answer(reply).await } else { None };
+    let key = answer.and_then(|a| asking.finish(a["message"].as_str()?, a["proof"].as_str()?)).ok_or_else(code_error)?;
+    let proof = key.vouch(own, back);
+    let reply = post("/api/pair", json!({ "proof": proof, "back": { "address": own, "cookie": back } })).await?;
+    let cookie = reply.headers().get(header::SET_COOKIE).and_then(|v| v.to_str().ok()?.split(';').next().map(str::to_string));
+    cookie.filter(|c| reply.status().is_success() && is_cookie(c)).ok_or_else(code_error)
+}
+
+/// The JSON of an answer nobody vouches for yet, which is never long
+async fn short_answer(mut reply: reqwest::Response) -> Option<Value> {
+    let mut body = Vec::new();
+    while let Some(chunk) = reply.chunk().await.ok()? {
+        body.extend_from_slice(&chunk);
+        if body.len() > 1024 {
+            return None;
+        }
+    }
+    serde_json::from_slice(&body).ok()
+}
+
+fn code_error() -> String {
+    plyfold_i18n::tr!(
+        "コードが違うか、期限が切れています。相手のパソコンで新しいコードを発行してください",
+        "The code is wrong or has expired. Get a new one on the other computer",
+        "验证码错误或已过期。请在另一台电脑上获取新的验证码",
+        "El código es incorrecto o ha caducado. Obtén uno nuevo en el otro equipo",
+        "O código está errado ou expirou. Gere um novo no outro computador",
+        "Le code est incorrect ou a expiré. Obtenez-en un nouveau sur l'autre ordinateur",
+        "코드가 틀렸거나 만료되었습니다. 다른 컴퓨터에서 새 코드를 발급하세요",
+        "Код неверен или истёк. Получите новый на другом компьютере"
+    )
+}
+
+fn network_error() -> String {
+    plyfold_i18n::tr!(
+        "このパソコンと同じ Tailscale ネットワークにあるパソコンだけを追加できます。アドレスを確認してください",
+        "Only computers in the same Tailscale network as this one can be added. Check the address",
+        "只能添加与本机处于同一 Tailscale 网络中的电脑。请检查地址",
+        "Solo se pueden añadir equipos de la misma red de Tailscale que este. Comprueba la dirección",
+        "Só é possível adicionar computadores da mesma rede do Tailscale que este. Verifique o endereço",
+        "Seuls les ordinateurs du même réseau Tailscale que celui-ci peuvent être ajoutés. Vérifiez l'adresse",
+        "이 컴퓨터와 같은 Tailscale 네트워크에 있는 컴퓨터만 추가할 수 있습니다. 주소를 확인하세요",
+        "Можно добавить только компьютеры из той же сети Tailscale, что и этот. Проверьте адрес"
+    )
 }
 
 fn is_cookie(cookie: &str) -> bool {
@@ -686,8 +738,8 @@ pub(crate) fn left(host: &Host, device: &str) -> CmdResult<()> {
 /// The way back that comes with a pairing code
 #[derive(Deserialize)]
 pub(crate) struct Back {
-    address: String,
-    cookie: String,
+    pub(crate) address: String,
+    pub(crate) cookie: String,
 }
 
 impl Links {
@@ -875,6 +927,111 @@ mod tests {
         links.clear_unfinished(&devices);
         assert_eq!(devices.controls(&with(&shown)), Ok(link.device.clone()));
         assert!(!links.get(&link.id).unwrap().pending);
+    }
+
+    /// A computer at an address of this one, and all it was sent
+    async fn computer(code: Option<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
+        use axum::response::IntoResponse;
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let (listener, asked) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), Arc::new(Mutex::new(None)));
+        let host = listener.local_addr().unwrap().to_string();
+        let (told, name) = (heard.clone(), host.clone());
+        let app = axum::Router::new().fallback(async move |uri: axum::http::Uri, body: String| {
+            told.lock().unwrap().push(body.clone());
+            let body: Value = serde_json::from_str(&body).unwrap();
+            let accepted = ([(header::SET_COOKIE, theirs())], axum::http::StatusCode::NO_CONTENT).into_response();
+            match (code, uri.path()) {
+                (Some(code), "/api/pair/begin") => {
+                    let (message, proof, key) = crate::pairing::answer(code, &name, body["message"].as_str().unwrap()).unwrap();
+                    *asked.lock().unwrap() = Some(key);
+                    axum::Json(json!({ "message": message, "proof": proof })).into_response()
+                }
+                (Some(_), "/api/pair") => {
+                    let back: Back = serde_json::from_value(body["back"].clone()).unwrap();
+                    assert!(asked.lock().unwrap().take().unwrap().vouched(&back.address, &back.cookie, body["proof"].as_str().unwrap()));
+                    accepted
+                }
+                // It says yes to everything
+                (None, "/api/pair/begin") => axum::Json(json!({ "message": body["message"], "proof": "00".repeat(32) })).into_response(),
+                _ => accepted,
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (format!("http://{host}"), heard)
+    }
+
+    #[tokio::test]
+    async fn nothing_is_handed_to_a_computer_that_does_not_know_the_code() {
+        let (folder, secrets) = (Folder::new(), Arc::new(Kept::default()));
+        let (links, devices) = folder.open(&secrets);
+        for code in [None, Some("654321")] {
+            let (address, heard) = computer(code).await;
+            let mut shown = String::new();
+            let link = links.join(&devices, address.clone(), async |back| {
+                shown = back.to_string();
+                pair(&links, &address, "123456", "pc", "https://pc.tail1.ts.net", back).await
+            });
+            assert_eq!(link.await.err(), Some(code_error()));
+            assert!(devices.nobody(&with(&shown)) && devices.all_ids().is_empty());
+            let heard = heard.lock().unwrap();
+            assert_eq!(heard.len(), 1, "it is asked once and told no more");
+            assert!(!heard[0].contains("123456") && !heard[0].contains(&shown) && !heard[0].contains("pc.tail1"));
+        }
+
+        let (address, heard) = computer(Some("123456")).await;
+        let link = links.join(&devices, address.clone(), async |back| pair(&links, &address, "123456", "pc", "https://pc.tail1.ts.net", back).await);
+        let link = link.await.unwrap();
+        assert_eq!(devices.all_ids(), [link.device]);
+        assert!(heard.lock().unwrap().iter().all(|h| !h.contains("123456")));
+    }
+
+    #[tokio::test]
+    async fn two_computers_link_by_the_code_one_of_them_shows() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let ((here, _a), (there, _b)) = (crate::host::empty().await, crate::host::empty().await);
+        let (own, address) = (crate::remote::served(&here.remote).await, crate::remote::served(&there.remote).await);
+        let code = || serde_json::to_value(crate::remote::remote_pair(&there).unwrap()).unwrap()["code"].as_str().unwrap().to_string();
+        let link = async |code: &str, own: &str| {
+            here.links.join(&here.remote.devices, address.clone(), async |back| pair(&here.links, &address, code, "cGM", own, back).await).await
+        };
+
+        let shown = code();
+        let wrong = if shown == "000000" { "000001" } else { "000000" };
+        assert_eq!(link(wrong, &own).await.err(), Some(code_error()));
+        assert!(there.remote.devices.all_ids().is_empty() && link_list(&there).unwrap().is_empty());
+        // A way back that leads out of the network
+        assert!(link(&shown, "https://pc.example.invalid").await.is_err());
+        assert!(there.remote.devices.all_ids().is_empty() && link_list(&there).unwrap().is_empty());
+
+        let made = link(&code(), &own).await.unwrap();
+        // Someone there still decides
+        let asked = link_list(&there).unwrap();
+        assert_eq!(asked.iter().map(|l| (l.address.as_str(), l.pending)).collect::<Vec<_>>(), [(own.as_str(), true)]);
+        assert!(matches!(hello(here.links.request(&made, reqwest::Method::GET, "/api/link/hello").unwrap()).await, LinkState::Waiting));
+        // What it was given gets it in here
+        let back = there.links.links.lock().unwrap()[0].clone();
+        assert!(matches!(hello(there.links.signed(&back, reqwest::Method::GET, "/api/link/hello").unwrap()).await, LinkState::Ready));
+        assert_eq!(link(&shown, &own).await.err(), Some(code_error()), "the code is used up");
+
+        // The code itself no longer links a computer
+        let body = json!({ "code": code(), "back": { "address": own, "cookie": theirs() } });
+        let request = here.links.plain(&address, reqwest::Method::POST, "/api/pair").unwrap().header(COMPUTER, "cGM");
+        let reply = request.header(header::CONTENT_TYPE, "application/json").body(body.to_string()).send().await.unwrap();
+        assert_eq!(reply.status(), 400);
+    }
+
+    #[test]
+    fn only_the_own_network_counts_as_the_same() {
+        let own = "https://pc.tail1.ts.net";
+        for there in ["https://mac.tail1.ts.net", "https://mac.tail1.ts.net:8443", "mac.TAIL1.ts.net:8443"] {
+            assert!(same_network(there, own), "{there}");
+        }
+        for there in ["https://mac.tail2.ts.net", "https://example.invalid", "https://tail1.ts.net", "https://mac.tail1.ts.net.example.invalid", "", "mac"] {
+            assert!(!same_network(there, own), "{there}");
+        }
+        assert!(!same_network("mac", "mac"));
+        assert_eq!(host_of("https://mac.tail1.ts.net:443").as_deref(), Some("mac.tail1.ts.net"));
+        assert_eq!(host_of("https://mac.tail1.ts.net:8443").as_deref(), Some("mac.tail1.ts.net:8443"));
     }
 
     #[tokio::test]

@@ -8,6 +8,7 @@ mod files;
 mod host;
 mod link;
 mod link_host;
+mod pairing;
 mod platform;
 mod plugin_registry;
 mod registry;

@@ -58,14 +58,17 @@ pub struct Launch {
 }
 
 impl Config {
-    pub fn load(path: &Path) -> Result<Self> {
+    /// `local`: also read the *.local.toml beside it. Only when asked, since what it names is run
+    pub fn load(path: &Path, local: bool) -> Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("cannot read config file: {}", path.display()))?;
         let mut cfg: Config = toml::from_str(&text).with_context(|| format!("invalid config file: {}", path.display()))?;
 
-        // Overlay a sibling *.local.toml (kept out of git) if there is one
-        let local = path.with_extension("local.toml");
-        if local.exists() {
-            let text = std::fs::read_to_string(&local)?;
+        let overlay = path.with_extension("local.toml");
+        if !local && overlay.exists() {
+            eprintln!("not used: {} (add --local to use it)", overlay.display());
+        }
+        if local {
+            let text = std::fs::read_to_string(&overlay).with_context(|| format!("cannot read config file: {}", overlay.display()))?;
             #[derive(Deserialize, Default)]
             struct Overlay {
                 #[serde(default)]
@@ -73,10 +76,13 @@ impl Config {
                 #[serde(default)]
                 profiles: BTreeMap<String, ProfileDef>,
             }
-            let o: Overlay = toml::from_str(&text).with_context(|| format!("invalid config file: {}", local.display()))?;
+            let o: Overlay = toml::from_str(&text).with_context(|| format!("invalid config file: {}", overlay.display()))?;
             let replaced: Vec<&str> = o.agents.keys().filter(|name| cfg.agents.contains_key(*name)).map(String::as_str).collect();
             let replaced = if replaced.is_empty() { "no agents".to_string() } else { replaced.join(", ") };
-            eprintln!("overlay: {} (replaces {replaced})", local.display());
+            eprintln!("overlay: {} (replaces {replaced})", overlay.display());
+            for (name, agent) in &o.agents {
+                eprintln!("  {name}: {} {}", agent.command, agent.args.join(" "));
+            }
             cfg.agents.extend(o.agents);
             cfg.profiles.extend(o.profiles);
         }
@@ -180,4 +186,23 @@ impl Config {
 pub fn state_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     PathBuf::from(home).join("Library/Application Support/plyfold-probe")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_settings_are_used_only_when_asked_for() {
+        let dir = std::env::temp_dir().join(format!("plyfold-probe-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("probe.toml");
+        std::fs::write(&config, "[agents.a]\ncommand = \"published\"\n[profiles.p]\nagent = \"a\"\n").unwrap();
+        let command = |local| Config::load(&config, local).map(|c| c.agents["a"].command.clone());
+        assert!(command(true).is_err(), "asked for, but there is none");
+        std::fs::write(dir.join("probe.local.toml"), "[agents.a]\ncommand = \"other\"\n").unwrap();
+        assert_eq!(command(false).unwrap(), "published");
+        assert_eq!(command(true).unwrap(), "other");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

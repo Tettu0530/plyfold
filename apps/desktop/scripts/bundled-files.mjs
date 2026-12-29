@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { cp, lstat, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 
 /** The SHA-256 of a regular file. Null when there is none at `path` (a link does not count) */
 export async function fileHash(path) {
@@ -12,15 +12,15 @@ export async function fileHash(path) {
     .digest("hex");
 }
 
-/** A hash of every name in a folder and what it holds. Null when there is no folder at `dir` */
-async function folderHash(dir) {
+/** A hash of every name in a folder and what it holds, the same on every system. Null when there is no folder at `dir` */
+export async function folderHash(dir) {
   if (!(await lstat(dir).catch(() => null))?.isDirectory()) return null;
   const entries = await readdir(dir, { recursive: true, withFileTypes: true });
   const lines = await Promise.all(
     entries.map(async (entry) => {
       const path = join(entry.parentPath, entry.name);
       const holds = entry.isDirectory() ? "folder" : ((await fileHash(path)) ?? "other");
-      return JSON.stringify([path.slice(dir.length), holds]);
+      return JSON.stringify([relative(dir, path).replaceAll(sep, "/"), holds]);
     }),
   );
   return createHash("sha256").update(lines.sort().join("\n")).digest("hex");

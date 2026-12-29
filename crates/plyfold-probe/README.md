@@ -28,7 +28,7 @@ probe parallel claude-key-a claude-key-b --prompt "Reply with hi"
 - The default working directory is `probe-runs/workspace`. fs reads and writes are allowed only inside it
 - Profile config directories are `~/Library/Application Support/plyfold-probe/profiles/<name>/`
 - Passing a bare agent name inherits the existing login and configuration (`~/.claude`, `~/.codex`, etc.). Permission settings apply as well, so permission requests may not appear
-- If `probe.local.toml` sits next to `probe.toml`, it is merged on top (keep it out of git; put local settings such as custom endpoints there)
+- With `--local`, the `probe.local.toml` next to `probe.toml` is merged on top (keep it out of git; put local settings such as custom endpoints there). The programs it names are run, so they are printed first
 - Writing profiles
   - `keys = { VAR = "keychain:<name>/<VAR>" }`: share one key across multiple profiles
   - `files`: files to place in the isolated directory (e.g. Codex's `config.toml`)

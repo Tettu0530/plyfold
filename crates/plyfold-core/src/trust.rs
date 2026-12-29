@@ -12,11 +12,11 @@
 
 use std::path::{Path, PathBuf};
 
+use plyfold_store::Trusted;
 use plyfold_worktree::WorktreeError;
 use plyfold_worktree::explore::{DirEntry, FileState};
 use plyfold_worktree::start::StartBranches;
 use plyfold_worktree::trust::{self, OwnProgram};
-use plyfold_store::Trusted;
 use serde::Serialize;
 
 use crate::prompt_file::plain_canonical;

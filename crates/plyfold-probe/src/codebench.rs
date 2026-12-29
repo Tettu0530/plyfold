@@ -20,8 +20,8 @@ use crate::handler::Policy;
 use crate::scenario::{self, Opts};
 
 const AGENT_TIMEOUT: Duration = Duration::from_secs(900);
-/// Each run works in a folder of its own in here, named by its stamp. The path contains no user or project name
-const RUNS: &str = "/tmp/pfcode";
+/// Each run works in a folder of its own in here, `pfcode-<run>`. The path contains no user or project name
+const RUNS: &str = "/tmp";
 const TEST_TIMEOUT: Duration = Duration::from_secs(180);
 
 struct TaskDef {
@@ -209,9 +209,7 @@ async fn run_task(cfg: &Config, target: &str, opts: &Opts, task: &TaskDef, root:
 
 pub async fn codebench(cfg: Arc<Config>, targets: Vec<String>, opts: Opts) -> Result<PathBuf> {
     let opts = Opts { quiet: true, policy: Policy::Allow, ..opts };
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
-    let root = Path::new(RUNS).join(stamp.to_string());
-    std::fs::create_dir_all(&root)?;
+    let (stamp, root) = new_run(Path::new(RUNS))?;
 
     let mut handles = Vec::new();
     for t in targets.clone() {
@@ -291,13 +289,47 @@ fn report(targets: &[String], routes: &[RouteResult], root: &Path) -> String {
     md
 }
 
-/// The work folder of the run a results file is from, told by its name (`codebench-<stamp>.json`, or a regraded one)
+/// A new run, and its folder in `runs`, which only this user can open. The name cannot be guessed: a folder of that name
+/// is one a run made
+fn new_run(runs: &Path) -> Result<(String, PathBuf)> {
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
+    let random: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let run = format!("{}-{random}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs());
+    let folder = runs.join(format!("pfcode-{run}"));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
+    Ok((run, folder.canonicalize()?))
+}
+
+/// The work folder of the run a results file is from, told by its name (`codebench-<run>.json`, or a regraded one). Its
+/// code is run, so it must still be the folder `new_run` made: this user's, and closed to others
 fn run_folder(runs: &Path, json_path: &Path) -> Result<PathBuf> {
     let name = json_path.file_name().unwrap_or_default().to_string_lossy();
-    let stamp = name.strip_prefix("codebench-").and_then(|n| n.split('.').next()).filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
-    let Some(stamp) = stamp else { bail!("cannot tell which run {} is from: expected a file named codebench-<stamp>.json", json_path.display()) };
-    let run = runs.join(stamp);
-    run.canonicalize().with_context(|| format!("the work folder of this run is gone: {}", run.display()))
+    let of_a_run = |run: &&str| {
+        run.split_once('-').is_some_and(|(at, random)| {
+            !at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()) && random.len() == 32 && random.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+    };
+    let run = name.strip_prefix("codebench-").and_then(|n| n.split('.').next()).filter(of_a_run);
+    let Some(run) = run else {
+        bail!("cannot tell which run {} is from: expected a file named codebench-<run>.json, as this version names them", json_path.display())
+    };
+    let folder = runs.join(format!("pfcode-{run}"));
+    let meta = std::fs::symlink_metadata(&folder).with_context(|| format!("the work folder of this run is gone: {}", folder.display()))?;
+    #[cfg(unix)]
+    let own = {
+        use std::os::unix::fs::MetadataExt;
+        meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o077 == 0
+    };
+    #[cfg(not(unix))]
+    let own = true;
+    if !meta.is_dir() || !own {
+        bail!("not regrading: {} is not the folder this run made", folder.display());
+    }
+    Ok(folder.canonicalize()?)
 }
 
 /// The folder to grade a result in. Grading writes to it and runs its code, so it must be one of the run's own, wherever
@@ -358,13 +390,35 @@ mod tests {
     #[test]
     fn a_results_file_names_its_run() {
         let runs = tmp("runs");
-        std::fs::create_dir_all(runs.join("123")).unwrap();
-        for name in ["codebench-123.json", "codebench-123.regraded.json"] {
-            assert_eq!(run_folder(&runs, &Path::new("probe-runs").join(name)).unwrap(), runs.join("123"), "{name}");
+        let ((run, folder), (other, _)) = (new_run(&runs).unwrap(), new_run(&runs).unwrap());
+        assert_ne!(run, other);
+        for name in [format!("codebench-{run}.json"), format!("codebench-{run}.regraded.json")] {
+            assert_eq!(run_folder(&runs, &Path::new("probe-runs").join(&name)).unwrap(), folder, "{name}");
         }
-        for name in ["codebench-456.json", "codebench-.json", "codebench-...json", "codebench-123x.json", "results.json"] {
+        std::fs::create_dir_all(runs.join("pfcode-123")).unwrap();
+        let gone = format!("codebench-1-{}.json", "0".repeat(32));
+        for name in ["codebench-123.json", "codebench-.json", "codebench-...json", "codebench-123x.json", "results.json", &gone] {
             assert!(run_folder(&runs, Path::new(name)).is_err(), "{name}");
         }
+        let _ = std::fs::remove_dir_all(&runs);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_folder_closed_to_others_is_a_run_s() {
+        use std::os::unix::fs::PermissionsExt;
+        let runs = tmp("closed");
+        let (run, folder) = new_run(&runs).unwrap();
+        let json = PathBuf::from(format!("codebench-{run}.json"));
+        assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(run_folder(&runs, &json).is_err(), "open to others");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        run_folder(&runs, &json).unwrap();
+        let moved = runs.join("moved");
+        std::fs::rename(&folder, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &folder).unwrap();
+        assert!(run_folder(&runs, &json).is_err(), "a link");
         let _ = std::fs::remove_dir_all(&runs);
     }
 
@@ -396,9 +450,7 @@ mod tests {
         std::fs::create_dir_all(elsewhere.join("tests")).unwrap();
         std::fs::write(elsewhere.join("tests/own.rs"), "").unwrap();
         // A run of its own, so that the folder is what is refused
-        let stamp = format!("{}{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
-        let run = Path::new(RUNS).join(&stamp);
-        std::fs::create_dir_all(&run).unwrap();
+        let (stamp, run) = new_run(Path::new(RUNS)).unwrap();
         let routes =
             [RouteResult { target: "mock".into(), results: vec![CodeResult { task: "calc".into(), workdir: elsewhere.clone(), ..Default::default() }] }];
         let json = base.join(format!("codebench-{stamp}.json"));
