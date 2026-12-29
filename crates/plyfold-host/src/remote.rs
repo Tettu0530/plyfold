@@ -27,6 +27,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine as _;
+use plyfold_core::setup::{self, SetupProgress};
 use plyfold_core::{Attachment, Category, ConfigOption, CoreError, Engine, EngineEvent, FormAnswer, SessionInfo, StartSession, Waiting};
 use plyfold_store::{EventKind, EventRecord, SessionStatus, WorkflowRecord, WorkflowStatus};
 use serde::{Deserialize, Serialize};
@@ -1602,6 +1603,21 @@ fn news(event: &EngineEvent, known: &mut Known, on: &Kinds, is_delegate: impl Fn
             Some(permission_id),
             true,
         ),
+        E::Setup { session_id, progress: Some(SetupProgress::Asking { commands, .. }) } if on.permission => tell(
+            session_id,
+            plyfold_i18n::tr!(
+                "準備コマンドの実行許可",
+                "Setup commands want to run",
+                "准备命令请求运行",
+                "Los comandos de preparación quieren ejecutarse",
+                "Os comandos de preparação querem ser executados",
+                "Des commandes de préparation demandent à s'exécuter",
+                "준비 명령 실행 요청",
+                "Команды подготовки просят запуска"
+            ),
+            Some(&setup::question_id(commands)),
+            true,
+        ),
         E::FormRequested { session_id, form_id, .. } if on.permission => tell(
             session_id,
             plyfold_i18n::tr!(
@@ -2078,6 +2094,7 @@ fn touches(event: &EngineEvent, open: Option<&str>) -> (bool, bool) {
         | E::PermissionResolved { session_id, .. }
         | E::FormRequested { session_id, .. }
         | E::FormResolved { session_id, .. }
+        | E::Setup { session_id, .. }
         | E::TurnEnded { session_id, .. } => (true, is_open(session_id)),
         E::SessionCreated { .. } | E::Renamed { .. } | E::WorkspaceChanged { .. } | E::Workflow { .. } => (true, false),
         _ => (false, false),
@@ -2852,6 +2869,13 @@ mod tests {
         };
         let n = told(&ask, &on).unwrap();
         assert!(n.urgent && n.ask.as_deref() == Some("p") && !n.body.contains("secret"));
+
+        // The start waits for it, and nobody may be at the computer
+        let commands = vec!["make secret".to_string()];
+        let setup = EngineEvent::Setup { session_id: "s".into(), progress: Some(SetupProgress::Asking { commands: commands.clone(), pull: None }) };
+        let n = told(&setup, &on).unwrap();
+        assert!(n.urgent && n.ask == Some(setup::question_id(&commands)) && !n.body.contains("secret"));
+        assert!(touches(&setup, None).0);
 
         assert!(!told(&ended("s", None, false), &on).unwrap().urgent);
         let failed = told(&ended("s", Some("secret"), false), &on).unwrap();

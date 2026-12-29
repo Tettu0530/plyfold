@@ -116,6 +116,36 @@ async fn setup_runs_in_a_forks_pull_request_only_once_the_person_allows_it_there
     }
 }
 
+/// Where nobody has the session's window open, a phone is shown the question with the permissions
+#[cfg(unix)]
+#[tokio::test]
+async fn setup_commands_are_allowed_from_outside_for_one_time() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join(".plyfold.yaml"), "setup:\n  - echo ours > prepared.txt\n  - true\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "a"]);
+    let eng = engine(&root.path().join("state"));
+    // Not remembered: each session asks
+    for allow in [true, false] {
+        let session = start(&eng, &repo, None);
+        let (id, commands) = asked(&eng).await;
+        let [w] = eng.waiting().try_into().unwrap();
+        assert_eq!((w.session_id.as_str(), w.kind, w.id.as_str()), (id.as_str(), "permission", plyfold_core::setup::question_id(&commands).as_str()));
+        assert_eq!(w.tool_call.unwrap()["rawInput"]["command"], "echo ours > prepared.txt\ntrue");
+        let other = plyfold_core::setup::question_id(&["rm -rf x".into()]);
+        assert!(eng.respond_permission(&id, &other, Some("allow")).await.is_err(), "another list than the one shown");
+        eng.respond_permission(&id, &w.id, Some(if allow { "allow" } else { "skip" })).await.unwrap();
+        let session = session.await.unwrap();
+        assert_eq!(prepared(&session).as_deref(), allow.then_some("ours"));
+        assert!(eng.waiting().is_empty());
+        assert!(eng.respond_permission(&id, &w.id, Some("allow")).await.is_err(), "answered already");
+        eng.close_session(&session.id).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn setup_does_not_run_on_the_work_of_a_session_that_may_run_nothing() {
     let root = tempfile::tempdir().unwrap();

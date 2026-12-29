@@ -14,7 +14,21 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::launch::session_port;
-use crate::{CoreError, Engine, EngineEvent, Inner, repos};
+use crate::{CoreError, Engine, EngineEvent, Inner, PermissionChoice, Waiting, repos};
+
+/// How the question about setup commands is named among the permissions that wait (`Engine::waiting`), before the
+/// fingerprint of what is asked
+const QUESTION: &str = "plyfold-setup-";
+pub(crate) const ALLOW: &str = "allow";
+
+/// The id the question about these commands has in `Engine::waiting`
+pub fn question_id(commands: &[String]) -> String {
+    format!("{QUESTION}{}", fingerprint(commands))
+}
+
+pub(crate) fn is_question(permission: &str) -> bool {
+    permission.starts_with(QUESTION)
+}
 
 /// Where a session's repository setup stands (shown above its message box)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -446,6 +460,61 @@ impl Engine {
             }
         }
         remembered.map_err(|e| CoreError::SessionMessage(e.to_string()))
+    }
+
+    /// The questions about setup commands as permissions, for who answers those without the session's window: a phone
+    pub(crate) fn waiting_setups(&self) -> Vec<Waiting> {
+        let asked: Vec<String> = self.inner.setup_answers.lock().unwrap().keys().cloned().collect();
+        let setups = self.inner.setups.lock().unwrap();
+        let waiting = asked.into_iter().filter_map(|session_id| {
+            let Some(SetupProgress::Asking { commands, pull }) = setups.get(&session_id) else { return None };
+            let title = match pull {
+                Some(number) => plyfold_i18n::tr!(
+                    "プルリクエスト #{number} のファイルで準備コマンドを実行しますか？",
+                    "Run the setup commands on pull request #{number}?",
+                    "要对拉取请求 #{number} 的文件运行准备命令吗？",
+                    "¿Ejecutar los comandos de preparación con el pull request #{number}?",
+                    "Executar os comandos de preparação no pull request #{number}?",
+                    "Lancer les commandes de préparation sur la pull request #{number} ?",
+                    "풀 리퀘스트 #{number}의 파일로 준비 명령을 실행할까요?",
+                    "Запустить команды подготовки для запроса на слияние #{number}?"
+                ),
+                None => plyfold_i18n::tr!(
+                    "このリポジトリの .plyfold.yaml が準備コマンドの実行を求めています",
+                    "This repository's .plyfold.yaml asks to run setup commands",
+                    "此仓库的 .plyfold.yaml 请求运行准备命令",
+                    "El .plyfold.yaml de este repositorio pide ejecutar comandos de preparación",
+                    "O .plyfold.yaml deste repositório pede para executar comandos de preparação",
+                    "Le .plyfold.yaml de ce dépôt demande à lancer des commandes de préparation",
+                    "이 저장소의 .plyfold.yaml이 준비 명령 실행을 요청합니다",
+                    ".plyfold.yaml этого репозитория просит запустить команды подготовки"
+                ),
+            };
+            let option = |id: &str, kind: &str| PermissionChoice { option_id: id.into(), name: id.into(), kind: kind.into() };
+            Some(Waiting {
+                id: question_id(commands),
+                session_id,
+                kind: "permission",
+                title,
+                tool_call: Some(serde_json::json!({ "kind": "execute", "rawInput": { "command": commands.join("\n") } })),
+                options: vec![option(ALLOW, "allow_once"), option("skip", "reject_once")],
+                schema: None,
+            })
+        });
+        waiting.collect()
+    }
+
+    /// Answer the question `waiting` named, for this session and this time only: the list is not remembered
+    pub(crate) fn answer_setup_once(&self, id: &str, question: &str, allow: bool) -> Result<(), CoreError> {
+        let mut pending = self.inner.setup_answers.lock().unwrap();
+        // Another list may be asked about since
+        if pending.get(id).is_none_or(|p| format!("{QUESTION}{}", p.fingerprint) != question) {
+            return Err(CoreError::UnknownPermission(question.into()));
+        }
+        if let Some(asked) = pending.remove(id) {
+            let _ = asked.answer.send(allow);
+        }
+        Ok(())
     }
 
     /// Where the session's repository setup stands, when it has one in this run of the app
