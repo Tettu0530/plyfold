@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-29
+
 ### Security
 
 - Linking two computers: each side now proves that it knows the code before anything that gives access is sent, and the code itself is no longer sent. Only computers in the same tailnet can be linked. Both need this version or later; computers that are linked already stay linked.
@@ -1231,6 +1233,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.33.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.1
 [0.33.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.0
 [0.32.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.32.1
 [0.32.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.32.0
