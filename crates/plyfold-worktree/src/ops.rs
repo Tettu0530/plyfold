@@ -40,7 +40,7 @@ pub fn target(wt: &Worktree) -> Option<String> {
     }
 }
 
-fn is_ancestor(dir: &std::path::Path, commit: &str, of: &str) -> bool {
+pub(crate) fn is_ancestor(dir: &std::path::Path, commit: &str, of: &str) -> bool {
     crate::git_in(dir).args(["merge-base", "--is-ancestor", commit, of]).status().is_ok_and(|s| s.success())
 }
 

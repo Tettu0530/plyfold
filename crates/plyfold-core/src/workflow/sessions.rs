@@ -141,7 +141,19 @@ impl Engine {
                     Ok(commit) => {
                         let theirs = req.from.as_ref().and_then(|from| self.inner.workflow_access.lock().unwrap().get(from).map(|(a, _)| *a));
                         let set_up = access.runs_commands() || theirs.is_some_and(plyfold_store::Access::runs_commands);
-                        commit.map(|commit| StartCommit { commit, set_up })
+                        match commit {
+                            Some(commit) => {
+                                let base_branch = req.from.as_ref().and_then(|from| self.store().get_session(from).ok()).and_then(|r| r.base_branch);
+                                Some(StartCommit { commit, base_branch, set_up })
+                            }
+                            None => match self.start_commit(&repo, Some(&asking), access.runs_commands()).await {
+                                Ok(base) => base,
+                                Err(e) => {
+                                    unplace(None);
+                                    return Err(e.to_string());
+                                }
+                            },
+                        }
                     }
                     Err(e) => {
                         unplace(None);

@@ -411,6 +411,20 @@ impl Engine {
         Ok(out)
     }
 
+    /// For each session, the files in its worktree with changes that are not committed: deleting the worktree loses them.
+    /// None where git could not tell. Sessions without a worktree are left out
+    pub fn uncommitted_files(&self, ids: &[String]) -> Result<Vec<(String, Option<usize>)>, CoreError> {
+        let mut out = Vec::new();
+        for id in ids {
+            let rec = self.inner.store.get_session(id)?;
+            if let Some(wt) = worktree_of(&rec) {
+                let files = self.check_repo(&wt.repo).ok().and_then(|()| plyfold_worktree::uncommitted_files(&wt).ok());
+                out.push((id.clone(), files));
+            }
+        }
+        Ok(out)
+    }
+
     /// Delete the session and its record. With `remove_worktree`, also delete the worktree and its branch, unless
     /// another session still uses that worktree: then only the record goes, and the others are told it was kept. A branch
     /// with commits that are not merged anywhere is kept too (`git branch -d`) and returned, so the work is not lost

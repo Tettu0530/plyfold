@@ -605,10 +605,11 @@ impl Engine {
             let u = ultra_of(&w)?;
             (w.session_id.clone(), w.id.clone(), w.governance.access, u.orchestrator_profile.clone(), w.title.clone(), u.goal.clone())
         };
-        let repo = self.store().get_session(&parent).map_err(|e| e.to_string())?.repo_path.ok_or("The session that asked has no repository.")?;
-        let dir = repo.clone();
-        let has_commit = tokio::task::spawn_blocking(move || plyfold_worktree::head(std::path::Path::new(&dir)).is_some()).await.unwrap_or(false);
-        if !has_commit {
+        let asking = self.store().get_session(&parent).map_err(|e| e.to_string())?;
+        let repo = asking.repo_path.clone().ok_or("The session that asked has no repository.")?;
+        // The start branch picked on the start screen is the one the asking session was started from
+        let base = self.start_commit(&repo, Some(&asking), access.runs_commands()).await.map_err(|e| e.to_string())?;
+        if base.is_none() {
             return Err("The repository has no commit yet, so the orchestrator cannot get a worktree of its own.".into());
         }
         let store = self.store();
@@ -617,7 +618,7 @@ impl Engine {
         let child = self
             .start_session_from(
                 StartSession { profile: profile.clone(), title: session_title, repo: std::path::PathBuf::from(&repo), worktree: true, ..Default::default() },
-                None,
+                base,
                 |rec| {
                     let _ = store.set_delegate_of(&rec.id, &parent);
                     // Before its agent starts: it lists its tools while it does, and gets the orchestrator's only by this

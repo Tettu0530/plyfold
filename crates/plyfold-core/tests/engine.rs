@@ -956,6 +956,80 @@ async fn worktree_session_with_permission_and_diff() {
     assert!(!wt.exists());
 }
 
+/// Runs git in `dir` as a test author and returns what it prints
+fn git_out(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[tokio::test]
+async fn sessions_an_agent_asks_for_start_from_the_commit_it_has_checked_out() {
+    let root = tmp("start-commit");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    git_out(&repo, &["branch", "release"]);
+    git_out(&repo, &["commit", "-q", "--allow-empty", "-m", "main moved on"]);
+    let eng = engine(&root.join("state"), 60_000);
+    let lead = eng
+        .start_session(StartSession {
+            profile: "mock".into(),
+            title: "lead".into(),
+            repo: repo.clone(),
+            worktree: true,
+            base: Some("release".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let session = |id: &str| eng.store().get_session(id).unwrap();
+
+    // An Ultra Workflow's orchestrator starts from the branch picked for the session it was started from
+    let picked = git_out(&repo, &["rev-parse", "release"]);
+    let (w, orchestrator) = running_ultra(&eng, &lead.id, "hang", serde_json::json!({}), None).await;
+    assert_eq!(session(&orchestrator).base_ref.as_deref(), Some(picked.as_str()));
+    assert_eq!(session(&orchestrator).base_branch.as_deref(), Some("release"));
+    eng.stop_workflow(&w.id).await.unwrap();
+
+    // What the asking session committed is there; what it did not commit is not
+    let dir = PathBuf::from(lead.worktree_path.clone().unwrap());
+    std::fs::write(dir.join("committed.txt"), "1").unwrap();
+    git_out(&dir, &["add", "committed.txt"]);
+    git_out(&dir, &["commit", "-q", "-m", "work"]);
+    std::fs::write(dir.join("loose.txt"), "1").unwrap();
+    let commit = git_out(&dir, &["rev-parse", "HEAD"]);
+    let child = eng.delegate(&lead.id, delegate_request("mock", "summarize the parser", Some(30))).await.unwrap();
+    let child = session(&child.session);
+    assert_eq!(child.base_ref.as_deref(), Some(commit.as_str()));
+    assert_eq!(child.base_branch.as_deref(), Some("release"), "merged where the asking session's work goes");
+    assert!(child.branch.unwrap().starts_with("plyfold/summarize-the-parser-"));
+    let child_dir = PathBuf::from(child.worktree_path.unwrap());
+    assert!(child_dir.join("committed.txt").exists() && !child_dir.join("loose.txt").exists());
+
+    // The same for a workflow's sessions
+    let script = "const a = await plyfold.agent({ prompt: \"hi\" }); return a.session;";
+    let w = eng.request_workflow(&lead.id, workflow_request(script)).await.unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
+    let done = ultra_finished(&eng, &w.id).await;
+    let started = done.result.unwrap();
+    assert_eq!(session(started.as_str().unwrap()).base_ref.as_deref(), Some(commit.as_str()));
+
+    // A session that works in the folder itself: the folder's commit
+    let inside = eng
+        .start_session(StartSession { profile: "mock".into(), title: "inside".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let child = eng.delegate(&inside.id, delegate_request("mock", "hi", Some(30))).await.unwrap();
+    assert_eq!(session(&child.session).base_ref, Some(git_out(&repo, &["rev-parse", "HEAD"])));
+    assert_eq!(session(&child.session).base_branch.as_deref(), Some("main"));
+}
+
 #[tokio::test]
 async fn a_worktree_branch_is_named_after_the_prompt_starts_from_a_branch_and_can_be_renamed() {
     let base = tmp("start-branch");

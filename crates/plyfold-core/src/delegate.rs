@@ -248,11 +248,13 @@ impl Engine {
         let worktree = plyfold_worktree::head(std::path::Path::new(repo)).is_some();
         // Without a worktree it would work in the repository itself: then it only reads
         let access = if worktree { req.access } else { Access::ReadOnly };
+        let parent = store.get_session(asker).ok();
+        let base = if worktree { self.start_commit(repo, parent.as_ref(), access.runs_commands()).await? } else { None };
         let access_map = &self.inner.workflow_access;
         let child = self
             .start_session_from(
                 StartSession { profile: req.profile.clone(), title: title.clone(), repo: repo.into(), worktree, ..Default::default() },
-                None,
+                base,
                 |rec| {
                     // Before the workspace event, so the window learns the parent with the rest of the record
                     let _ = store.set_delegate_of(&rec.id, asker);

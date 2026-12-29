@@ -143,7 +143,7 @@ pub(crate) const DELEGATE_INSTRUCTIONS: &str = "Subagents in this session run as
 To hand off work, call the plyfold-mailbox delegate tool with your own profile (call list_profiles once if you do not know its name), \
 a self-contained prompt and wait_seconds of 0 to 10. A child can edit files but run no commands unless you set access to full_access: \
 set it when the task needs commands, as tests and builds do (the user may be asked to agree), and read_only when it only has to read. Several delegates may run at once. Each child works in its own git worktree \
-from the current commit, so it does not see uncommitted changes: commit first, or say in the prompt what it needs. \
+from the commit you have checked out, so it does not see uncommitted changes: commit first, or say in the prompt what it needs. \
 While children run, keep working on something else or end your turn; each child's answer arrives later as a message.";
 
 /// `_meta` that swaps Claude Code's own subagents for Plyfold sessions. A foreground subagent holds the turn, so
