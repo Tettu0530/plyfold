@@ -444,8 +444,40 @@ impl Engine {
     }
 
     pub fn pull_request(&self, id: &str) -> Result<Option<plyfold_worktree::remote::PullRequest>, CoreError> {
+        let (rec, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::remote::pull_request(&dir, rec.linked_pr.as_deref())?)
+    }
+
+    /// Link the pull request the person names (its number or address, in the session's repository) in place of the one of
+    /// the session's branch. None goes back to that one
+    pub fn link_pull_request(&self, id: &str, reference: Option<&str>) -> Result<SessionRecord, CoreError> {
+        let url = match reference {
+            Some(text) => {
+                let (_, dir) = self.git_workspace(id)?;
+                Some(plyfold_worktree::pr::find(&dir, text)?.url)
+            }
+            None => None,
+        };
+        self.set_linked_pr(id, url.as_deref())
+    }
+
+    fn set_linked_pr(&self, id: &str, url: Option<&str>) -> Result<SessionRecord, CoreError> {
+        self.inner.store.set_linked_pr(id, url)?;
+        let rec = self.inner.store.get_session(id)?;
+        self.inner.emit(EngineEvent::WorkspaceChanged { session: rec.clone() });
+        Ok(rec)
+    }
+
+    /// The end of the log of a failed job of GitHub Actions. `pr` is the address of the pull request it ran for
+    pub fn check_log(&self, id: &str, pr: &str, job: u64) -> Result<plyfold_worktree::pr::CheckLog, CoreError> {
         let (_, dir) = self.git_workspace(id)?;
-        Ok(plyfold_worktree::remote::pull_request(&dir)?)
+        Ok(plyfold_worktree::pr::check_log(&dir, pr, job)?)
+    }
+
+    /// What reviewers and others wrote on a pull request
+    pub fn pr_feedback(&self, id: &str, pr: &str) -> Result<plyfold_worktree::pr::Feedback, CoreError> {
+        let (_, dir) = self.git_workspace(id)?;
+        Ok(plyfold_worktree::pr::feedback(&dir, pr)?)
     }
 
     pub fn worktree_status(&self, id: &str) -> Result<plyfold_worktree::WtStatus, CoreError> {
@@ -552,6 +584,10 @@ impl Engine {
             None => self.inner.store.get_session(id)?.title,
         };
         let url = plyfold_worktree::ops::create_pr(&wt, &title, body.as_deref())?;
+        // The branch has a pull request of its own now. It exists whatever becomes of the link
+        if self.inner.store.get_session(id).is_ok_and(|rec| rec.linked_pr.is_some()) {
+            let _ = self.set_linked_pr(id, None);
+        }
         self.inner.notice_at(
             NoticeLevel::PullRequest,
             id,

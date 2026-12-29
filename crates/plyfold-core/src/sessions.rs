@@ -440,6 +440,8 @@ impl Engine {
                 stop_agent(inner, id, &live).await;
             }
             inner.store.set_workspace(id, Some(&dir), None, None, None)?;
+            // It was a pull request of the folder before
+            inner.store.set_linked_pr(id, None)?;
         }
         inner.notice(
             id,

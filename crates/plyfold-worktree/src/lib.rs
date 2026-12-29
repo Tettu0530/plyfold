@@ -14,6 +14,7 @@ pub mod include;
 mod manage;
 pub mod ops;
 mod pinned;
+pub mod pr;
 pub mod remote;
 pub mod search;
 pub mod start;
