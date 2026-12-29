@@ -159,7 +159,7 @@ impl Engine {
         let ask = plyfold_i18n::tr!(
             "この作業を別のエージェントに引き継ぎます。ファイルは変えずに、引き継ぎのメモを書いてください: 何を頼まれたか、何をしたか、何が残っているか、気をつけること。",
             "This work is being handed over to another agent. Without changing any files, write a handover note: what was asked, what was done, what is left, and anything to watch out for.",
-            "这项工作将交给另一个代理。请不要更改任何文件，写一份交接说明：被要求做什么、已完成什么、还剩什么、需要注意什么。",
+            "这项工作将交给另一个智能体。请不要更改任何文件，写一份交接说明：被要求做什么、已完成什么、还剩什么、需要注意什么。",
             "Este trabajo se va a transferir a otro agente. Sin modificar ningún archivo, escribe una nota de traspaso: qué se pidió, qué se hizo, qué falta y cualquier aspecto a tener en cuenta.",
             "Este trabalho está sendo transferido para outro agente. Sem alterar nenhum arquivo, escreva uma nota de passagem: o que foi pedido, o que foi feito, o que falta e qualquer ponto de atenção.",
             "Ce travail est transféré à un autre agent. Sans modifier aucun fichier, rédigez une note de passation : ce qui a été demandé, ce qui a été fait, ce qu'il reste à faire et tout point d'attention.",
@@ -247,7 +247,7 @@ fn handover_prompt(instructions: &[String], summary: Option<&str>, diff: &Diff) 
     let mut text = plyfold_i18n::tr!(
         "別のエージェントがこの作業フォルダーで進めていた作業を引き継いでください。\n\nこれまでに受けた指示（古い順）:\n{asked}\n\n前のエージェントの引き継ぎメモ:\n{note}\n\n変更のあったファイル:\n{files}\n\nベースとの差分:\n~~~~diff\n{patch}\n~~~~",
         "Take over the work another agent was doing in this working folder.\n\nThe instructions it was given (oldest first):\n{asked}\n\nIts handover note:\n{note}\n\nFiles changed:\n{files}\n\nDiff against the base:\n~~~~diff\n{patch}\n~~~~",
-        "请接手另一个代理在此工作文件夹中进行的工作。\n\n它收到的指令（从旧到新）：\n{asked}\n\n它的交接说明：\n{note}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~",
+        "请接手另一个智能体在此工作文件夹中进行的工作。\n\n它收到的指令（从旧到新）：\n{asked}\n\n它的交接说明：\n{note}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~",
         "Continúa el trabajo que otro agente estaba haciendo en esta carpeta de trabajo.\n\nLas instrucciones que recibió (de la más antigua a la más reciente):\n{asked}\n\nSu nota de traspaso:\n{note}\n\nArchivos modificados:\n{files}\n\nDiff respecto a la base:\n~~~~diff\n{patch}\n~~~~",
         "Assuma o trabalho que outro agente estava fazendo nesta pasta de trabalho.\n\nAs instruções que ele recebeu (da mais antiga para a mais recente):\n{asked}\n\nSua nota de passagem:\n{note}\n\nArquivos alterados:\n{files}\n\nDiff em relação à base:\n~~~~diff\n{patch}\n~~~~",
         "Prenez la suite du travail qu'un autre agent effectuait dans ce dossier de travail.\n\nLes instructions qu'il a reçues (de la plus ancienne à la plus récente) :\n{asked}\n\nSa note de passation :\n{note}\n\nFichiers modifiés :\n{files}\n\nDiff par rapport à la base :\n~~~~diff\n{patch}\n~~~~",

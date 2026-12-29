@@ -368,7 +368,7 @@ impl Engine {
                     plyfold_i18n::tr!(
                         "このエージェントには、操作の前に確認するモードが見つかりませんでした。会話でも、エージェントが確認せずにファイルを編集したりコマンドを実行したりすることがあります",
                         "This agent has no mode Plyfold knows to ask before acting, so even in a conversation it may edit files or run commands without asking",
-                        "未找到此代理在操作前确认的模式，因此即使在对话中，代理也可能不经确认就编辑文件或执行命令",
+                        "未找到此智能体在操作前确认的模式，因此即使在对话中，智能体也可能不经确认就编辑文件或执行命令",
                         "Este agente no tiene ningún modo que Plyfold reconozca para preguntar antes de actuar, por lo que incluso en una conversación puede editar archivos o ejecutar comandos sin preguntar",
                         "Este agente não tem nenhum modo que o Plyfold reconheça para perguntar antes de agir, portanto, mesmo em uma conversa, ele pode editar arquivos ou executar comandos sem perguntar",
                         "Cet agent ne dispose d'aucun mode reconnu par Plyfold pour demander avant d'agir ; même dans une conversation, il peut donc modifier des fichiers ou exécuter des commandes sans demander", "이 에이전트는 행동을 취하기 전에 요청을 받는 모드가 없습니다. 따라서 대화 중에도 요청 없이 파일을 편집하거나 명령을 실행할 수 있습니다.", "Этот агент не имеет режима, который позволял бы ему спрашивать разрешение перед выполнением действий. Поэтому даже в процессе разговора он может редактировать файлы или выполнять команды без какого-либо разрешения."

@@ -468,7 +468,7 @@ fn remote(name: &str, url: &str, advertised: bool, kind: &str) -> Result<(), Str
         return Err(plyfold_i18n::tr!(
             "MCP サーバー「{name}」は渡しません。このエージェントは {kind} に対応していません",
             "MCP server “{name}” was not passed. This agent does not support {kind}",
-            "未传递 MCP 服务器“{name}”。此代理不支持 {kind}",
+            "未传递 MCP 服务器“{name}”。此智能体不支持 {kind}",
             "No se pasó el servidor MCP “{name}”. Este agente no admite {kind}",
             "O servidor MCP “{name}” não foi passado. Este agente não oferece suporte a {kind}",
             "Le serveur MCP « {name} » n'a pas été transmis. Cet agent ne prend pas en charge {kind}",

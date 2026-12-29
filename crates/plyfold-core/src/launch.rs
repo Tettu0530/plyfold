@@ -339,7 +339,7 @@ impl Engine {
                                 fallback = Some(plyfold_i18n::tr!(
                                     "エージェントの側にこの会話の記録が見つからないため、新しいセッションを作りました（文脈は引き継がれません。Plyfold の記録は残っています）",
                                     "The agent has no record of this conversation, so a new session was created (context is not carried over; Plyfold keeps its own record)",
-                                    "代理端找不到此对话的记录，因此新建了会话（上下文不会延续。Plyfold 的记录仍会保留）",
+                                    "智能体端找不到此对话的记录，因此新建了会话（上下文不会延续。Plyfold 的记录仍会保留）",
                                     "El agente no tiene registro de esta conversación, por lo que se creó una nueva sesión (el contexto no se conserva; Plyfold mantiene su propio registro)",
                                     "O agente não tem registro desta conversa, portanto foi criada uma nova sessão (o contexto não é mantido; o Plyfold mantém seu próprio registro)",
                                     "L'agent n'a aucune trace de cette conversation, une nouvelle session a donc été créée (le contexte n'est pas conservé ; Plyfold conserve son propre historique)", "에이전트는 이 대화에 대한 기록이 없으므로, 새로운 세션이 생성되었습니다. (컨텐츠는 이어지지 않으며, Plyfold은 자체 기록을 유지합니다.)", "Агент не имеет записей этого разговора, поэтому была создана новая сессия (контекст не передается; Plyfold сохраняет свои записи)."
@@ -353,7 +353,7 @@ impl Engine {
                         fallback = Some(plyfold_i18n::tr!(
                             "このエージェントは開き直しに対応していないため、新しいセッションを作りました（文脈は引き継がれません）",
                             "This agent cannot reopen sessions, so a new session was created (context is not carried over)",
-                            "此代理不支持重新打开会话，因此新建了会话（上下文不会延续）",
+                            "此智能体不支持重新打开会话，因此新建了会话（上下文不会延续）",
                             "Este agente no puede reabrir sesiones, por lo que se creó una nueva sesión (el contexto no se conserva)",
                             "Este agente não pode reabrir sessões, portanto foi criada uma nova sessão (o contexto não é mantido)",
                             "Cet agent ne peut pas rouvrir de sessions, une nouvelle session a donc été créée (le contexte n'est pas conservé)", "이 에이전트는 세션을 다시 열 수 없으므로, 새로운 세션이 생성되었습니다 (컨텐츠는 이어지지 않습니다).", "Этот агент не может снова открывать сессии, поэтому была создана новая сессия (контекст не передается в следующую сессию)."
@@ -421,7 +421,7 @@ impl Engine {
                     plyfold_i18n::tr!(
                         "エージェントを起動できません: {e}",
                         "Cannot start the agent: {e}",
-                        "无法启动代理：{e}",
+                        "无法启动智能体：{e}",
                         "No se puede iniciar el agente: {e}",
                         "Não é possível iniciar o agente: {e}",
                         "Impossible de démarrer l'agent : {e}",

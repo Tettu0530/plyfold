@@ -446,7 +446,7 @@ pub fn validate_name(name: &str, config: &Config) -> Result<(), ProfileError> {
         return Err(ProfileError::Form(plyfold_i18n::tr!(
             "'{name}' はエージェントの名前なので使えません",
             "'{name}' is an agent name and cannot be used",
-            "'{name}' 是代理的名称，不能使用",
+            "'{name}' 是智能体的名称，不能使用",
             "'{name}' es el nombre de un agente y no se puede usar",
             "'{name}' é o nome de um agente e não pode ser usado",
             "'{name}' est un nom d'agent et ne peut pas être utilisé",

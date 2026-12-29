@@ -159,6 +159,7 @@ export const compare: Record<keyof typeof source, string> = {
   prCheckAgain: "Проверить снова",
   prTitle: "Заголовок",
   prBody: "Описание",
+  prPluginDecides: "Если плагин ({names}) задаёт заголовок или текст, используются они.",
   prConfirm: "Коммитит незакоммиченные изменения, отправляет {branch} и открывает PR в {base}.",
   prConfirmNoBase: "Коммитит незакоммиченные изменения, отправляет {branch} и открывает PR.",
   prBusy: "PR можно создать после завершения",

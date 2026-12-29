@@ -19,5 +19,6 @@ export const quota = {
   timeElapsed: "{percent}% of the time has passed",
   signed_out: "Not signed in",
   unsupported: "Usage limits aren’t available for this profile.",
+  pluginFailed: "The plugin could not read the usage limits: {error}",
   unavailable: "Could not read usage limits. Check the CLI installation and sign-in.",
 } satisfies Record<string, string>;

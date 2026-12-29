@@ -1248,6 +1248,8 @@ export interface QuotaReport {
   status: "ready" | "signed_out" | "unsupported" | "unavailable";
   plan: string | null;
   windows: QuotaWindow[];
+  /** Why a plugin's usage could not be read */
+  error?: string;
 }
 
 /** What a plugin's branch_status hook says about a session's branch */

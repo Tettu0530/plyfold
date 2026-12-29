@@ -14,7 +14,7 @@ export const app: Record<keyof typeof source, string> = {
   emptyView: "空视图",
   viewName: "视图名称",
   quitTitle: "仍有会话在运行",
-  quitDetail: "有 {count} 个会话正在运行。退出后，代理会在中途停止。",
+  quitDetail: "有 {count} 个会话正在运行。退出后，智能体会在中途停止。",
   quitMore: "另有 {count} 个",
   quitCancel: "取消",
   quitConfirm: "退出",

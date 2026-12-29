@@ -1607,7 +1607,7 @@ fn news(event: &EngineEvent, known: &mut Known, on: &Kinds, is_delegate: impl Fn
             plyfold_i18n::tr!(
                 "エージェントからの質問",
                 "Question from the agent",
-                "代理发来的问题",
+                "智能体发来的问题",
                 "Pregunta del agente",
                 "Pergunta do agente",
                 "Question de l'agent",

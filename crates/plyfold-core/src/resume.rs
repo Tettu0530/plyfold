@@ -94,7 +94,7 @@ impl Engine {
                     plyfold_i18n::tr!(
                         "片方のプロファイルが通常の設定を使うため、会話のファイルを写せません。エージェントが会話を開けないときは、新しい会話で続けます",
                         "One of the profiles uses the usual config, so the conversation's files cannot be copied; if the agent cannot open the conversation, it continues in a new one",
-                        "其中一个配置使用常规设置，因此无法复制对话文件；如果代理无法打开该对话，将在新对话中继续",
+                        "其中一个配置文件使用常规设置，因此无法复制对话文件；如果智能体无法打开该对话，将在新对话中继续",
                         "Uno de los perfiles usa la configuración habitual, por lo que no se pueden copiar los archivos de la conversación; si el agente no puede abrir la conversación, continuará en una nueva",
                         "Um dos perfis usa a configuração habitual, portanto os arquivos da conversa não podem ser copiados; se o agente não conseguir abrir a conversa, ele continuará em uma nova",
                         "L'un des profils utilise la configuration habituelle, les fichiers de la conversation ne peuvent donc pas être copiés ; si l'agent ne peut pas ouvrir la conversation, il poursuit dans une nouvelle", "프로필 중 하나는 일반적인 설정을 사용하기 때문에, 대화 파일을 복사할 수 없습니다. 에이전트가 대화 파일을 열 수 없다면, 새로운 대화로 이동합니다.", "Один из профилей использует обычную конфигурацию, поэтому файлы, связанные с разговором, не могут быть скопированы. Если агент не может открыть файлы, связанные с разговором, процесс продолжается в новом профиле."

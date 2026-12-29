@@ -291,7 +291,7 @@ pub(crate) fn rewind_context(turns: &[RewindTurn], kind: Branch) -> String {
         Branch::Fork => plyfold_i18n::tr!(
             "この会話は、前の会話をエージェントのある返答の時点で分岐して始めたものです。その返答までのやり取りを下にまとめます。ここまでの文脈として読み、これには返事をせず、この後に続くメッセージに答えてください。",
             "This conversation was forked from an earlier one at one of the agent's replies. The exchanges up to and including that reply follow. Read them as the context so far; do not reply to them, answer the message that comes after.",
-            "此对话是从之前的对话在代理的某条回复处分叉后开始的。以下是到那条回复为止的交流。请把它们当作目前的上下文阅读，不要回复它们，请回答之后的消息。",
+            "此对话是从之前的对话在智能体的某条回复处分叉后开始的。以下是到那条回复为止的交流。请把它们当作目前的上下文阅读，不要回复它们，请回答之后的消息。",
             "Esta conversación se bifurcó de una anterior en una de las respuestas del agente. A continuación están los intercambios hasta esa respuesta, incluida. Léelos como el contexto hasta ahora; no respondas a ellos, responde al mensaje que sigue.",
             "Esta conversa foi bifurcada de uma anterior em uma das respostas do agente. A seguir estão as trocas até essa resposta, inclusive. Leia-as como o contexto até aqui; não responda a elas, responda à mensagem que vem depois.",
             "Cette conversation a été bifurquée d'une conversation précédente à l'une des réponses de l'agent. Les échanges jusqu'à cette réponse incluse suivent. Lisez-les comme le contexte actuel ; n'y répondez pas, répondez au message qui suit.",

@@ -146,7 +146,7 @@ pub fn usage_from_transform(v: &Value) -> Result<crate::quota::QuotaReport, Stri
         .collect();
     let plan = v.get("plan").and_then(Value::as_str).map(|s| s.chars().take(80).collect());
     let status = if windows.is_empty() { crate::quota::QuotaStatus::Unavailable } else { crate::quota::QuotaStatus::Ready };
-    Ok(crate::quota::QuotaReport { status, plan, windows })
+    Ok(crate::quota::QuotaReport { status, plan, windows, error: None })
 }
 
 /// The windows in a provider's usage response
@@ -167,7 +167,7 @@ pub fn read_usage(spec: &UsageSpec, v: &Value) -> crate::quota::QuotaReport {
         .collect();
     let plan = spec.plan.as_deref().and_then(|p| v.pointer(p)).and_then(Value::as_str).map(str::to_string);
     let status = if windows.is_empty() { crate::quota::QuotaStatus::Unavailable } else { crate::quota::QuotaStatus::Ready };
-    crate::quota::QuotaReport { status, plan, windows }
+    crate::quota::QuotaReport { status, plan, windows, error: None }
 }
 
 /// Epoch seconds, epoch milliseconds or an RFC 3339 time, as epoch milliseconds

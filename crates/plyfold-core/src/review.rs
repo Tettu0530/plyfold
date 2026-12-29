@@ -294,7 +294,7 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
     let mut text = plyfold_i18n::tr!(
         "同じ指示を複数のエージェントに並べて実行させました。それぞれの結果を比べ、どれをマージすべきかを判断してください。ファイルの編集や、何かを変えるコマンドの実行はしないでください（ファイルを読むのは構いません）。\n\n共通の指示:\n{instruction}",
         "The same instruction was run side by side on several agents. Compare the results and decide which one to take. Do not edit files or run commands that change anything (reading files is fine).\n\nThe shared instruction:\n{instruction}",
-        "同一条指令被并行交给多个代理执行。请比较各自的结果，判断应采用哪一个。不要编辑文件，也不要运行会更改任何内容的命令（可以读取文件）。\n\n共同的指令：\n{instruction}",
+        "同一条指令被并行交给多个智能体执行。请比较各自的结果，判断应采用哪一个。不要编辑文件，也不要运行会更改任何内容的命令（可以读取文件）。\n\n共同的指令：\n{instruction}",
         "La misma instrucción se ejecutó en paralelo en varios agentes. Compara los resultados y decide cuál adoptar. No edites archivos ni ejecutes comandos que cambien algo (leer archivos está bien).\n\nLa instrucción compartida:\n{instruction}",
         "A mesma instrução foi executada em paralelo em vários agentes. Compare os resultados e decida qual adotar. Não edite arquivos nem execute comandos que alterem algo (ler arquivos tudo bem).\n\nA instrução compartilhada:\n{instruction}",
         "La même instruction a été exécutée en parallèle sur plusieurs agents. Comparez les résultats et décidez lequel adopter. Ne modifiez pas de fichiers et n'exécutez pas de commandes qui modifient quoi que ce soit (lire des fichiers est autorisé).\n\nL'instruction partagée :\n{instruction}",
@@ -363,7 +363,7 @@ fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>, sn
     let mut text = plyfold_i18n::tr!(
         "次の候補の差分をレビューしてください。ファイルの編集や、何かを変えるコマンドの実行はしないでください。\n\nそのエージェントが受けた最後の指示:\n{instruction}\n\n変更のあったファイル:\n{files}\n\nベースとの差分:\n~~~~diff\n{patch}\n~~~~",
         "Review the candidate changes below. Do not edit files or run commands that change anything.\n\nThe last instruction that agent was given:\n{instruction}\n\nFiles changed:\n{files}\n\nDiff against the base:\n~~~~diff\n{patch}\n~~~~",
-        "请审查以下候选的更改。不要编辑文件，也不要运行会更改任何内容的命令。\n\n该代理收到的最后一条指令：\n{instruction}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~",
+        "请审查以下候选的更改。不要编辑文件，也不要运行会更改任何内容的命令。\n\n该智能体收到的最后一条指令：\n{instruction}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~",
         "Revisa los cambios candidatos a continuación. No edites archivos ni ejecutes comandos que cambien algo.\n\nLa última instrucción que recibió ese agente:\n{instruction}\n\nArchivos modificados:\n{files}\n\nDiff respecto a la base:\n~~~~diff\n{patch}\n~~~~",
         "Revise as alterações candidatas abaixo. Não edite arquivos nem execute comandos que alterem algo.\n\nA última instrução dada a esse agente:\n{instruction}\n\nArquivos alterados:\n{files}\n\nDiff em relação à base:\n~~~~diff\n{patch}\n~~~~",
         "Examinez les modifications candidates ci-dessous. Ne modifiez pas de fichiers et n'exécutez pas de commandes qui modifient quoi que ce soit.\n\nLa dernière instruction donnée à cet agent :\n{instruction}\n\nFichiers modifiés :\n{files}\n\nDiff par rapport à la base :\n~~~~diff\n{patch}\n~~~~",

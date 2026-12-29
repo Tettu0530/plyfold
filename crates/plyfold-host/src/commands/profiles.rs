@@ -147,7 +147,7 @@ fn profile_not_found(name: &str) -> String {
     plyfold_i18n::tr!(
         "プロファイル '{name}' はありません",
         "Profile '{name}' not found",
-        "配置 '{name}' 不存在",
+        "配置文件 '{name}' 不存在",
         "No se encontró el perfil '{name}'",
         "Perfil '{name}' não encontrado",
         "Profil '{name}' introuvable",
@@ -224,7 +224,7 @@ pub(crate) async fn save_profile(state: &Host, form: ProfileForm, original: Opti
                 return Err(plyfold_i18n::tr!(
                     "'{}' という名前のプロファイルはもうあります",
                     "A profile named '{}' already exists",
-                    "名为 '{}' 的配置已存在",
+                    "名为 '{}' 的配置文件已存在",
                     "Ya existe un perfil llamado '{}'",
                     "Já existe um perfil chamado '{}'",
                     "Un profil nommé '{}' existe déjà",
@@ -238,7 +238,7 @@ pub(crate) async fn save_profile(state: &Host, form: ProfileForm, original: Opti
             return Err(plyfold_i18n::tr!(
                 "エージェント '{}' はありません",
                 "Agent '{}' not found",
-                "代理 '{}' 不存在",
+                "智能体 '{}' 不存在",
                 "No se encontró el agente '{}'",
                 "Agente '{}' não encontrado",
                 "Agent '{}' introuvable",
@@ -257,7 +257,7 @@ pub(crate) async fn save_profile(state: &Host, form: ProfileForm, original: Opti
             return Err(plyfold_i18n::tr!(
                 "切り替え先には、同じエージェントで API キーかカスタムプロバイダーを使うプロファイルだけを選べます（CLI のログインのまま使うプロファイルは選べません）",
                 "The fallback must be a profile of the same agent that uses an API key or a custom provider (not one that uses the CLI's own sign-in)",
-                "切换目标只能是同一代理中使用 API 密钥或自定义提供商的配置（不能选择沿用 CLI 登录的配置）",
+                "切换目标只能是同一智能体中使用 API 密钥或自定义提供商的配置文件（不能选择沿用 CLI 登录的配置）",
                 "El perfil alternativo debe pertenecer al mismo agente y usar una clave API o un proveedor personalizado (no uno que use el inicio de sesión propio del CLI)",
                 "O perfil alternativo deve ser do mesmo agente e usar uma chave API ou um provedor personalizado (não um que use o login próprio do CLI)",
                 "Le profil de secours doit appartenir au même agent et utiliser une clé API ou un fournisseur personnalisé (et non la connexion propre au CLI)",
@@ -345,7 +345,7 @@ pub(crate) async fn set_profile_key(state: &Host, name: String, value: String) -
             plyfold_i18n::tr!(
                 "このプロファイルはキーを使いません",
                 "This profile does not use a key",
-                "此配置不使用密钥",
+                "此配置文件不使用密钥",
                 "Este perfil no usa una clave",
                 "Este perfil não usa uma chave",
                 "Ce profil n'utilise pas de clé",

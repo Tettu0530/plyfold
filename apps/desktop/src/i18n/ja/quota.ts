@@ -19,5 +19,6 @@ export const quota = {
   timeElapsed: "時間の経過 {percent}%",
   signed_out: "ログインしていません",
   unsupported: "このプロファイルでは利用上限を表示できません。",
+  pluginFailed: "プラグインで利用上限を取得できませんでした: {error}",
   unavailable: "利用上限を取得できませんでした。CLI のインストールとログイン状態を確認してください。",
 } satisfies Record<string, string>;

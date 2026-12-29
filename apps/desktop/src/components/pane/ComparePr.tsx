@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { GH_INSTALL } from "@/lib/platform";
 import type { GhStatus, PullRequest, SessionRecord } from "@/lib/types";
 import { knownPr, notePullRequest, requestGitStatus, retryPullRequest, useGitStatus } from "@/state/gitStatus";
+import { usePluginsVersion } from "@/state/plugins";
 import { useStore } from "@/state/store";
 import { Spinner } from "../icons";
 import { CompareAction as Action } from "./CompareAction";
@@ -57,6 +58,24 @@ function nextStep(status: GhStatus): string | null {
  * Check that gh can open a PR, then the drafted title and body to edit, then push and create. Uncommitted changes
  * are committed first (as merging does)
  */
+/** The plugins that may set the title and body of this repository's pull requests: what they give wins over the form */
+function usePrPlugins(repo: string | null): string[] {
+  const version = usePluginsVersion((s) => s.n);
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.listPlugins(repo ? [repo] : []).then(
+      (all) =>
+        live && setNames(all.filter((p) => p.hooks_enabled && p.state.kind === "loaded" && p.hooks.some((h) => h.on === "pr_create")).map((p) => p.name)),
+      () => live && setNames([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [repo, version]);
+  return names;
+}
+
 export function CandidatePrForm({
   r,
   base,
@@ -80,6 +99,7 @@ export function CandidatePrForm({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const deciding = usePrPlugins(r.repo_path);
 
   useEffect(() => {
     let alive = true;
@@ -187,6 +207,7 @@ export function CandidatePrForm({
               }}
             />
           </label>
+          {deciding.length > 0 && <p className="m-0 text-xs text-muted-foreground">{t("compare.prPluginDecides", { names: deciding.join(", ") })}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <span className="grow text-xs text-muted-foreground">
               {base ? t("compare.prConfirm", { branch: r.branch ?? "", base }) : t("compare.prConfirmNoBase", { branch: r.branch ?? "" })}
