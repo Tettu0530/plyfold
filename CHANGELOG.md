@@ -12,6 +12,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - An agent that wants to delegate with full access is asked about unless you chose a mode that never asks in Plyfold. The mode an agent reports by itself no longer counts, so after reopening a session you may be asked again.
 - The build checks that the bundled Open Artifact is exactly the published package.
 - `plyfold-probe` reads `probe.local.toml` only with `--local`, and regrades only from the private folder a run of this version made.
+- Pages in the browser pane have no way to any of the app's commands. Only the app's own page does.
 
 ## [0.33.0] - 2026-12-28
 
