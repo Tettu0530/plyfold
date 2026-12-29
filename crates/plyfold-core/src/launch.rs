@@ -122,11 +122,7 @@ impl Engine {
                 resolved.spawn.env_set.push(("PORT".into(), port.to_string()));
                 resolved.spawn.env_set.push(("PLYFOLD_PORT".into(), port.to_string()));
             }
-            let mut msg = format!("起動: {} {}", resolved.spawn.command, resolved.spawn.args.join(" "));
-            if !resolved.env_summary.is_empty() {
-                msg += &format!("（{}）", resolved.env_summary.join(", "));
-            }
-            inner.notice(id, msg);
+            inner.notice(id, launch_notice(&resolved.spawn.command, &resolved.spawn.args, &resolved.env_summary));
 
             // Hold a weak reference to avoid an Inner → Live → connection → sink → Inner cycle.
             // `profile` is fixed for the lifetime of this Live connection (switching profiles relaunches).
@@ -440,6 +436,34 @@ impl Engine {
     }
 }
 
+/// What a session shows when its agent starts: the command line and the variables set for it (secrets masked)
+fn launch_notice(command: &str, args: &[String], env: &[String]) -> String {
+    let line = std::iter::once(command).chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
+    if env.is_empty() {
+        return plyfold_i18n::tr!(
+            "起動: {line}",
+            "Started: {line}",
+            "已启动：{line}",
+            "Iniciado: {line}",
+            "Iniciado: {line}",
+            "Démarré : {line}",
+            "시작: {line}",
+            "Запущено: {line}"
+        );
+    }
+    let env = env.join(", ");
+    plyfold_i18n::tr!(
+        "起動: {line}（{env}）",
+        "Started: {line} ({env})",
+        "已启动：{line}（{env}）",
+        "Iniciado: {line} ({env})",
+        "Iniciado: {line} ({env})",
+        "Démarré : {line} ({env})",
+        "시작: {line} ({env})",
+        "Запущено: {line} ({env})"
+    )
+}
+
 /// Ports handed to sessions, clear of the usual defaults (3000, 5173, 8000, 8080)
 const PORTS: std::ops::RangeInclusive<u16> = 3101..=3999;
 
@@ -479,5 +503,17 @@ pub(crate) fn release_mailbox(inner: &Inner, id: &str, live: &Live) {
     let Some(token) = live.mailbox_token.lock().unwrap().take() else { return };
     if let Some(mailbox) = inner.mailbox.read().unwrap().as_ref() {
         mailbox.forget(id, Some(&token));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_launch_notice_shows_the_command_and_its_variables() {
+        let args = ["-y".to_string(), "agent".to_string()];
+        assert_eq!(launch_notice("npx", &args, &[]), "起動: npx -y agent");
+        assert_eq!(launch_notice("agent", &[], &["A=1".into(), "B=2".into()]), "起動: agent（A=1, B=2）");
     }
 }
