@@ -807,8 +807,6 @@ async fn branch_switch_waits_for_other_sessions_using_the_same_repository() {
 
 #[tokio::test]
 async fn verdict_session_is_asked_with_every_run() {
-    use std::collections::HashMap;
-
     let base = tmp("verdict");
     let repo = base.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -819,12 +817,12 @@ async fn verdict_session_is_asked_with_every_run() {
     let a = eng.start_session(request("one")).await.unwrap();
     // One run is not a comparison
     eng.set_run_group(&a.id, Some("g")).unwrap();
-    let no_facts = HashMap::new();
-    assert!(matches!(eng.compare_verdict("g", "mock", "do it", &no_facts).await, Err(plyfold_core::CoreError::NotEnoughRuns)));
+    assert!(matches!(eng.compare_verdict("g", "mock", "do it", &[]).await, Err(plyfold_core::CoreError::NotEnoughRuns)));
 
     let b = eng.start_session(request("two")).await.unwrap();
     eng.set_run_group(&b.id, Some("g")).unwrap();
-    let facts = HashMap::from([(a.id.clone(), "time 1s".to_string())]);
+    // Numbered as given, whichever started first
+    let facts = [(b.id.clone(), "time 2s".to_string()), (a.id.clone(), "time 1s".to_string())];
     let verdict = eng.compare_verdict("g", "mock", "do it", &facts).await.unwrap();
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &verdict)).await;
     let record = eng.store().get_session(&verdict).unwrap();
@@ -835,6 +833,9 @@ async fn verdict_session_is_asked_with_every_run() {
     assert_eq!(recorded, std::fs::canonicalize(&repo).unwrap());
     let sent = eng.store().events(&verdict, None, 2000).unwrap().into_iter().map(|e| e.payload).collect::<Vec<_>>().join("\n");
     assert!(sent.contains("do it") && sent.contains("time 1s"), "the request is missing the instruction or numbers");
+    let place = |run: &str, facts: &str| sent.find(&format!(" {run}: mock")).zip(sent.find(facts)).unwrap();
+    let ((first, two), (second, one)) = (place("1", "time 2s"), place("2", "time 1s"));
+    assert!(first < two && two < second && second < one, "the runs are not numbered in the order given");
 }
 
 #[tokio::test]

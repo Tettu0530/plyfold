@@ -121,6 +121,7 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
   const members = useStore(useShallow(useHeldSelector((s: State) => memberIds.flatMap((id) => (s.sessions[id] ? [s.sessions[id]] : [])))));
   // The verdict on this comparison, if one was asked for: which run it names to take
   const verdictId = useStore((s) => s.verdicts[group]);
+  const numbered = useStore((s) => (verdictId ? s.verdictRuns[verdictId] : undefined));
   const verdictView = useStore(useHeldSelector((s: State) => (verdictId ? s.sessions[verdictId] : undefined)));
   const answer = useMemo(() => (verdictView?.transcript.items ?? []).flatMap((it) => (it.kind === "agent" ? [it.text] : [])).join("\n"), [verdictView]);
   // Not answered yet; a conversation that is not loaded (after a restart) is opened from the button instead
@@ -131,9 +132,10 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
         ? verdictChoice(
             answer,
             members.map((m) => m.record),
+            numbered,
           )
         : null,
-    [answer, members],
+    [answer, members, numbered],
   );
   const checks = useCompareChecks(group, members[0]?.record.repo_path ?? null, members, active);
   const mergeTarget = useMergeTarget(members[0]?.record.id, active);
@@ -363,7 +365,11 @@ function VerdictBar({
         return [m.record.id, `time ${sum.ms > 0 ? seconds(sum.ms) : "—"} · tokens ${tokenCounts} · cost ${cost}`];
       });
       const id = await api.compareVerdict(group, profile, first?.kind === "user" ? first.text : "", facts);
-      useStore.getState().setVerdict(group, id);
+      useStore.getState().setVerdict(
+        group,
+        id,
+        members.map((m) => m.record.id),
+      );
       await useStore.getState().openInPane(id);
     } catch (e) {
       setError(String(e));

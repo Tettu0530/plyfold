@@ -243,7 +243,9 @@ export interface State extends PaneTabs {
   filePages: Record<string, FilePage>;
   /** The session that judged a comparison, by run group (kept on this machine, so the answer is found again) */
   verdicts: Record<string, string>;
-  setVerdict: (group: string, session: string) => void;
+  /** The runs each verdict was asked about, in the order they were numbered for it (by verdict session) */
+  verdictRuns: Record<string, string[]>;
+  setVerdict: (group: string, session: string, runs: string[]) => void;
   comparisonSummaries: Record<string, ComparisonSummary>;
   setComparisonSummary: (group: string, summary: ComparisonSummary) => void;
   /** Open a web page in a pane (a free one, or one more pane) */

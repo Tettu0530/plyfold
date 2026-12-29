@@ -84,6 +84,7 @@ export function useIsGitFolder(path: string | null | undefined): boolean {
 }
 
 const VERDICTS_KEY = "plyfold.verdicts";
+const VERDICT_RUNS_KEY = "plyfold.verdictRuns";
 const SUMMARIES_KEY = "plyfold.comparisonSummaries";
 /** Attention notices (error, stalled, waiting) the person has read: kept across restarts */
 const READ_ATTENTION_KEY = "plyfold.readAttention";
@@ -135,6 +136,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     viewTabs: savedViews.tabs,
     ...draftActions(set, get),
     verdicts: readComparisonSessions(VERDICTS_KEY),
+    verdictRuns: readComparisonSessions(VERDICT_RUNS_KEY),
     comparisonSummaries: readComparisonSessions(SUMMARIES_KEY),
     setComparisonSummary: (group, summary) =>
       set((s) => {
@@ -146,15 +148,19 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         }
         return { comparisonSummaries };
       }),
-    setVerdict: (group, session) =>
+    setVerdict: (group, session, runs) =>
       set((s) => {
         const verdicts = { ...s.verdicts, [group]: session };
+        // The one it replaces is not read again
+        const verdictRuns = { ...s.verdictRuns, [session]: runs };
+        if (s.verdicts[group] !== session) delete verdictRuns[s.verdicts[group]];
         try {
+          localStorage.setItem(VERDICT_RUNS_KEY, JSON.stringify(verdictRuns));
           localStorage.setItem(VERDICTS_KEY, JSON.stringify(verdicts));
         } catch {
           // Not remembered, still applied
         }
-        return { verdicts };
+        return { verdicts, verdictRuns };
       }),
     ...engineActions(set, get, savedViews.live),
     profiles: [],

@@ -348,8 +348,10 @@ describe("workflows, comparisons and kept branches", () => {
   });
 
   it("remembers a comparison's verdict, and lists each kept branch once", () => {
-    get().setVerdict("g", "a");
+    get().setVerdict("g", "old", ["x", "y"]);
+    get().setVerdict("g", "a", ["y", "x"]);
     expect(get().verdicts).toEqual({ g: "a" });
+    expect(get().verdictRuns).toEqual({ a: ["y", "x"] });
     const branch = (repo: string) => ({ branch: "b", repo }) as never;
     get().noteKeptBranches([branch("/1")]);
     get().noteKeptBranches([branch("/2")]);
