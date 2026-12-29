@@ -4,6 +4,18 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-29
+
+### Security
+
+- Linking two computers: each side now proves that it knows the code before anything that gives access is sent, and the code itself is no longer sent. Only computers in the same tailnet can be linked. Both need this version or later; computers that are linked already stay linked.
+- Trust in a repository now goes with its git directory. When another one lies in its place, Plyfold looks at what it brings again and asks if it names programs. This also covers sessions that work directly in the folder, without a worktree.
+- Plyfold asks before it uses a repository whose git settings are a link to another place or lie among its own files, since those can change with a pull.
+- An agent that wants to delegate with full access is asked about unless you chose a mode that never asks in Plyfold. The mode an agent reports by itself no longer counts, so after reopening a session you may be asked again.
+- The build checks that the bundled Open Artifact is exactly the published package.
+- `plyfold-probe` reads `probe.local.toml` only with `--local`, and regrades only from the private folder a run of this version made.
+- Pages in the browser pane have no way to any of the app's commands. Only the app's own page does.
+
 ## [0.33.0] - 2026-12-28
 
 ### Added
@@ -1221,6 +1233,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.33.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.1
 [0.33.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.0
 [0.32.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.32.1
 [0.32.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.32.0

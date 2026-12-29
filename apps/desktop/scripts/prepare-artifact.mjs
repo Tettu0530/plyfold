@@ -4,7 +4,7 @@ import { chmod, cp, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { fileHash, updateFolder } from "./bundled-files.mjs";
+import { fileHash, folderHash, updateFolder } from "./bundled-files.mjs";
 import { patchBundledArtifact } from "./patch-artifact.mjs";
 
 const version = "24.22.3";
@@ -29,6 +29,9 @@ const executables = {
   "win32-arm64": checksums["win32-arm64"],
   "win32-x64": checksums["win32-x64"],
 };
+// The folderHash of the published package. After changing its version, take the hash from the package itself: unpack what
+// `npm pack @open-artifact/cli@<version>` downloads, and compare its checksum with the one in package-lock.json
+const cliChecksum = "5f3b0f8a378cd059353e4ba3245a24f3337ee49723334d65cc7eb7f5cd7552c0";
 const licenseChecksum = "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace";
 
 async function download(url, sha256) {
@@ -84,8 +87,12 @@ if ((await fileHash(license)) !== licenseChecksum) {
   await rm(license, { recursive: true, force: true });
   await writeFile(license, text);
 }
-// Made anew each time (well under a second) and compared, so what is bundled always comes from the installed package
+// Made anew each time (well under a second) and compared, so what is bundled always comes from the installed package,
+// which has to hold exactly what was published
 await updateFolder(join(resources, "cli"), async (staging) => {
   await cp(cli, staging, { recursive: true });
+  if ((await folderHash(staging)) !== cliChecksum) {
+    throw new Error("node_modules/@open-artifact/cli is not the published package. Run npm ci, then try again");
+  }
   await patchBundledArtifact(staging);
 });

@@ -1,6 +1,6 @@
 [package]
 name = "plyfold-desktop"
-version = "0.33.0"
+version = "0.33.1"
 edition = "2024"
 license.workspace = true
 repository.workspace = true
@@ -15,13 +15,13 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-plyfold-core = { version = "0.33.0", path = "../../../crates/plyfold-core" }
-plyfold-acp = { version = "0.33.0", path = "../../../crates/plyfold-acp" }
-plyfold-host = { version = "0.33.0", path = "../../../crates/plyfold-host" }
-plyfold-i18n = { version = "0.33.0", path = "../../../crates/plyfold-i18n" }
-plyfold-profile = { version = "0.33.0", path = "../../../crates/plyfold-profile" }
-plyfold-store = { version = "0.33.0", path = "../../../crates/plyfold-store" }
-plyfold-worktree = { version = "0.33.0", path = "../../../crates/plyfold-worktree" }
+plyfold-core = { version = "0.33.1", path = "../../../crates/plyfold-core" }
+plyfold-acp = { version = "0.33.1", path = "../../../crates/plyfold-acp" }
+plyfold-host = { version = "0.33.1", path = "../../../crates/plyfold-host" }
+plyfold-i18n = { version = "0.33.1", path = "../../../crates/plyfold-i18n" }
+plyfold-profile = { version = "0.33.1", path = "../../../crates/plyfold-profile" }
+plyfold-store = { version = "0.33.1", path = "../../../crates/plyfold-store" }
+plyfold-worktree = { version = "0.33.1", path = "../../../crates/plyfold-worktree" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # unstable: a webview inside the main window (the browser pane)

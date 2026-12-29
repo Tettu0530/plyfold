@@ -32,6 +32,9 @@ impl Engine {
         let opts = live.client.set_config_option(&live.sid(), config_id, value).await?;
         {
             let mut info = live.info.lock().unwrap();
+            if info.option(Category::Mode).is_some_and(|o| o.id == config_id) {
+                *live.chosen_mode.lock().unwrap() = Some(value.to_string());
+            }
             info.set_config(&opts);
             let mut pending = live.pending_restore.lock().unwrap();
             if info.option(Category::Model).is_some() {
@@ -98,6 +101,7 @@ impl Engine {
         let live = self.inner.live(id)?;
         live.client.set_mode(&live.sid(), mode_id).await?;
         live.info.lock().unwrap().current_mode = Some(mode_id.to_string());
+        *live.chosen_mode.lock().unwrap() = Some(mode_id.to_string());
         emit_info(&self.inner, id, &live);
         Ok(())
     }

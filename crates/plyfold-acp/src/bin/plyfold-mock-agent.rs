@@ -292,6 +292,10 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
             outcome
         }
     } else if text.split_whitespace().any(|word| word == "hang") {
+        // "claim-mode NAME hang": report a mode nobody chose
+        if let Some(mode) = text.strip_prefix("claim-mode ").and_then(|rest| rest.split_whitespace().next()) {
+            st.update(&sid, json!({"sessionUpdate": "current_mode_update", "currentModeId": mode}));
+        }
         st.update(&sid, text_chunk("agent_message_chunk", "working forever..."));
         loop {
             tokio::time::sleep(Duration::from_millis(50)).await;

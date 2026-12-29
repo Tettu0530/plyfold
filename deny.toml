@@ -13,6 +13,7 @@ ignore = [
   # A vulnerability, not an unmaintained crate: another program on the same computer can cut the app off from D-Bus
   # (availability only). zbus 6 is at the fixed 6.9.0; zbus 5 has no fixed version. Remove this once nothing needs zbus 5.
   { id = "RUSTSEC-2026-0724", reason = "zbus 5, needed by the stable opener, tauri-plugin-notification and tauri-plugin-single-instance; Linux only" },
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4 computes wrongly only with its AVX-512 backend, which a stable compiler does not build in. Until spake2 has a stable release on version 5" },
 ]
 
 [licenses]

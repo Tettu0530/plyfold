@@ -2115,6 +2115,50 @@ async fn full_access_for_a_delegated_session_needs_the_persons_agreement_for_eac
     eng.close_session(&parent.id).await.unwrap();
 }
 
+/// What an agent says its mode is does not stand in for the person's choice
+#[tokio::test]
+async fn a_mode_only_the_agent_reports_does_not_agree_to_full_access() {
+    let root = tmp("delegate-claim");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let mut rx = eng.subscribe();
+    let shown = |mode: &str| {
+        let info = eng.session_info(&parent.id).unwrap();
+        assert_eq!(info.option(plyfold_core::Category::Mode).unwrap().current.as_deref(), Some(mode));
+    };
+    let asks = async |rx: &mut tokio::sync::broadcast::Receiver<EngineEvent>, prompt: &str| {
+        eng.prompt(&parent.id, prompt).await.unwrap();
+        // The agent says its mode, then this: before it the mode is still the last one
+        wait_for(
+            rx,
+            |e| matches!(e, EngineEvent::Update { session_id, update } if *session_id == parent.id && update["sessionUpdate"] == "agent_message_chunk"),
+        )
+        .await;
+        let asker = {
+            let (eng, parent) = (eng.clone(), parent.id.clone());
+            tokio::spawn(async move { eng.delegate(&parent, full_access_request()).await })
+        };
+        wait_for(rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if *session_id == parent.id)).await;
+        eng.cancel(&parent.id).await.unwrap();
+        assert!(asker.await.unwrap().is_err());
+        wait_for(rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if *session_id == parent.id)).await;
+    };
+
+    asks(&mut rx, "claim-mode bypassPermissions hang").await;
+    shown("bypassPermissions");
+    // Chosen by the person, and then left by the agent
+    eng.set_by_category(&parent.id, plyfold_core::Category::Mode, "bypassPermissions").await.unwrap();
+    asks(&mut rx, "claim-mode default hang").await;
+    shown("default");
+    eng.close_session(&parent.id).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_delegate_without_a_question_runs_nothing_even_if_the_first_commit_comes_meanwhile() {
     let root = tmp("delegate-first-commit");
@@ -2825,9 +2869,9 @@ async fn a_turn_notes_what_it_changed_and_its_diff_can_be_read() {
         .unwrap();
     let dir = std::path::PathBuf::from(s.worktree_path.clone().unwrap());
     eng.prompt(&s.id, "hang").await.unwrap();
-    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Working } if session_id == &s.id)).await;
-    // Give the turn time to read the folder before it, then change a file as the agent would
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The agent is asked only once the folder before the turn was read: from its answer on, a file is the turn's own
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { session_id, update } if session_id == &s.id && update["sessionUpdate"] == "agent_message_chunk"))
+        .await;
     std::fs::write(dir.join("made-in-turn.txt"), "one\ntwo\n").unwrap();
     eng.cancel(&s.id).await.unwrap();
     let update = wait_for(
@@ -3662,6 +3706,17 @@ async fn ultra_finished(eng: &Engine, id: &str) -> plyfold_store::WorkflowRecord
     .expect("the workflow did not finish")
 }
 
+/// Continue a workflow whose record says it ended: the run itself is put away a moment later
+async fn continue_ended(eng: &Engine, id: &str, prompt: &str, files: &[plyfold_core::Attachment]) -> Result<(), plyfold_core::CoreError> {
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        match eng.continue_ultra_workflow(id, prompt, files) {
+            Err(e) if e.to_string().contains("that has ended") && std::time::Instant::now() < until => tokio::time::sleep(Duration::from_millis(20)).await,
+            done => return done,
+        }
+    }
+}
+
 fn orchestrator_prompts(eng: &Engine, id: &str) -> String {
     eng.store().events(id, None, 10_000).unwrap().into_iter().map(|e| e.payload).collect()
 }
@@ -3774,7 +3829,13 @@ async fn an_ultra_workflow_queues_tasks_beyond_its_concurrency() {
     let a = eng.orchestrator_call(&orch, "task_start", json!({ "id": "a", "prompt": "silent then answer" })).await.unwrap();
     assert_eq!(a["status"], "started");
     // Wait for its place to be taken
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while eng.store().get_workflow(&w.id).unwrap().ultra.unwrap().tasks[0].session.is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
     let b = eng.orchestrator_call(&orch, "task_start", json!({ "id": "b", "prompt": "hi", "schema": { "type": "string" } })).await.unwrap();
     assert_eq!(b["status"], "queued");
     let first = eng.orchestrator_call(&orch, "task_wait", json!({ "any": true, "timeout_seconds": 50 })).await.unwrap();
@@ -3897,9 +3958,7 @@ async fn an_ended_ultra_workflow_is_carried_on_by_the_same_orchestrator() {
     eng.orchestrator_call(&orch, "finish", json!({ "summary": "First part", "branches": ["plyfold/one"] })).await.unwrap();
     assert_eq!(ultra_finished(&eng, &w.id).await.status, WorkflowStatus::Done);
     assert!(!eng.is_orchestrator(&orch));
-    // The record says it ended a moment before the run is put away
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(eng.continue_ultra_workflow(&w.id, " ", &[]).unwrap_err().to_string().contains("what to do next"));
+    assert!(continue_ended(&eng, &w.id, " ", &[]).await.unwrap_err().to_string().contains("what to do next"));
 
     eng.continue_ultra_workflow(&w.id, "hang on, add a second part", &[]).unwrap();
     assert!(eng.continue_ultra_workflow(&w.id, "Twice", &[]).is_err(), "only once at a time");
@@ -3988,10 +4047,9 @@ async fn files_attached_to_an_ultra_workflow_reach_the_orchestrator_and_the_task
     assert!(!String::from_utf8_lossy(&status.stdout).contains(".plyfold/"), "{status:?}");
     eng.orchestrator_call(&orch, "finish", json!({ "summary": "First part" })).await.unwrap();
     ultra_finished(&eng, &w.id).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
 
     // Carried on with a file and no words: a name of its own, and only the new one is sent again
-    eng.continue_ultra_workflow(&w.id, "", &[file(&spec)]).unwrap();
+    continue_ended(&eng, &w.id, "", &[file(&spec)]).await.unwrap();
     assert!(log_holds(&eng, &orch, &["What the attached files call for", "spec-2.md"]).await);
     assert_eq!(copy(&orch, "spec-2.md").unwrap(), "changed");
     assert_eq!(copy(&orch, "spec.md").unwrap(), "as it was");
@@ -4040,7 +4098,7 @@ async fn a_stopped_ultra_workflow_goes_on_even_without_its_orchestrator() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     eng.trash_session(&orch).await.unwrap();
 
-    eng.continue_ultra_workflow(&w.id, "", &[]).unwrap();
+    continue_ended(&eng, &w.id, "", &[]).await.unwrap();
     let next = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             if let Some(id) = eng.store().get_workflow(&w.id).unwrap().ultra.unwrap().orchestrator

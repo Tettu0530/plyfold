@@ -1,6 +1,6 @@
 [package]
 name = "plyfold-host"
-version = "0.33.0"
+version = "0.33.1"
 edition = "2024"
 license.workspace = true
 repository.workspace = true
@@ -12,11 +12,11 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "json
 base64 = "0.23.1"
 futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.3"
-plyfold-core = { version = "0.33.0", path = "../plyfold-core" }
-plyfold-i18n = { version = "0.33.0", path = "../plyfold-i18n" }
-plyfold-profile = { version = "0.33.0", path = "../plyfold-profile" }
-plyfold-store = { version = "0.33.0", path = "../plyfold-store" }
-plyfold-worktree = { version = "0.33.0", path = "../plyfold-worktree" }
+plyfold-core = { version = "0.33.1", path = "../plyfold-core" }
+plyfold-i18n = { version = "0.33.1", path = "../plyfold-i18n" }
+plyfold-profile = { version = "0.33.1", path = "../plyfold-profile" }
+plyfold-store = { version = "0.33.1", path = "../plyfold-store" }
+plyfold-worktree = { version = "0.33.1", path = "../plyfold-worktree" }
 portable-pty = "0.9"
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
@@ -25,6 +25,7 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring", "s
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.11"
+spake2 = "0.4"
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 url = "2.5.9"
 

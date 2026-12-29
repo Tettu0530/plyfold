@@ -32,6 +32,7 @@ pub use events::{EventKind, EventRecord};
 pub use history::{History, HistoryCursor, HistoryPage, TranscriptPageChunk};
 pub use sessions::{NewSession, SessionRecord, SessionStatus};
 pub use tool_activity::{ToolActivity, ToolTally};
+pub use trust::Trusted;
 pub(crate) use usage::usage_kind;
 pub use usage::{ResultCursor, UsageEvent};
 pub use workflow::{

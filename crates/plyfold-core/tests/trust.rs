@@ -164,6 +164,73 @@ async fn a_repository_that_was_clean_when_a_session_started_stays_trusted() {
     assert_eq!(e.untrusted_repo(&place.repo).unwrap(), None);
 }
 
+/// The git directory is what is trusted, not whatever lies in its place later
+#[tokio::test]
+async fn another_git_directory_in_a_trusted_repository_is_looked_at_anew() {
+    let place = plain();
+    let state = place.root.join("state");
+    let e = engine(&state);
+    let session = e.start_session(start(&place.repo, false)).await.unwrap();
+    let git_dir = place.repo.join(".git");
+    let swap_in_a_copy = || {
+        let copy = place.root.join("copy");
+        assert!(std::process::Command::new("cp").arg("-R").args([&git_dir, &copy]).status().unwrap().success());
+        std::fs::remove_dir_all(&git_dir).unwrap();
+        std::fs::rename(&copy, &git_dir).unwrap();
+    };
+
+    // One that brings nothing goes on without a question
+    swap_in_a_copy();
+    e.view_diff(&session.id, DiffView::Working, Default::default()).unwrap();
+
+    place.bring_programs();
+    swap_in_a_copy();
+    refused(e.view_diff(&session.id, DiffView::Working, Default::default()), &place.repo);
+    refused(e.view_diff(&session.id, DiffView::All, Default::default()), &place.repo);
+    refused(e.file_states(&place.repo), &place.repo);
+    refused(e.commit(&session.id, "x"), &place.repo);
+    e.close_session(&session.id).await.unwrap();
+    // Nor does it pass after a restart
+    let e = engine(&state);
+    refused(e.file_states(&place.repo), &place.repo);
+    refused(e.reopen_session(&session.id).await, &place.repo);
+    assert!(!place.ran());
+
+    e.trust_repo(&place.repo).unwrap();
+    e.file_states(&place.repo).unwrap();
+    assert!(place.ran(), "the person trusts this one too");
+}
+
+/// Settings that are one of the repository's files may name a program after the next pull
+#[tokio::test]
+async fn settings_among_the_files_are_asked_about_even_while_they_name_nothing() {
+    let place = plain();
+    let state = place.root.join("state");
+    let e = engine(&state);
+    let config = place.repo.join(".git/config");
+    std::fs::rename(&config, place.repo.join("cfg")).unwrap();
+    std::os::unix::fs::symlink("../cfg", &config).unwrap();
+    refused(e.start_session(start(&place.repo, false)).await.map(|_| ()), &place.repo);
+
+    // Trusted by an earlier version, which did not look at that
+    e.store().trust_repos(&[(place.repo.display().to_string(), None)]).unwrap();
+    refused(e.file_states(&place.repo), &place.repo);
+    e.trust_repo(&place.repo).unwrap();
+    e.file_states(&place.repo).unwrap();
+}
+
+/// One trusted by an earlier version stays so, and from then on it is that git directory
+#[test]
+fn a_repository_trusted_before_git_directories_were_kept_stays_trusted() {
+    let place = plain();
+    let e = engine(&place.root.join("state"));
+    let name = place.repo.display().to_string();
+    e.store().trust_repos(&[(name.clone(), None)]).unwrap();
+    place.bring_programs();
+    assert_eq!(e.untrusted_repo(&place.repo).unwrap(), None);
+    assert!(e.store().trusted_repo(&name).unwrap().flatten().is_some());
+}
+
 #[tokio::test]
 async fn agents_cannot_trust_a_repository_or_work_in_an_untrusted_one() {
     let place = plain();

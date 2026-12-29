@@ -124,7 +124,7 @@ Your computer sends them straight to the push service of the phone's browser mak
 
 - The server listens on `127.0.0.1` only. It answers requests for the computer's own tailnet name and refuses those from other sites.
 - Being in the tailnet is not enough. Each device pairs with a code and is approved at the computer, then keeps a random token in a cookie that scripts cannot read. The computer stores only its hash, in `remote.json`. For a linked computer, the token that gets this one in there is kept in the credential store of the operating system.
-- A computer you add gets access to this one only after it accepted the code and the link is saved. If linking does not finish, its place in the list of devices is removed, at the latest when Plyfold next starts.
+- Two computers link only within the same tailnet, and only after each has proved to the other that it knows the code. The code itself is never sent, and nothing that gives access is sent before that proof. The computer you add gets access to this one once the link is saved. If linking does not finish, its place in the list of devices is removed, at the latest when Plyfold next starts.
 - A computer answers the page of another one only within the same tailnet, and only for a phone that paired with it from that page. Each computer has its own cookie, and the page has no token to give away.
 - Unpairing a device, or turning Remote off, ends its open connections at once.
 

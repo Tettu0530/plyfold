@@ -170,6 +170,7 @@ impl Engine {
                 subagents: Mutex::new(HashMap::new()),
                 permissions: Mutex::new(HashMap::new()),
                 agreed_delegates: Mutex::new(Vec::new()),
+                chosen_mode: Mutex::new(None),
                 forms: Mutex::new(HashMap::new()),
                 last_activity: Mutex::new(Instant::now()),
                 watchdog_changed: tokio::sync::Notify::new(),
@@ -276,6 +277,7 @@ impl Engine {
                     {
                         live.client.set_mode(&sid, mode).await?;
                         live.info.lock().unwrap().current_mode = Some(mode.clone());
+                        *live.chosen_mode.lock().unwrap() = Some(mode.clone());
                     }
                     return Ok(sid);
                 }
@@ -372,6 +374,7 @@ impl Engine {
                 if let Some(mode) = &resolved.default_mode {
                     live.client.set_mode(&sid, mode).await?;
                     live.info.lock().unwrap().current_mode = Some(mode.clone());
+                    *live.chosen_mode.lock().unwrap() = Some(mode.clone());
                 }
                 Ok(sid)
             }

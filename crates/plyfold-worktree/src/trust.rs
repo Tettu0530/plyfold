@@ -36,6 +36,8 @@ pub struct MainRepository {
     /// The folder git works in, when its settings lead to one that belongs to another repository. What runs there runs
     /// what that one brings
     pub elsewhere: Option<PathBuf>,
+    /// The git directory with its settings, resolved: the same for its worktrees
+    pub git_dir: PathBuf,
 }
 
 /// The settings of a repository that name something git runs, checked against git-config(1) of git 2.54. Left out are
@@ -166,7 +168,7 @@ fn place(dir: &Path) -> Result<Option<Place>, WorktreeError> {
 /// repository's git directory is that repository's worktree if the other side knows it, and otherwise a repository of
 /// its own: its files, which settings may name as programs, are not the other's
 fn main_repository_of(dir: &Path, git_dir: &Path, common: &Path) -> Option<(MainRepository, PathBuf)> {
-    let found = |path, store| MainRepository { path, store, elsewhere: None };
+    let found = |path, store| MainRepository { path, store, elsewhere: None, git_dir: common.to_path_buf() };
     for folder in dir.ancestors() {
         // Inside a git directory (a bare repository, or `.git` itself)
         if folder == git_dir {
@@ -206,6 +208,50 @@ pub fn main_repository(dir: &Path) -> Result<Option<MainRepository>, WorktreeErr
         place.main.elsewhere = (!same).then_some(top);
     }
     Ok(Some(place.main))
+}
+
+/// Which git directory this is, to tell when another one was put in its place. It stays the same while git works in it.
+/// None when it cannot be told
+pub fn identity(git_dir: &Path) -> Option<String> {
+    let meta = std::fs::metadata(git_dir).ok()?;
+    let made = meta.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t| t.as_nanos());
+    #[cfg(unix)]
+    return Some(format!("{}:{}", std::os::unix::fs::MetadataExt::ino(&meta), made.unwrap_or_default()));
+    #[cfg(not(unix))]
+    made.map(|made| format!("0:{made}"))
+}
+
+/// Whether the settings of the repository around `dir` are kept where its own files are, or behind a link: they may
+/// name programs later though they do not now
+pub fn settings_may_change(dir: &Path) -> Result<bool, WorktreeError> {
+    let mut found = Vec::new();
+    if let Some(Place { git_dir, common, top, .. }) = place(dir)? {
+        loose_settings(&[&git_dir, &common], top.as_deref(), &mut found);
+    }
+    Ok(!found.is_empty())
+}
+
+/// Settings files that anything but git may change: a link that leads out of the git directories, and all of a git
+/// directory that lies openly among the files in `top`. Listed as what they are, with where they lead
+fn loose_settings(git_dirs: &[&Path], top: Option<&Path>, out: &mut Vec<OwnProgram>) {
+    let mut add = |key: &str, path: &Path| out.push(OwnProgram::Setting { key: key.into(), value: path.display().to_string() });
+    for dir in git_dirs {
+        // One in a folder named .git is not among the files: git never tracks what is in there
+        let among = |top: &Path| dir.strip_prefix(top).is_ok_and(|rel| !rel.as_os_str().is_empty() && rel.components().all(|c| c.as_os_str() != ".git"));
+        if top.is_some_and(among) {
+            add("gitdir", dir);
+        }
+        for name in ["config", "config.worktree"] {
+            let file = dir.join(name);
+            if !file.is_symlink() {
+                continue;
+            }
+            match plain_canonical(&file) {
+                Some(real) if git_dirs.iter().any(|d| real.starts_with(d)) => {}
+                real => add(name, &real.or_else(|| std::fs::read_link(&file).ok()).unwrap_or(file)),
+            }
+        }
+    }
 }
 
 /// One setting, as git lists it
@@ -416,6 +462,7 @@ impl Scan {
         for s in all.iter().filter(|s| s.key.starts_with("submodule.") && s.key.ends_with(".gitdir")) {
             modules.extend([dir.join(&s.value), git_dir.join(&s.value)]);
         }
+        loose_settings(&[git_dir, common], top.as_deref(), &mut self.out);
         if self.listed.insert(git_dir.clone()) {
             programs_of(git, all, dir, common, &folders, &mut self.out)?;
         }
@@ -434,6 +481,7 @@ impl Scan {
             for entry in std::fs::read_dir(common.join("worktrees")).into_iter().flatten().filter_map(Result::ok) {
                 let Some(entry) = plain_canonical(&entry.path()) else { continue };
                 modules.push(entry.join("modules"));
+                loose_settings(&[&entry, common], None, &mut self.out);
                 let own_file = entry.join("config.worktree");
                 let holder = std::fs::read_to_string(entry.join("gitdir")).ok().map(|dotgit| entry.join(dotgit.trim_end()));
                 // One that is gone, or that belongs to another repository now, is not used as this one's
@@ -450,6 +498,7 @@ impl Scan {
 
         for module in module_dirs(modules, common)? {
             if self.listed.insert(module.clone()) {
+                loose_settings(&[&module, common], None, &mut self.out);
                 // Its own folder may be gone, which its settings still name
                 let git = || reading_at(&module, None);
                 let kept = read(git().args(["rev-parse", "--path-format=absolute", "--git-common-dir"]), &module)?;
@@ -596,6 +645,76 @@ mod tests {
         assert_eq!(keys(&repo), ["include.path", "core.sshcommand"]);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn settings_kept_among_the_files_are_found() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_in(&tmp.path().join("repo"));
+        let config = repo.join(".git/config");
+        let was = std::fs::read(&config).unwrap();
+        let outside = plain_canonical(tmp.path()).unwrap().join("shared");
+        for target in [repo.join("cfg"), outside] {
+            std::fs::write(&target, &was).unwrap();
+            std::fs::remove_file(&config).unwrap();
+            symlink(&target, &config).unwrap();
+            assert_eq!(own_programs(&repo).unwrap(), [OwnProgram::Setting { key: "config".into(), value: target.display().to_string() }]);
+            assert!(settings_may_change(&repo).unwrap());
+        }
+        // Within the git directory nothing but git writes it
+        std::fs::write(repo.join(".git/kept"), &was).unwrap();
+        std::fs::remove_file(&config).unwrap();
+        symlink("kept", &config).unwrap();
+        assert_eq!(own_programs(&repo).unwrap(), []);
+        std::fs::remove_file(&config).unwrap();
+        std::fs::write(&config, &was).unwrap();
+
+        // The settings of one worktree, which git reads when told to
+        g(&repo, &["config", "extensions.worktreeConfig", "true"]);
+        std::fs::write(repo.join("cfg"), "").unwrap();
+        symlink(repo.join("cfg"), repo.join(".git/config.worktree")).unwrap();
+        assert_eq!(keys(&repo), ["config.worktree"]);
+        std::fs::remove_file(repo.join(".git/config.worktree")).unwrap();
+
+        // A whole git directory among the files
+        std::fs::rename(repo.join(".git"), repo.join("data")).unwrap();
+        std::fs::write(repo.join(".git"), "gitdir: data\n").unwrap();
+        assert_eq!(own_programs(&repo).unwrap(), [OwnProgram::Setting { key: "gitdir".into(), value: repo.join("data").display().to_string() }]);
+        assert!(settings_may_change(&repo).unwrap());
+    }
+
+    #[test]
+    fn worktrees_and_submodules_do_not_keep_their_settings_openly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, other) = (repo_in(&tmp.path().join("repo")), repo_in(&tmp.path().join("other")));
+        g(&repo, &["submodule", "add", "-q", &other.display().to_string(), "sub"]);
+        g(&repo, &["commit", "-qm", "sub"]);
+        g(&repo, &["worktree", "add", "-q", "trees/one"]);
+        let bare = tmp.path().join("bare");
+        g(tmp.path(), &["clone", "-q", "--bare", "repo", "bare"]);
+        g(&bare, &["worktree", "add", "-q", "../from-bare"]);
+        for dir in [repo.clone(), repo.join("sub"), repo.join("trees/one"), bare, tmp.path().join("from-bare")] {
+            assert!(!settings_may_change(&dir).unwrap(), "{}", dir.display());
+            assert_eq!(own_programs(&dir).unwrap(), [], "{}", dir.display());
+        }
+    }
+
+    #[test]
+    fn another_git_directory_in_the_same_place_is_told_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_in(&tmp.path().join("repo"));
+        let git_dir = repo.join(".git");
+        let before = identity(&git_dir).unwrap();
+        g(&repo, &["commit", "-q", "--allow-empty", "-m", "more"]);
+        g(&repo, &["gc", "-q"]);
+        assert_eq!(identity(&git_dir).as_ref(), Some(&before), "git's own work leaves it the same");
+        let other = repo_in(&tmp.path().join("other"));
+        std::fs::rename(&git_dir, repo.join("old")).unwrap();
+        std::fs::rename(other.join(".git"), &git_dir).unwrap();
+        assert_ne!(identity(&git_dir), Some(before));
+        assert_eq!(identity(&repo.join("none")), None);
+    }
+
     #[test]
     fn hooks_are_found_but_not_samples() {
         let tmp = tempfile::tempdir().unwrap();
@@ -646,7 +765,7 @@ mod tests {
         let wt = tmp.path().join("wt");
         g(&repo, &["worktree", "add", "-q", &wt.display().to_string()]);
         std::fs::create_dir_all(repo.join("src/deep")).unwrap();
-        let main = Some(MainRepository { path: repo.clone(), store: None, elsewhere: None });
+        let main = Some(MainRepository { path: repo.clone(), store: None, elsewhere: None, git_dir: repo.join(".git") });
         for dir in [&repo, &repo.join("src/deep"), &wt] {
             assert_eq!(main_repository(dir).unwrap(), main, "{}", dir.display());
         }

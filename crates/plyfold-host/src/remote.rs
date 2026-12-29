@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, OnceCell, broadcast, mpsc, watch};
 
+use crate::pairing::{self, Shared as PairingKey};
 use crate::remote_manage::{folder_of, known_branch};
 use crate::remote_push::{self, Sender, Subscription};
 use crate::remote_serve::{self, Network, Reach};
@@ -148,6 +149,8 @@ struct Pairing {
     code: String,
     until: Instant,
     tries: u8,
+    /// What a computer that wants to be linked has to prove next (pairing.rs)
+    asked: Option<PairingKey>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -244,7 +247,7 @@ pub(crate) fn random_hex(bytes: usize) -> Result<String, getrandom::Error> {
     Ok(hex(&buf))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -651,6 +654,30 @@ fn take_code(pairing: &mut Option<Pairing>, code: &str, now: Instant) -> bool {
     right
 }
 
+/// A computer begins to link: the answer to its message, and the proof that this one knows the code. Each time counts as
+/// a try, since it tells whether one guess was right
+fn begin_link(pairing: &mut Option<Pairing>, host: &str, message: &str, now: Instant) -> Option<(String, String)> {
+    let p = pairing.as_mut()?;
+    if p.until <= now || p.tries >= CODE_TRIES {
+        *pairing = None;
+        return None;
+    }
+    p.tries += 1;
+    let (message, proof, asked) = pairing::answer(&p.code, host, message)?;
+    p.asked = Some(asked);
+    Some((message, proof))
+}
+
+/// Whether the computer that began to link knows the code and vouches for `back`. The code works once
+fn end_link(pairing: &mut Option<Pairing>, back: &link::Back, proof: &str, now: Instant) -> bool {
+    let Some(p) = pairing.as_mut() else { return false };
+    let right = p.asked.take().is_some_and(|key| p.until > now && key.vouched(&back.address, &back.cookie, proof));
+    if right {
+        *pairing = None;
+    }
+    right
+}
+
 /// Development builds share the installed app's host name, and so its set of cookies: each has one of its own
 static OWN_COOKIE: LazyLock<String> = LazyLock::new(|| if cfg!(debug_assertions) { format!("{COOKIE}_{}", *PORT) } else { COOKIE.into() });
 
@@ -686,10 +713,22 @@ fn unnamed_page(headers: &HeaderMap) -> bool {
     !headers.contains_key(header::ORIGIN) && headers.get("sec-fetch-site").is_some_and(|v| v == "same-site" || v == "cross-site")
 }
 
+/// The server on a port of its own, and its address
+#[cfg(test)]
+pub(crate) async fn served(remote: &Arc<Remote>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    remote.hosts.write().unwrap().insert(host.clone());
+    let app = router(remote.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    format!("http://{host}")
+}
+
 fn router(remote: Arc<Remote>) -> axum::Router {
     axum::Router::new()
         .route("/api/me", get(me))
         .route("/api/pair", post(pair))
+        .route("/api/pair/begin", post(link_begin))
         .route("/api/leave", post(leave))
         .route("/api/computers", get(computers))
         .route("/api/events", get(events))
@@ -815,9 +854,25 @@ async fn me(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap) -> Response
 
 #[derive(Deserialize)]
 struct PairBody {
-    code: String,
-    /// Another computer also says how to get to it: linking goes both ways
+    /// From a phone, whose page this computer serves
+    code: Option<String>,
+    /// Another computer proves the code instead (see link_begin), and says how to get to it: linking goes both ways
+    proof: Option<String>,
     back: Option<link::Back>,
+}
+
+#[derive(Deserialize)]
+struct BeginBody {
+    message: String,
+}
+
+/// Another computer wants to link. It learns whether this one knows the code before it hands anything over
+async fn link_begin(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<BeginBody>) -> Response {
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or_default();
+    match begin_link(&mut remote.pairing.lock().unwrap(), host, &body.message, Instant::now()) {
+        Some((message, proof)) => Json(json!({ "message": message, "proof": proof })).into_response(),
+        None => StatusCode::FORBIDDEN.into_response(),
+    }
 }
 
 /// What to call a phone in the list of devices
@@ -839,7 +894,15 @@ fn computer_name(header: &str) -> String {
 }
 
 async fn pair(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(body): Json<PairBody>) -> Response {
-    if !remote.take_code(body.code.trim()) {
+    let known = match (&body.code, &body.proof, &body.back) {
+        (Some(code), None, None) => remote.take_code(code.trim()),
+        (None, Some(proof), Some(back)) => {
+            let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or_default();
+            link::same_network(&back.address, host) && end_link(&mut remote.pairing.lock().unwrap(), back, proof, Instant::now())
+        }
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    if !known {
         return StatusCode::FORBIDDEN.into_response();
     }
     let page = other_page(&headers, |h| remote.allowed_host(h));
@@ -2361,7 +2424,7 @@ pub(crate) fn remote_pair(state: &Host) -> CmdResult<PairingCode> {
     let mut bytes = [0; 8];
     getrandom::fill(&mut bytes).map_err(err)?;
     let code = format!("{:06}", u64::from_le_bytes(bytes) % 1_000_000);
-    *state.remote.pairing.lock().unwrap() = Some(Pairing { code: code.clone(), until: Instant::now() + CODE_LIFE, tries: 0 });
+    *state.remote.pairing.lock().unwrap() = Some(Pairing { code: code.clone(), until: Instant::now() + CODE_LIFE, tries: 0, asked: None });
     Ok(PairingCode { code, expires_at: now_ms() + CODE_LIFE.as_millis() as i64 })
 }
 
@@ -2599,7 +2662,7 @@ mod tests {
     #[test]
     fn a_code_works_once_and_not_after_wrong_tries_or_time() {
         let now = Instant::now();
-        let fresh = || Some(Pairing { code: "123456".into(), until: now + CODE_LIFE, tries: 0 });
+        let fresh = || Some(Pairing { code: "123456".into(), until: now + CODE_LIFE, tries: 0, asked: None });
         let mut p = fresh();
         assert!(!take_code(&mut p, "000000", now));
         assert!(take_code(&mut p, "123456", now));
@@ -2610,6 +2673,42 @@ mod tests {
         }
         assert!(!take_code(&mut p, "123456", now));
         assert!(!take_code(&mut fresh(), "123456", now + CODE_LIFE));
+    }
+
+    #[test]
+    fn a_computer_that_wants_to_link_proves_the_code_once() {
+        const HOST: &str = "mac.tail1.ts.net";
+        let now = Instant::now();
+        let fresh = || Some(Pairing { code: "123456".into(), until: now + CODE_LIFE, tries: 0, asked: None });
+        let back = link::Back { address: "https://pc.tail1.ts.net".into(), cookie: "c".into() };
+        let begin = |p: &mut Option<Pairing>, code: &str| {
+            let (asking, first) = pairing::Asking::new(code, HOST);
+            let (message, proof) = begin_link(p, HOST, &first, now)?;
+            asking.finish(&message, &proof).map(|key| key.vouch(&back.address, &back.cookie))
+        };
+        let mut p = fresh();
+        assert!(!end_link(&mut p, &back, "", now), "nothing was begun");
+        assert!(begin(&mut p, "000000").is_none());
+        assert!(!end_link(&mut p, &back, &"0".repeat(64), now));
+        let proof = begin(&mut p, "123456").unwrap();
+        assert!(end_link(&mut p, &back, &proof, now));
+        assert!(p.is_none() && begin(&mut p, "123456").is_none(), "the code is used up");
+
+        // A proof is good for the attempt it was made in
+        let mut p = fresh();
+        let old = begin(&mut p, "123456").unwrap();
+        begin(&mut p, "123456").unwrap();
+        assert!(!end_link(&mut p, &back, &old, now));
+
+        // Guesses are as few as a phone's, and time ends it
+        let mut p = fresh();
+        for _ in 0..CODE_TRIES {
+            assert!(begin(&mut p, "000000").is_none());
+        }
+        assert!(begin(&mut p, "123456").is_none() && p.is_none());
+        let mut p = fresh();
+        let proof = begin(&mut p, "123456").unwrap();
+        assert!(!end_link(&mut p, &back, &proof, now + CODE_LIFE));
     }
 
     #[test]

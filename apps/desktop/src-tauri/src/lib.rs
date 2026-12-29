@@ -28,11 +28,16 @@ struct AppState {
     artifact: Option<open_artifact::Runtime>,
 }
 
+/// tauri.conf.json, the page and the capabilities, as built in. In one place, since the macro may stand only once in a program
+fn context<R: tauri::Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
+}
+
 pub fn run() {
     plyfold_host::install_tls();
     // The manual test launcher supplies a separate state directory and uses only mock profiles.
     let test_dir = if cfg!(debug_assertions) { std::env::var_os("PLYFOLD_TEST_STATE_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from) } else { None };
-    let mut context = tauri::generate_context!();
+    let mut context = context();
     if test_dir.is_some() {
         for window in &mut context.config_mut().app.windows {
             window.title = "Plyfold — Test".into();

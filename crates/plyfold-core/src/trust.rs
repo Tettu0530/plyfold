@@ -3,7 +3,8 @@
 //! A repository can name programs in its own Git settings and hold hooks (see plyfold_worktree::trust), and most git
 //! commands run some of them. So before Plyfold runs git in a repository that brings any, the person is asked. A
 //! repository is trusted for good once the person said so, or once they started a session in it while it brought none:
-//! what is set up in it later (husky, say) is their own work.
+//! what is set up in it later (husky, say) is their own work. That holds for the git directory it had: with another one
+//! in its place, the repository is looked at anew.
 //!
 //! Every way in checks here: starting, reopening and moving sessions, delegated sessions and workflows, the file
 //! explorer, the start screen's branches, and a session's Git. Only [`Engine::trust_repo`], which the window calls when
@@ -11,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+use plyfold_store::Trusted;
 use plyfold_worktree::WorktreeError;
 use plyfold_worktree::explore::{DirEntry, FileState};
 use plyfold_worktree::start::StartBranches;
@@ -36,18 +38,19 @@ enum Place {
     /// Not in a repository: git runs nothing there. The folder, when it exists
     Plain(Option<String>),
     /// In a repository, known by its main folder, then by its git directory when that is kept elsewhere
-    Repo { names: Vec<String>, readable: bool, elsewhere: Option<PathBuf> },
+    Repo { names: Vec<String>, readable: bool, elsewhere: Option<PathBuf>, git_dir: Option<String> },
 }
 
 fn place(dir: &Path) -> Place {
     let name = |path: PathBuf| path.to_string_lossy().into_owned();
     match trust::main_repository(dir) {
         Ok(Some(main)) => {
-            Place::Repo { names: [Some(main.path), main.store].into_iter().flatten().map(name).collect(), readable: true, elsewhere: main.elsewhere }
+            let git_dir = trust::identity(&main.git_dir);
+            Place::Repo { names: [Some(main.path), main.store].into_iter().flatten().map(name).collect(), readable: true, elsewhere: main.elsewhere, git_dir }
         }
         Ok(None) => Place::Plain(plain_canonical(dir).map(name)),
-        Err(WorktreeError::Unreadable(folder)) => Place::Repo { names: vec![name(folder)], readable: false, elsewhere: None },
-        Err(_) => Place::Repo { names: vec![name(plain_canonical(dir).unwrap_or_else(|| dir.to_path_buf()))], readable: false, elsewhere: None },
+        Err(WorktreeError::Unreadable(folder)) => Place::Repo { names: vec![name(folder)], readable: false, elsewhere: None, git_dir: None },
+        Err(_) => Place::Repo { names: vec![name(plain_canonical(dir).unwrap_or_else(|| dir.to_path_buf()))], readable: false, elsewhere: None, git_dir: None },
     }
 }
 
@@ -65,7 +68,26 @@ fn places(dir: &Path) -> Vec<(PathBuf, Place)> {
 }
 
 impl Inner {
-    fn is_trusted(&self, name: &String) -> Result<bool, CoreError> {
+    /// Whether the repository `name`, found from `dir`, is trusted with the git directory it has now
+    fn is_trusted(&self, dir: &Path, name: &String, git_dir: Option<&String>) -> Result<bool, CoreError> {
+        if !self.is_name_trusted(name)? {
+            return Ok(false);
+        }
+        match self.store.trusted_repo(name)?.flatten() {
+            Some(known) => Ok(git_dir == Some(&known)),
+            // From before git directories were told apart, or before there was one
+            None => {
+                let Some(git_dir) = git_dir else { return Ok(true) };
+                if trust::settings_may_change(dir).unwrap_or(true) {
+                    return Ok(false);
+                }
+                self.store.trust_repos(&[(name.clone(), Some(git_dir.clone()))])?;
+                Ok(true)
+            }
+        }
+    }
+
+    fn is_name_trusted(&self, name: &String) -> Result<bool, CoreError> {
         if self.store.is_repo_trusted(name)? {
             return Ok(true);
         }
@@ -73,9 +95,9 @@ impl Inner {
         // (an external disk) or cannot be read waits for the next time
         for folder in self.store.unresolved_trusted_repos()? {
             let names = match place(Path::new(&folder)) {
-                Place::Repo { names, readable: true, .. } => names,
+                Place::Repo { names, readable: true, .. } => names.into_iter().map(|n| (n, None)).collect(),
                 Place::Repo { names, readable: false, .. } if names.contains(name) => return Ok(true),
-                Place::Plain(Some(folder)) => vec![folder],
+                Place::Plain(Some(folder)) => vec![(folder, None)],
                 _ => continue,
             };
             self.store.resolve_trusted_repo(&folder, &names)?;
@@ -86,19 +108,19 @@ impl Inner {
     /// What the person must decide about the repository around `dir`, with the names to remember it by. No decision is
     /// needed outside a repository, in a trusted one, and in one that brings no program. One whose settings lead git to
     /// another repository is decided about together with that one
-    fn undecided(&self, dir: &Path) -> Result<(Option<UntrustedRepo>, Vec<String>), CoreError> {
+    fn undecided(&self, dir: &Path) -> Result<(Option<UntrustedRepo>, Vec<Trusted>), CoreError> {
         let mut asked: Option<UntrustedRepo> = None;
         let mut all = Vec::new();
         for (dir, place) in places(dir) {
-            let (names, readable) = match place {
+            let (names, readable, git_dir) = match place {
                 // Remembered too: a repository made here later is the person's own
                 Place::Plain(folder) => {
-                    all.extend(folder);
+                    all.extend(folder.map(|f| (f, None)));
                     continue;
                 }
-                Place::Repo { names, readable, .. } => (names, readable),
+                Place::Repo { names, readable, git_dir, .. } => (names, readable, git_dir),
             };
-            if !self.is_trusted(&names[0])? {
+            if !self.is_trusted(&dir, &names[0], git_dir.as_ref())? {
                 let programs = if readable { trust::own_programs(&dir).ok() } else { None };
                 if programs.as_ref().is_none_or(|p| !p.is_empty()) {
                     let repo = asked.get_or_insert_with(|| UntrustedRepo { path: names[0].clone(), programs: Vec::new(), unreadable: false });
@@ -106,7 +128,7 @@ impl Inner {
                     repo.programs.extend(programs.unwrap_or_default());
                 }
             }
-            all.extend(names);
+            all.extend(names.into_iter().map(|n| (n, git_dir.clone())));
         }
         Ok((asked, all))
     }
@@ -148,8 +170,13 @@ impl Engine {
 
     /// The person trusts the repository around `dir`. Not for agents: nothing they can call leads here
     pub fn trust_repo(&self, dir: &Path) -> Result<(), CoreError> {
-        let names: Vec<String> =
-            places(dir).into_iter().flat_map(|(_, place)| if let Place::Repo { names, .. } = place { names } else { Vec::new() }).collect();
+        let names: Vec<Trusted> = places(dir)
+            .into_iter()
+            .flat_map(|(_, place)| match place {
+                Place::Repo { names, git_dir, .. } => names.into_iter().map(|n| (n, git_dir.clone())).collect(),
+                Place::Plain(_) => Vec::new(),
+            })
+            .collect();
         Ok(self.inner.store.trust_repos(&names)?)
     }
 

@@ -38,19 +38,19 @@ impl Window for MainWindow {
 /// reports while it runs
 const HOST: &str = "host";
 
-/// Handle `host` here and leave the rest to `commands`. Not a `#[tauri::command]`: an async one gets to its arguments on
+/// Handle `host` here and leave the rest to `commands`, for the app's own page only. Not a `#[tauri::command]`: an async one gets to its arguments on
 /// another thread, where calls made in a row are no longer in order
 pub(crate) fn with_host<R: Runtime>(commands: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     move |invoke| {
+        // Never a page in the browser pane, whatever the capabilities say
+        if invoke.message.webview_ref().label() != "main" {
+            invoke.resolver.reject("The app can only be called from the main window");
+            return true;
+        }
         if invoke.message.command() != HOST {
             return commands(invoke);
         }
         let Invoke { message, resolver, .. } = invoke;
-        // Never a page in the browser pane, whatever the capabilities say
-        if message.webview_ref().label() != "main" {
-            resolver.reject("The host can only be called from the main window");
-            return true;
-        }
         let call = match message.payload() {
             InvokeBody::Json(call) => call,
             InvokeBody::Raw(_) => &Value::Null,
@@ -213,7 +213,35 @@ mod tests {
     }
 
     #[test]
-    fn the_host_answers_the_main_webview_only() {
+    fn the_capabilities_are_for_the_apps_own_page_only() {
+        // Without its windows, which a test does not open
+        let mut context = crate::context();
+        context.config_mut().app.windows.clear();
+        let app = mock_builder().build(context).unwrap();
+        let window = tauri::window::WindowBuilder::new(&app, "main").build().unwrap();
+        let ask = |label: &str| {
+            let page = tauri::webview::WebviewBuilder::new(label, Default::default());
+            let webview = window.add_child(page, tauri::LogicalPosition::new(0, 0), tauri::LogicalSize::new(9, 9)).unwrap();
+            let request = InvokeRequest {
+                cmd: "plugin:app|version".into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+                body: InvokeBody::Json(json!({})),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            webview.on_message(request, Box::new(move |_, _, response, _, _| tx.send(matches!(response, tauri::ipc::InvokeResponse::Ok(_))).unwrap()));
+            rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap()
+        };
+        assert!(ask("main"));
+        // The browser pane is another webview of the same window
+        assert!(!ask("browser-1"));
+    }
+
+    #[test]
+    fn the_app_answers_the_main_webview_only() {
         assert!(std::env::var_os("PLYFOLD_DATA_DIR").is_none(), "PLYFOLD_DATA_DIR would have the tests write to real sessions");
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("a.bin");
@@ -247,7 +275,9 @@ mod tests {
         };
         let list = json!({ "cmd": "list_sessions", "args": {} });
         assert_eq!(ask("main", "host", list.clone()), Ok(json!("[]")));
-        assert_eq!(ask("browser-1", "host", list), Err(json!("The host can only be called from the main window")));
+        let refused = Err(json!("The app can only be called from the main window"));
+        assert_eq!(ask("browser-1", "host", list), refused);
+        assert_eq!(ask("browser-1", "open_url", json!({ "url": "https://example.com" })), refused);
         assert_eq!(ask("main", "host", json!({ "cmd": "read_file_bytes", "args": { "path": file, "max": 9 } })), Ok(json!([0, 255])));
         assert_eq!(ask("main", "host", json!({ "cmd": "quit_now", "args": {} })), Err(json!("Command quit_now not found")));
         assert_eq!(ask("main", "host", json!({})), Err(json!("No command was named")));
