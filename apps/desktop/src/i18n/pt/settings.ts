@@ -241,6 +241,7 @@ export const settings: Record<keyof typeof source, string> = {
   worktreesBusy: "Não pode ser excluído enquanto o agente está em um turno",
   worktreesTrashed: "Na lixeira",
   worktreesMerged: "Mesclado em {against}",
+  worktreesUncommitted: "{count, plural, one {# arquivo} other {# arquivos}} sem commit",
   worktreesUnmerged: "{count, plural, one {# commit} other {# commits}} fora de {against}",
   sectionClones: "Clones do GitHub",
   cloneDir: "Pasta de clones",

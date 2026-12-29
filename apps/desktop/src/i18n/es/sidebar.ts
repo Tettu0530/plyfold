@@ -35,6 +35,9 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Quitar “{title}” de la cola",
   taskFailed: "No se pudo iniciar: {error}",
   pinned: "Fijadas",
+  uncommittedLost: "{count, plural, one {# archivo tiene} other {# archivos tienen}} cambios sin confirmar, que se perderán con el worktree.",
+  uncommittedLostMany: "{count, plural, one {# worktree tiene} other {# worktrees tienen}} cambios sin confirmar, que se perderán.",
+  uncommittedUnknown: "No se pudo comprobar del todo si hay cambios sin confirmar.",
   unmergedKept: "{against} no tiene {count, plural, one {# commit} other {# commits}} de {branch}, así que la rama se conservará",
   unmergedKeptMany: "{count, plural, one {# rama tiene} other {# ramas tienen}} commits sin fusionar y se conservarán.",
   keptBranch:

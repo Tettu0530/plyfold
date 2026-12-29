@@ -153,6 +153,7 @@ const RESULTS: Record<string, (m: Marker, r: unknown) => unknown> = {
   workflow_activity: (m, r) => Object.fromEntries(Object.entries(r as object).map(([id, v]) => [m.one(id), v])),
   scheduled_resumes: firstOfPair,
   worktree_sizes: firstOfPair,
+  uncommitted_files: firstOfPair,
   empty_trash: (m, r) => {
     const out = r as { deleted: string[] };
     return { ...out, deleted: out.deleted.map(m.one) };

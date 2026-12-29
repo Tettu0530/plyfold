@@ -168,6 +168,16 @@ pub fn unmerged_commits(wt: &Worktree) -> Option<KeptBranch> {
     unmerged(&wt.repo, &wt.branch)
 }
 
+/// How many files in the worktree have changes that are not committed (untracked ones too), which go when it is removed.
+/// 0 when its folder is gone
+pub fn uncommitted_files(wt: &Worktree) -> Result<usize, WorktreeError> {
+    if !wt.path.exists() {
+        return Ok(0);
+    }
+    crate::verify(wt)?;
+    Ok(git(&wt.path, &["status", "--porcelain", "--untracked-files=all"])?.lines().filter(|l| !l.is_empty()).count())
+}
+
 /// The bytes the files under `dir` take, when they can be counted cheaply: None once more than `limit` entries have
 /// been walked (a worktree with `node_modules` or `target`), or when `dir` cannot be read. Symbolic links are not
 /// followed

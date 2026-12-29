@@ -239,6 +239,7 @@ export const settings: Record<keyof typeof source, string> = {
   worktreesBusy: "에이전트의 턴이 진행 중일 때는 삭제할 수 없습니다",
   worktreesTrashed: "휴지통에 있음",
   worktreesMerged: "{against}에 병합됨",
+  worktreesUncommitted: "커밋하지 않은 파일 {count}개",
   worktreesUnmerged: "{against}에 없는 커밋 {count}개",
   sectionClones: "GitHub 클론",
   cloneDir: "클론 폴더",

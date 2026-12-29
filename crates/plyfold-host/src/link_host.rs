@@ -78,6 +78,7 @@ const ALLOWED: &[&str] = &[
     "suspend_session",
     "transcript_pages",
     "trash_session",
+    "uncommitted_files",
     "unmerged_commits",
     "usage_summary",
     "waiting_mail",

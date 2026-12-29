@@ -35,6 +35,10 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Retirer « {title} » de la file d'attente",
   taskFailed: "Impossible de démarrer : {error}",
   pinned: "Épinglées",
+  uncommittedLost:
+    "{count, plural, one {# fichier contient} other {# fichiers contiennent}} des modifications non commitées, qui seront perdues avec le worktree.",
+  uncommittedLostMany: "{count, plural, one {# worktree contient} other {# worktrees contiennent}} des modifications non commitées, qui seront perdues.",
+  uncommittedUnknown: "Impossible de vérifier entièrement la présence de modifications non commitées.",
   unmergedKept: "{against} n'a pas {count, plural, one {# commit} other {# commits}} de {branch}, la branche sera donc conservée",
   unmergedKeptMany: "{count, plural, one {# branche contient} other {# branches contiennent}} des commits non fusionnés et seront conservées.",
   keptBranch:

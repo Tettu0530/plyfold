@@ -238,6 +238,7 @@ export const settings: Record<keyof typeof source, string> = {
   worktreesBusy: "代理的轮次运行期间无法删除",
   worktreesTrashed: "在回收站中",
   worktreesMerged: "已合并到 {against}",
+  worktreesUncommitted: "{count} 个文件未提交",
   worktreesUnmerged: "{count} 个提交不在 {against} 中",
   sectionClones: "从 GitHub 克隆",
   cloneDir: "克隆目标文件夹",

@@ -237,6 +237,7 @@ export const settings = {
   worktreesBusy: "エージェントのターン中は削除できません",
   worktreesTrashed: "ゴミ箱にあります",
   worktreesMerged: "{against} にマージ済み",
+  worktreesUncommitted: "未コミット {count} ファイル",
   worktreesUnmerged: "{against} にないコミット {count} 件",
   sectionClones: "GitHub からのクローン",
   cloneDir: "クローン先のフォルダ",

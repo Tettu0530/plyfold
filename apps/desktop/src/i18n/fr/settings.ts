@@ -241,6 +241,7 @@ export const settings: Record<keyof typeof source, string> = {
   worktreesBusy: "Impossible à supprimer pendant un tour de l'agent",
   worktreesTrashed: "Dans la corbeille",
   worktreesMerged: "Fusionné dans {against}",
+  worktreesUncommitted: "{count, plural, one {# fichier non commité} other {# fichiers non commités}}",
   worktreesUnmerged: "{count, plural, one {# commit absent} other {# commits absents}} de {against}",
   sectionClones: "Clones depuis GitHub",
   cloneDir: "Dossier des clones",

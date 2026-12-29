@@ -40,6 +40,7 @@ import { gitSessionOf, loadSession, useIsGitFolder, useStore } from "@/state/sto
 import { Spinner } from "../icons";
 import { Keys } from "../Keys";
 import { Segmented } from "../Segmented";
+import { UncommittedNote, useUncommitted } from "../UncommittedNote";
 import { useUnmerged } from "../useUnmerged";
 import { GitHistoryView } from "./GitHistory";
 import { BaseStatus, UpstreamStatus } from "./gitParts";
@@ -186,7 +187,9 @@ function CheckoutOverview({
   const branch = info?.branch;
   const hasRemote = !!info?.remote_url;
   const changedCount = info?.changed ?? 0;
-  const unmerged = useUnmerged(confirm === "cleanUp" && managed ? [r.id] : [])[0];
+  const removing = confirm === "cleanUp" && managed ? [r.id] : [];
+  const unmerged = useUnmerged(removing)[0];
+  const { uncommitted, ready: uncommittedRead } = useUncommitted(removing);
 
   useEffect(() => {
     if (!active || original) return;
@@ -690,6 +693,7 @@ function CheckoutOverview({
                 <div className="flex flex-col gap-2">
                   <p className="text-xs text-muted-foreground">{t(confirm === "cleanUp" ? "pane.gitCleanUpConfirm" : "diff.discardWithCommits")}</p>
                   {confirm === "cleanUp" && unmerged && <p className="text-xs text-muted-foreground">{t("sidebar.unmergedKept", { ...unmerged })}</p>}
+                  <UncommittedNote ids={removing} uncommitted={uncommitted} className="text-xs" />
                   <div className="flex flex-wrap gap-2">
                     <button type="button" className={BUTTON} onClick={() => setConfirm(null)} disabled={!!running}>
                       {t("common.cancel")}
@@ -697,7 +701,7 @@ function CheckoutOverview({
                     <button
                       type="button"
                       className={cn(BUTTON, "text-error")}
-                      disabled={!!running || busy || (confirm === "discard" && !canDiscard)}
+                      disabled={!!running || busy || !uncommittedRead || (confirm === "discard" && !canDiscard)}
                       onClick={() => void execute(confirm)}
                     >
                       {running ? <Spinner className="size-3.5" aria-hidden /> : <Trash2 className="size-3.5" aria-hidden />}

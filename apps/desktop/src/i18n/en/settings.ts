@@ -240,6 +240,7 @@ export const settings: Record<keyof typeof source, string> = {
   worktreesBusy: "Cannot be deleted while the agent's turn runs",
   worktreesTrashed: "In the trash",
   worktreesMerged: "Merged into {against}",
+  worktreesUncommitted: "{count, plural, one {# file} other {# files}} uncommitted",
   worktreesUnmerged: "{count, plural, one {# commit} other {# commits}} not in {against}",
   sectionClones: "Clones from GitHub",
   cloneDir: "Folder for clones",

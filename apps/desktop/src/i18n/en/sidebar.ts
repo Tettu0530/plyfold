@@ -35,6 +35,9 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Remove “{title}” from the queue",
   taskFailed: "Could not start: {error}",
   pinned: "Pinned",
+  uncommittedLost: "{count, plural, one {# file has} other {# files have}} uncommitted changes, which are lost with the worktree.",
+  uncommittedLostMany: "{count, plural, one {# worktree has} other {# worktrees have}} uncommitted changes, which are lost with it.",
+  uncommittedUnknown: "Could not check everything for uncommitted changes.",
   unmergedKept: "{against} does not have {count, plural, one {# commit} other {# commits}} on {branch}, so the branch will be kept",
   unmergedKeptMany: "{count, plural, one {# branch has} other {# branches have}} unmerged commits and will be kept.",
   keptBranch:

@@ -35,6 +35,9 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Remover “{title}” da fila",
   taskFailed: "Não foi possível iniciar: {error}",
   pinned: "Fixadas",
+  uncommittedLost: "{count, plural, one {# arquivo tem} other {# arquivos têm}} alterações sem commit, que serão perdidas com o worktree.",
+  uncommittedLostMany: "{count, plural, one {# worktree tem} other {# worktrees têm}} alterações sem commit, que serão perdidas.",
+  uncommittedUnknown: "Não foi possível verificar tudo em busca de alterações sem commit.",
   unmergedKept: "{against} não tem {count, plural, one {# commit} other {# commits}} de {branch}, então a branch será mantida",
   unmergedKeptMany: "{count, plural, one {# branch tem} other {# branches têm}} commits não mesclados e serão mantidas.",
   keptBranch:

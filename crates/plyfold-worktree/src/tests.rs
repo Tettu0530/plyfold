@@ -366,6 +366,23 @@ fn commit_history_includes_annotated_and_lightweight_tags_and_tag_only_commits()
 }
 
 #[test]
+fn files_that_go_with_a_worktree_are_counted() {
+    let base = tmp("uncommitted");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    init_repo(&repo);
+    let trees = Worktrees::new(base.join("wts"));
+    let wt = trees.create(&repo, "s1", None).unwrap();
+    assert_eq!(uncommitted_files(&wt).unwrap(), 0);
+    std::fs::create_dir_all(wt.path.join("new")).unwrap();
+    std::fs::write(wt.path.join("new/a.txt"), "1").unwrap();
+    std::fs::write(wt.path.join("new/b.txt"), "1").unwrap();
+    assert_eq!(uncommitted_files(&wt).unwrap(), 2, "each file, not their folder");
+    trees.remove_forced(&wt).unwrap();
+    assert_eq!(uncommitted_files(&wt).unwrap(), 0, "nothing is left to lose");
+}
+
+#[test]
 fn removing_a_worktree_keeps_a_branch_with_unmerged_commits() {
     let base = tmp("remove-unmerged");
     let repo = base.join("repo");
