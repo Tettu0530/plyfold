@@ -16,6 +16,12 @@ pub struct Terminals {
     sessions: Arc<Mutex<HashMap<u32, Terminal>>>,
 }
 
+impl Terminals {
+    pub(crate) fn stop_all(&self) {
+        self.sessions.lock().unwrap().clear();
+    }
+}
+
 struct Terminal {
     master: Box<dyn MasterPty + Send>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,

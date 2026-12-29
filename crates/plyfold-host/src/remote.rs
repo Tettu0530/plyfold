@@ -201,6 +201,8 @@ pub(crate) struct Remote {
     /// Names this computer may be reached by besides localhost (its tailnet name)
     hosts: RwLock<HashSet<String>>,
     wanted: watch::Sender<bool>,
+    /// The program ends, which is not the person turning Remote off
+    quitting: AtomicBool,
     /// Changes when a device is removed or the server stops, so open connections check themselves
     epoch: watch::Sender<u64>,
     listening: Mutex<Result<bool, String>>,
@@ -266,6 +268,7 @@ impl Remote {
             pairing: Mutex::new(None),
             hosts: RwLock::default(),
             wanted: watch::Sender::new(false),
+            quitting: AtomicBool::new(false),
             epoch: watch::Sender::new(0),
             listening: Mutex::new(Ok(false)),
             sent: Mutex::default(),
@@ -289,6 +292,12 @@ impl Remote {
         }
     }
 
+    /// Let nobody in any more, and leave the address in Tailscale for the next start
+    pub(crate) fn quit(&self) {
+        self.quitting.store(true, Ordering::Relaxed);
+        self.set_enabled(false);
+    }
+
     /// Serve while turned on, for as long as the app runs
     async fn run(self: Arc<Self>) {
         let mut wanted = self.wanted.subscribe();
@@ -309,7 +318,9 @@ impl Remote {
                     // Dropping the server closes the listener; open connections end when the epoch changes
                     tokio::select! {
                         _ = served => {}
-                        () = stopped => remote_serve::withdraw(*PORT).await,
+                        () = stopped => if !self.quitting.load(Ordering::Relaxed) {
+                            remote_serve::withdraw(*PORT).await;
+                        },
                         () = self.keep_reachable() => {}
                     }
                     *self.listening.lock().unwrap() = Ok(false);
@@ -824,12 +835,13 @@ async fn page(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Response
     let Some(file) = (*request.method() == Method::GET).then(|| page_file(request.uri().path())).flatten() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    // A development build has no bundled page: serve the last `npm run build`
-    let bytes = if cfg!(debug_assertions) {
+    // A development build of the app has no bundled page: serve the last `npm run build`
+    let built = if cfg!(debug_assertions) {
         tokio::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/dist").join(file)).await.ok()
     } else {
-        remote.window.page(file)
+        None
     };
+    let bytes = built.or_else(|| remote.window.page(file));
     let Some(bytes) = bytes else { return StatusCode::NOT_FOUND.into_response() };
     let kind = match file.rsplit('.').next() {
         Some("html") => "text/html; charset=utf-8",

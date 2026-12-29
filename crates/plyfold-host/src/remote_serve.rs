@@ -44,7 +44,12 @@ fn command(args: &[&str]) -> Option<tokio::process::Command> {
     } else {
         &["/usr/bin/tailscale", "/usr/local/bin/tailscale"]
     };
-    let program = places.iter().find(|p| Path::new(p).is_file())?;
+    // To try Remote without touching this computer's Tailscale, a development build can be given another program
+    let other = if cfg!(debug_assertions) { std::env::var("PLYFOLD_TAILSCALE").ok() } else { None };
+    let program = match &other {
+        Some(program) => Some(program.as_str()).filter(|p| Path::new(p).is_file())?,
+        None => places.iter().find(|p| Path::new(p).is_file())?,
+    };
     let mut command = tokio::process::Command::from(platform::command(program));
     // The macOS app's binary is the app itself unless told to act as the command line tool
     command.args(args).env("TAILSCALE_BE_CLI", "1").stdin(Stdio::null()).kill_on_drop(true);

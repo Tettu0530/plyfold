@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::commands::settings::{AppSettings, load_settings, suspend_after};
 use crate::dispatch::Line;
-use crate::{link, registry, remote, shell, terminal};
+use crate::{commands, in_use, link, registry, remote, shell, terminal};
 
 /// Command errors are returned as strings (shown as-is in the UI)
 pub type CmdResult<T> = Result<T, String>;
@@ -74,6 +74,8 @@ pub struct Host {
     /// Where its commands run, whichever thread calls them
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) line: Line,
+    /// Keeps other programs out of `data_dir`
+    _taken: std::fs::File,
 }
 
 impl Host {
@@ -83,6 +85,7 @@ impl Host {
         install_tls();
         let config_path = state_dir.join("config.toml");
         let data_dir = data_dir(&state_dir);
+        let taken = in_use::take(&data_dir).await?;
         let mut config = Config::load(&config_path)?;
         resolve_mock_agent(&mut config);
         let settings = load_settings(&state_dir.join("settings.json"));
@@ -134,6 +137,7 @@ impl Host {
             tauri,
             runtime: tokio::runtime::Handle::current(),
             line: Line::default(),
+            _taken: taken,
         });
         host.remote.belongs_to(&host);
         host.engine.set_elsewhere(Arc::new(link::Way(Arc::downgrade(&host))));
@@ -144,6 +148,22 @@ impl Host {
     pub fn start(&self) {
         let on = self.settings.read().unwrap().remote;
         self.remote.set_enabled(on);
+    }
+
+    /// The same whatever the setting says, for a host that is there for nothing else
+    pub fn serve(&self) {
+        self.remote.set_enabled(true);
+    }
+
+    /// End what runs here before the program does: agents, terminals, commands and clones. As when the app quits, sessions
+    /// can be opened again at the next start, and Tailscale keeps the address
+    pub async fn stop(&self) {
+        self.remote.quit();
+        self.terminals.stop_all();
+        self.shells.stop_all();
+        let clones = tokio::task::spawn_blocking(commands::github::stop_clones);
+        self.engine.stop_agents().await;
+        let _ = clones.await;
     }
 
     /// Reload config.toml and apply it to both the UI and the engine
