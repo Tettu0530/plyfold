@@ -2866,9 +2866,9 @@ async fn a_turn_notes_what_it_changed_and_its_diff_can_be_read() {
         .unwrap();
     let dir = std::path::PathBuf::from(s.worktree_path.clone().unwrap());
     eng.prompt(&s.id, "hang").await.unwrap();
-    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Working } if session_id == &s.id)).await;
-    // Give the turn time to read the folder before it, then change a file as the agent would
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The agent is asked only once the folder before the turn was read: from its answer on, a file is the turn's own
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { session_id, update } if session_id == &s.id && update["sessionUpdate"] == "agent_message_chunk"))
+        .await;
     std::fs::write(dir.join("made-in-turn.txt"), "one\ntwo\n").unwrap();
     eng.cancel(&s.id).await.unwrap();
     let update = wait_for(
