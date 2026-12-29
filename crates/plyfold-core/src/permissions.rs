@@ -799,7 +799,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
                 inner.notice(
                     id,
                     plyfold_i18n::tr!(
-                        "サイドチャットでは作業フォルダのファイルを変更しないため、断りました: {title}",
+                        "サイドチャットでは作業フォルダーのファイルを変更しないため、断りました: {title}",
                         "Declined, because a side chat does not edit workspace files: {title}",
                         "侧边对话不会更改工作区文件，因此已拒绝：{title}",
                         "Rechazado, porque un chat paralelo no edita archivos del espacio de trabajo: {title}",

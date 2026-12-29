@@ -155,7 +155,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "このセッションの作業フォルダは移せません。移せるのは、worktree を使わずフォルダで直接作業しているセッションだけです",
+            "このセッションの作業フォルダーは移せません。移せるのは、worktree を使わずフォルダーで直接作業しているセッションだけです",
             "This session's folder cannot be changed. Only a session working in a folder directly, without a worktree, can move",
             "无法更改此会话的文件夹。只有不使用 worktree、直接在文件夹中工作的会话才能移动",
             "No se puede cambiar la carpeta de esta sesión. Solo puede moverse una sesión que trabaja directamente en una carpeta, sin worktree",
@@ -169,7 +169,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "このエージェントは会話を開き直せない (session/load がない) ので、作業フォルダを移せません",
+            "このエージェントは会話を開き直せない (session/load がない) ので、作業フォルダーを移せません",
             "This agent cannot reopen a conversation (no session/load), so its folder cannot be changed",
             "此代理无法重新打开对话（不支持 session/load），因此无法更改其文件夹",
             "Este agente no puede reabrir una conversación (sin session/load), así que no se puede cambiar su carpeta",
@@ -219,7 +219,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "フォルダ {} が見つかりません",
+            "フォルダー {} が見つかりません",
             "The folder {} does not exist",
             "找不到文件夹 {}",
             "La carpeta {} no existe",
@@ -235,7 +235,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "{} の Git の設定は、このパソコンでプログラムを実行します。使うには、このパソコンの Plyfold で新しいセッションのフォルダに選び、信頼してください",
+            "{} の Git の設定は、このパソコンでプログラムを実行します。使うには、このパソコンの Plyfold で新しいセッションのフォルダーに選び、信頼してください",
             "The Git settings of {} run programs on this computer. To use it, choose it as the folder of a new session in Plyfold on this computer and trust it",
             "{} 的 Git 设置会在这台电脑上运行程序。要使用它，请在这台电脑的 Plyfold 中将其选为新会话的文件夹并信任它",
             "La configuración de Git de {} ejecuta programas en este equipo. Para usarlo, elígelo como carpeta de una sesión nueva en Plyfold en este equipo y confía en él",

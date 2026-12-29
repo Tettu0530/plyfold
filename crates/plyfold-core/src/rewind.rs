@@ -17,7 +17,7 @@ pub const REWIND_CONTEXT_TAG: &str = "plyfold-rewind-context";
 /// The context block carrying a handoff note into a session's first prompt after its context was reset
 pub(crate) fn handoff_context(note: &str) -> String {
     let intro = plyfold_i18n::tr!(
-        "この作業フォルダで続けている作業です。コンテキストをリセットしたので、それまでの会話の引き継ぎメモを渡します。ファイルの今の状態を確かめながら進めてください。",
+        "この作業フォルダーで続けている作業です。コンテキストをリセットしたので、それまでの会話の引き継ぎメモを渡します。ファイルの今の状態を確かめながら進めてください。",
         "This is work already under way in this folder. The context was reset, so here is the handoff note from the conversation before it. Check the files as they are now as you go on.",
         "这是在此文件夹中已经进行的工作。上下文已重置，以下是之前对话的交接说明。请在继续时确认文件的当前状态。",
         "Este es un trabajo ya en curso en esta carpeta. El contexto se restableció, así que aquí está la nota de traspaso de la conversación anterior. Comprueba el estado actual de los archivos a medida que avanzas.",

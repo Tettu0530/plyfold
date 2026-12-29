@@ -83,7 +83,7 @@ impl Engine {
             && plyfold_worktree::is_registered(Path::new(repo), Path::new(wt))
         {
             return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
-                "worktree {wt} のフォルダがありませんが、git にはまだ登録されています。元のリポジトリで続けるなら、リポジトリで git worktree prune を実行してから開き直してください",
+                "worktree {wt} のフォルダーがありませんが、git にはまだ登録されています。元のリポジトリで続けるなら、リポジトリで git worktree prune を実行してから開き直してください",
                 "The folder of the worktree {wt} is gone, but git still lists it. To continue in the original repository, run git worktree prune in it and open the session again",
                 "worktree {wt} 的文件夹不存在，但 git 中仍有登记。若要在原仓库中继续，请在仓库中运行 git worktree prune 后重新打开会话",
                 "La carpeta del worktree {wt} ya no existe, pero git todavía la registra. Para continuar en el repositorio original, ejecuta git worktree prune en él y vuelve a abrir la sesión",

@@ -444,7 +444,7 @@ impl Engine {
         inner.notice(
             id,
             plyfold_i18n::tr!(
-                "作業フォルダを {dir} に移しました",
+                "作業フォルダーを {dir} に移しました",
                 "Moved the working folder to {dir}",
                 "已将工作文件夹移到 {dir}",
                 "Se movió la carpeta de trabajo a {dir}",

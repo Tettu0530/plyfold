@@ -245,7 +245,7 @@ fn handover_prompt(instructions: &[String], summary: Option<&str>, diff: &Diff) 
     let files = if diff.files.is_empty() { "—".to_string() } else { file_list(diff) };
     let (patch, cut) = cut_patch(&diff.patch, HANDOVER_DIFF_MAX);
     let mut text = plyfold_i18n::tr!(
-        "別のエージェントがこの作業フォルダで進めていた作業を引き継いでください。\n\nこれまでに受けた指示（古い順）:\n{asked}\n\n前のエージェントの引き継ぎメモ:\n{note}\n\n変更のあったファイル:\n{files}\n\nベースとの差分:\n~~~~diff\n{patch}\n~~~~",
+        "別のエージェントがこの作業フォルダーで進めていた作業を引き継いでください。\n\nこれまでに受けた指示（古い順）:\n{asked}\n\n前のエージェントの引き継ぎメモ:\n{note}\n\n変更のあったファイル:\n{files}\n\nベースとの差分:\n~~~~diff\n{patch}\n~~~~",
         "Take over the work another agent was doing in this working folder.\n\nThe instructions it was given (oldest first):\n{asked}\n\nIts handover note:\n{note}\n\nFiles changed:\n{files}\n\nDiff against the base:\n~~~~diff\n{patch}\n~~~~",
         "请接手另一个代理在此工作文件夹中进行的工作。\n\n它收到的指令（从旧到新）：\n{asked}\n\n它的交接说明：\n{note}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~",
         "Continúa el trabajo que otro agente estaba haciendo en esta carpeta de trabajo.\n\nLas instrucciones que recibió (de la más antigua a la más reciente):\n{asked}\n\nSu nota de traspaso:\n{note}\n\nArchivos modificados:\n{files}\n\nDiff respecto a la base:\n~~~~diff\n{patch}\n~~~~",

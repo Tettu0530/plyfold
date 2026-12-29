@@ -318,7 +318,7 @@ impl Engine {
                                             )
                                         } else {
                                             plyfold_i18n::tr!(
-                                                "この CLI にあった会話を、このフォルダのまま開きました",
+                                                "この CLI にあった会話を、このフォルダーのまま開きました",
                                                 "Opened a conversation this CLI already had, in this folder",
                                                 "已在此文件夹中打开此 CLI 已有的对话",
                                                 "Se abrió una conversación que este CLI ya tenía, en esta carpeta",

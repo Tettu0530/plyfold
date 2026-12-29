@@ -316,7 +316,7 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
         text += &format!("\n\n{files}\n\n~~~~diff\n{patch}\n~~~~");
         if cut {
             text += &plyfold_i18n::tr!(
-                "\n（差分が長いので途中で切りました。残りは作業フォルダのファイルを読んで確かめてください）",
+                "\n（差分が長いので途中で切りました。残りは作業フォルダーのファイルを読んで確かめてください）",
                 "\n(The diff is long and was cut here; read the files in the worktree for the rest)",
                 "\n（差异过长，已在此截断；其余部分请读取工作文件夹中的文件）",
                 "\n(El diff es largo y se cortó aquí; lee los archivos en el worktree para ver el resto)",

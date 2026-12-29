@@ -143,6 +143,6 @@ async fn a_conversation_in_a_folder_without_git_opens_in_place() {
     assert!(opened.worktree_path.is_none());
     assert_eq!(opened.repo_path.as_deref(), Some(dir.display().to_string().as_str()));
     let notes = eng.store().events(&opened.id, None, 10_000).unwrap();
-    assert!(notes.iter().any(|e| e.payload.contains("このフォルダのまま開きました")));
+    assert!(notes.iter().any(|e| e.payload.contains("このフォルダーのまま開きました")));
     eng.close_session(&opened.id).await.unwrap();
 }
