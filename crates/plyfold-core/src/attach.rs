@@ -11,12 +11,12 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use plyfold_acp::schema::{ContentBlock, ImageContent, ResourceLink, TextContent};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Size limit for inlining a file as an image block (larger images are passed as links)
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Attachment {
     /// A pasted image (base64)

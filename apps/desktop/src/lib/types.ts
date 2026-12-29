@@ -1,4 +1,5 @@
 // Types matching the serde shapes on the Rust side (plyfold-core / plyfold-store)
+import type { AttachmentWire } from "./attachments";
 import type { ThemeSetting } from "./theme";
 import type { LangSetting } from "@/i18n";
 
@@ -1042,6 +1043,10 @@ export interface QueuedTask {
   prompt: string;
   title: string;
   created_at: number;
+  /** Picked on the start screen; absent in tasks queued by an older version */
+  base?: string | null;
+  choices?: Partial<Record<Category, string>>;
+  attachments?: AttachmentWire[];
   /** Why it could not start; it then waits until started again by hand */
   error?: string | null;
 }

@@ -335,8 +335,10 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                         title={t("draft.queueHint", { count: waiting })}
                         disabled={!canStart || !text.trim() || !!range}
                         onClick={() =>
-                          void queueTask(id, text).then(() => {
+                          void queueTask(id, text, att.items).then((kept) => {
+                            if (!kept) return;
                             setText("");
+                            att.clear();
                             setQueued(true);
                             setTimeout(() => setQueued(false), 2000);
                           })

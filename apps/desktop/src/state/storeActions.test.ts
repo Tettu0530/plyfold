@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
-import type { SessionRecord, ShellEvent, WorkflowRecord } from "@/lib/types";
+import { fromWire } from "@/lib/attachments";
+import type { QueuedTask, SessionRecord, ShellEvent, WorkflowRecord } from "@/lib/types";
 import { leaves, preset } from "./layout";
 import { tabsAt } from "./paneTabs";
 import { atHome } from "./store/settings";
@@ -246,6 +247,69 @@ describe("the task queue", () => {
     expect(start).toHaveBeenCalledTimes(2);
     await get().cancelTask(get().tasks[0].id);
     expect(get().tasks).toEqual([]);
+  });
+
+  const draft = {
+    profile: "mock",
+    repo: "/r",
+    worktree: true,
+    base: "develop",
+    chat: false,
+    choices: { model: "big", mode: "plan" },
+    busy: false,
+    error: null,
+  };
+  const image = { kind: "image", data: "aGk=", mime: "image/png", name: "shot.png" } as const;
+  const file = { kind: "file", path: "/r/a.txt" } as const;
+
+  it("starts a task with the branch, attachments, model and mode of the start screen, also after a restart", async () => {
+    only(view("busy", { status: "working" }));
+    useStore.setState((s) => ({ settings: { ...s.settings, max_parallel: 1 }, drafts: { d: draft } }));
+    const save = vi.spyOn(api, "saveTasks").mockResolvedValue(undefined);
+    expect(await get().queueTask("d", "Fix it", [fromWire(image), fromWire(file)])).toBe(true);
+    // What the file holds is all that is left after a restart
+    const kept = JSON.parse(JSON.stringify(save.mock.calls[0][0])) as QueuedTask[];
+    only();
+    useStore.setState({ tasks: kept });
+    const start = vi.spyOn(api, "startSession").mockResolvedValue(record("new"));
+    const choice = (category: "model" | "mode", current: string, other: string) => ({
+      id: category,
+      category,
+      name: category,
+      current,
+      choices: [current, other].map((value) => ({ value, name: value })),
+    });
+    vi.spyOn(api, "sessionInfo").mockResolvedValue({ config: [choice("model", "small", "big"), choice("mode", "default", "plan")], modes: [] } as never);
+    const set = vi.spyOn(api, "setByCategory").mockResolvedValue(undefined);
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
+    await get().pumpTasks();
+    expect(start.mock.calls[0][0]).toMatchObject({ worktree: true, branch: { base: "develop" } });
+    expect(set.mock.calls).toEqual([
+      ["new", "model", "big"],
+      ["new", "mode", "plan"],
+    ]);
+    expect(prompt).toHaveBeenCalledWith("new", "Fix it", [image, file]);
+    expect(get().tasks).toEqual([]);
+  });
+
+  it("starts a task queued by an older version", async () => {
+    only();
+    useStore.setState({ tasks: [{ id: "t", profile: "mock", repo: "/r", worktree: false, prompt: "Old", title: "Old", created_at: 1 }] });
+    vi.spyOn(api, "saveTasks").mockResolvedValue(undefined);
+    vi.spyOn(api, "startSession").mockResolvedValue(record("new"));
+    vi.spyOn(api, "sessionInfo").mockResolvedValue(null);
+    const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
+    await get().pumpTasks();
+    expect(prompt).toHaveBeenCalledWith("new", "Old", []);
+  });
+
+  it("says on the draft why a task could not be queued", async () => {
+    only();
+    useStore.setState({ drafts: { d: draft } });
+    vi.spyOn(api, "saveTasks").mockRejectedValue("too long");
+    expect(await get().queueTask("d", "Fix it")).toBe(false);
+    expect(get().tasks).toEqual([]);
+    expect(get().drafts.d.error).toBe("too long");
   });
 });
 

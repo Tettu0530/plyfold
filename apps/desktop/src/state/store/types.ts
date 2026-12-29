@@ -498,7 +498,7 @@ export interface State extends PaneTabs {
   /** Prompts waiting to start as sessions, first first */
   tasks: QueuedTask[];
   /** Put the draft's prompt in the queue instead of starting it now */
-  queueTask: (draftId: string, prompt: string) => Promise<void>;
+  queueTask: (draftId: string, prompt: string, attachments?: Attached[]) => Promise<boolean>;
   cancelTask: (id: string) => Promise<void>;
   /** Start a queued task now, whatever is running */
   startTaskNow: (id: string) => Promise<void>;
