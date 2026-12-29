@@ -16,7 +16,7 @@ pub trait SecretStore: Send + Sync {
 /// Service. Entries are keyed by a service name ("plyfold") and an account ("<profile>/<VARIABLE>"), with a
 /// write-invalidated in-memory cache to avoid redundant OS keychain lookups.
 pub struct KeychainStore {
-    service: String,
+    pub(crate) service: String,
     cache: RwLock<HashMap<String, String>>,
 }
 

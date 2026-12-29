@@ -12,7 +12,11 @@ use plyfold_acp::SpawnSpec;
 use serde::{Deserialize, Serialize};
 
 pub mod edit;
+#[cfg(unix)]
+pub mod key_file;
 mod mcp;
+#[cfg(unix)]
+pub mod private;
 pub mod secrets;
 
 pub use mcp::{
