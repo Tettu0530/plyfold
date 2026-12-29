@@ -114,7 +114,6 @@ export const pane: Record<keyof typeof source, string> = {
   gitBranchNeutral: "无结果",
   gitBranchError: "无法读取",
   gitNoPr: "尚无 PR",
-  gitPrFailed: "无法获取 PR",
   gitOpenPr: "打开 PR",
   gitActions: "Git 操作",
   gitCreatePr: "创建 PR",

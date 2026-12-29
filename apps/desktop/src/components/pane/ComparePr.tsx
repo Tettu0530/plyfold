@@ -9,24 +9,23 @@ import { useT } from "@/i18n";
 import { api } from "@/lib/api";
 import { GH_INSTALL } from "@/lib/platform";
 import type { GhStatus, PullRequest, SessionRecord } from "@/lib/types";
-import { notePullRequest, requestGitStatus, useGitStatus } from "@/state/gitStatus";
+import { knownPr, notePullRequest, requestGitStatus, retryPullRequest, useGitStatus } from "@/state/gitStatus";
 import { useStore } from "@/state/store";
 import { Spinner } from "../icons";
 import { CompareAction as Action } from "./CompareAction";
 import { PrRow } from "./GitMenu";
 
 /**
- * The candidate's PR, as the sidebar's Git state last saw it or as just created. Undefined while none is known.
- * Asks for the state to be read while the comparison is on screen
+ * The candidate's PR, as the sidebar's Git state last saw it or as just created: null for none, undefined while that is
+ * not known. Asks for the state to be read while the comparison is on screen
  */
-export function useCandidatePr(r: SessionRecord, active: boolean, created: PullRequest | null): PullRequest | undefined {
+export function useCandidatePr(r: SessionRecord, active: boolean, created: PullRequest | null) {
   const version = useStore((s) => s.diffVersion);
   const entry = useGitStatus((s) => s[r.id]);
   useEffect(() => {
     if (active && r.worktree_path) requestGitStatus(r.id, version);
   }, [active, r.id, r.worktree_path, version]);
-  if (created) return created;
-  return entry?.pr && entry.prBranch === r.branch ? entry.pr : undefined;
+  return { ...(created ? { pr: created } : knownPr(entry, r.branch)), retry: () => retryPullRequest(r.id, version) };
 }
 
 /** The PR's state, as the Git pane shows it; or only its link when the lookup after creating it found nothing yet */

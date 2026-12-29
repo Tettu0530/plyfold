@@ -116,7 +116,6 @@ export const pane: Record<keyof typeof source, string> = {
   gitBranchNeutral: "Aucun résultat",
   gitBranchError: "Lecture impossible",
   gitNoPr: "Pas encore de PR",
-  gitPrFailed: "Impossible de récupérer la PR",
   gitOpenPr: "Ouvrir la PR",
   gitActions: "Actions Git",
   gitCreatePr: "Créer une PR",

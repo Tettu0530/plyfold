@@ -110,7 +110,6 @@ export const pane: Record<keyof typeof source, string> = {
   gitBranchNeutral: "Нет результата",
   gitBranchError: "Не удалось получить",
   gitNoPr: "PR пока нет",
-  gitPrFailed: "Не удалось получить PR",
   gitOpenPr: "Открыть PR",
   gitActions: "Действия Git",
   gitCreatePr: "Создать PR",

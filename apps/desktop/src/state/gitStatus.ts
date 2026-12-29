@@ -11,8 +11,10 @@ export interface GitStatusEntry {
   /** The change generation (the store's diffVersion) the read was made in */
   version: number;
   at: number;
-  /** The branch's PR as last looked up: null for none, absent until looked up */
+  /** The branch's PR as last looked up: null for none, absent until looked up. One that was known stays when a later lookup fails */
   pr?: PullRequest | null;
+  /** Why the last lookup got no answer */
+  prError?: string;
   /** The branch that lookup was for (a renamed branch has another PR) */
   prBranch?: string;
   prVersion?: number;
@@ -36,8 +38,35 @@ export function notePullRequest(id: string, branch: string, pr: PullRequest | nu
   useGitStatus.setState((s) => {
     const entry = s[id];
     if (!entry) return {};
-    return { [id]: { ...entry, pr, prBranch: branch, prVersion: version, prAt: Date.now() } };
+    return { [id]: { ...entry, pr, prError: undefined, prBranch: branch, prVersion: version, prAt: Date.now() } };
   });
+}
+
+/** What is known of a branch's PR after a lookup that got no answer: the PR seen before, but not that there was none */
+export const stillKnown = (before: { branch?: string; pr?: PullRequest | null } | null | undefined, branch: string) =>
+  before?.branch === branch ? (before.pr ?? undefined) : undefined;
+
+export function notePrFailed(id: string, branch: string, error: string, version: number) {
+  useGitStatus.setState((s) => {
+    const entry = s[id];
+    if (!entry) return {};
+    const pr = stillKnown({ branch: entry.prBranch, pr: entry.pr }, branch);
+    return { [id]: { ...entry, pr, prError: error, prBranch: branch, prVersion: version, prAt: Date.now() } };
+  });
+}
+
+/** Look a PR up again after a lookup that failed, however recent */
+export function retryPullRequest(id: string, version: number) {
+  useGitStatus.setState((s) => (s[id] ? { [id]: { ...s[id], prError: undefined, prAt: undefined } } : {}));
+  requestGitStatus(id, version);
+}
+
+/** The PR of a session's branch: null for none, undefined while that is not known (`error`: why it could not be asked) */
+export function knownPr(entry: GitStatusEntry | undefined, branch: string | null): { pr: PullRequest | null | undefined; error?: string } {
+  if (!entry) return { pr: undefined };
+  if (entry.prBranch === branch) return { pr: entry.pr, error: entry.prError };
+  // Never pushed, or another branch checked out (creating a PR is refused then)
+  return { pr: entry.info.branch !== branch || !pushed(entry.info) ? null : undefined };
 }
 
 export function forgetGitStatus(id: string) {
@@ -54,11 +83,12 @@ export function isFresh(entry: GitStatusEntry | undefined, version: number, now 
   return !!entry && entry.version === version && now - entry.at < INFO_FRESH_MS;
 }
 
+const pushed = ({ branch, remote_url, upstream, upstream_gone }: GitInfo) => !!branch && !!remote_url && (!!upstream || !!upstream_gone);
+
 /** Whether the branch's PR should be looked up (again): it was pushed, and the last lookup is old or for another branch */
 export function wantsPr(entry: GitStatusEntry, version: number, now = Date.now()): boolean {
-  const { branch, remote_url, upstream, upstream_gone } = entry.info;
-  if (!branch || !remote_url || (!upstream && !upstream_gone)) return false;
-  if (entry.prBranch !== branch || entry.prAt === undefined) return true;
+  if (!pushed(entry.info)) return false;
+  if (entry.prBranch !== entry.info.branch || entry.prAt === undefined) return true;
   return entry.prVersion !== version || now - entry.prAt >= PR_FRESH_MS;
 }
 
@@ -95,7 +125,10 @@ async function read(id: string, version: number) {
     }
     if (entry && wantsPr(entry, version)) {
       const branch = entry.info.branch!;
-      notePullRequest(id, branch, await api.pullRequest(id), version);
+      await api.pullRequest(id).then(
+        (pr) => notePullRequest(id, branch, pr, version),
+        (e) => notePrFailed(id, branch, String(e), version),
+      );
     }
   } catch {
     // No icon this time; the next focus or change asks again

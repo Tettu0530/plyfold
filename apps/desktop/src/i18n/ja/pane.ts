@@ -112,7 +112,6 @@ export const pane = {
   gitBranchNeutral: "情報なし",
   gitBranchError: "取得できませんでした",
   gitNoPr: "PR はまだありません",
-  gitPrFailed: "PR を取得できませんでした",
   gitOpenPr: "PR を開く",
   gitActions: "Git 操作",
   gitCreatePr: "PR を作成",

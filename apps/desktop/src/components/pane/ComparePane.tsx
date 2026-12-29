@@ -23,6 +23,7 @@ import { CompareAction as Action } from "./CompareAction";
 import { CompareSummary } from "./CompareSummary";
 import { CombineCandidates } from "./CombineCandidates";
 import { CompareReview } from "./CompareReview";
+import { PrFailed } from "./GitMenu";
 import { CandidatePrForm, CandidatePrState, useCandidatePr } from "./ComparePr";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -487,7 +488,7 @@ function Row({
   const setConfirm = (on: boolean) => setPanel(on ? "merge" : null);
   // The PR made here: its link, and its state when the lookup found it
   const [created, setCreated] = useState<{ url: string; pr: PullRequest | null } | null>(null);
-  const pr = useCandidatePr(r, active, created?.pr ?? null);
+  const { pr, error: prError, retry: retryPr } = useCandidatePr(r, active, created?.pr ?? null);
   const [reason, setReason] = useState("");
   const { openInPane, openDiff } = useStore.getState();
   const isMerged = merged?.id === r.id;
@@ -498,12 +499,14 @@ function Row({
   const nothing = !diff || diff.files === 0;
   // Offered once this candidate is chosen (the merge step is open) or was made by combining, while it has no PR
   const canPr = !merged && !pr && !created && !!r.worktree_path;
+  // One it may have already is not made a second time
+  const prUnknown = pr === undefined;
   const prAction = (
     <Action
       icon={<GitPullRequest className="size-3.5" aria-hidden />}
       onClick={() => setPanel("pr")}
-      disabled={mergeBlocked || busy || nothing}
-      title={busy ? t("compare.prBusy") : nothing ? t("compare.mergeNothing") : undefined}
+      disabled={mergeBlocked || busy || nothing || prUnknown}
+      title={busy ? t("compare.prBusy") : nothing ? t("compare.mergeNothing") : prUnknown ? (prError ?? t("pane.gitWhyPrLoading")) : undefined}
     >
       {t("pane.gitCreatePr")}
     </Action>
@@ -570,7 +573,8 @@ function Row({
         </p>
       )}
       <CheckResults results={checks} current={checking} historical={!!outdatedChecks} />
-      {(pr || created) && <CandidatePrState pr={pr} url={created?.url ?? null} title={r.title} />}
+      {(pr || created) && <CandidatePrState pr={pr ?? undefined} url={created?.url ?? null} title={r.title} />}
+      {prError && (pr || (canPr && (panel || combined))) && <PrFailed error={prError} onRetry={retryPr} />}
       <div className="flex flex-wrap items-center gap-1">
         <Action icon={<ExternalLink className="size-3.5" aria-hidden />} onClick={() => void openInPane(r.id, undefined, `session:${r.id}`)}>
           {t("compare.open")}
@@ -584,7 +588,7 @@ function Row({
             r={r}
             base={mergeTarget}
             draft={() => prDraft(reason, checks, diff)}
-            blocked={mergeBlocked || busy}
+            blocked={mergeBlocked || busy || prUnknown}
             onCancel={() => setPanel(null)}
             onCreated={(url, found) => {
               setCreated({ url, pr: found });
