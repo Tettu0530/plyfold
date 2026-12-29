@@ -27,6 +27,8 @@ pub(crate) struct ProfileSummary {
     daily_limit: Option<DailyLimit>,
     /// The plugin provider behind its custom endpoint
     provider: Option<String>,
+    /// Environment variable that gives a profile of this agent its own config directory
+    config_dir_env: Option<String>,
 }
 
 pub(crate) fn list_profiles(state: &Host) -> CmdResult<Vec<ProfileSummary>> {
@@ -60,11 +62,12 @@ pub(crate) fn list_profiles(state: &Host) -> CmdResult<Vec<ProfileSummary>> {
                 agent_icon,
                 daily_limit: cfg.daily_limits.get(name).cloned(),
                 provider: p.provider.clone(),
+                config_dir_env: cfg.agents.get(&p.agent).and_then(|a| a.config_dir_env.clone()),
             }
         })
         .collect();
     // A bare agent name can also be chosen, as a default profile that uses the existing login
-    for agent in cfg.agents.keys() {
+    for (agent, def) in &cfg.agents {
         let (agent_name, agent_icon) = meta(agent);
         out.push(ProfileSummary {
             name: agent.clone(),
@@ -78,6 +81,7 @@ pub(crate) fn list_profiles(state: &Host) -> CmdResult<Vec<ProfileSummary>> {
             agent_icon,
             daily_limit: cfg.daily_limits.get(agent).cloned(),
             provider: None,
+            config_dir_env: def.config_dir_env.clone(),
         });
     }
     Ok(out)

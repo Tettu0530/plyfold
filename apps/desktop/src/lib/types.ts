@@ -925,6 +925,8 @@ export interface ProfileSummary {
   daily_limit?: DailyLimit | null;
   /** The plugin provider behind its custom endpoint */
   provider?: string | null;
+  /** Environment variable that gives a profile of this agent its own config directory */
+  config_dir_env?: string | null;
 }
 
 /** An agent Plyfold can start, as the agents screen shows it (crates/plyfold-host/src/registry.rs AgentInfo) */
