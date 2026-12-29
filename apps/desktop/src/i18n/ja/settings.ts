@@ -195,6 +195,8 @@ export const settings = {
   pluginInstallHooks: "実行するタイミング",
   pluginInstallPermissions: "できること",
   pluginInstallSources: "読み込む一覧",
+  pluginInstallReports: "結果を読み取るテスト",
+  pluginInstallContext: "内訳を読み取るコンテキスト",
   pluginHooksOn: "フックを使う",
   pluginHookTurnEnd: "ターンの終わり",
   pluginHookBeforeMerge: "マージの前（止めることがあります）",

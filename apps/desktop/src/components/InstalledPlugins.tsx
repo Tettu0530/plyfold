@@ -13,7 +13,7 @@ import type { PluginInfo, RegistryPlugin } from "@/lib/types";
 import { openRegistryPlugin, usePluginPackage } from "@/state/pluginPackage";
 import { useStore } from "@/state/store";
 import { Spinner } from "./icons";
-import { DetailGrid, DetailRow, PluginHookRows } from "./PluginHooks";
+import { DetailGrid, DetailRow, hasHookRows, PluginHookRows } from "./PluginHooks";
 import { pluginUpdate } from "./PluginMarket";
 import { SecretItem, usePluginSecrets } from "./PluginSecrets";
 import { PluginThemeSamples } from "./ThemePicker";
@@ -87,7 +87,8 @@ function PluginRow({
   const hasHooks = (p.hooks ?? []).length > 0 && !invalid;
   const secrets = usePluginSecrets(p);
   const where = p.scope === "user" ? t("settings.pluginUser") : (p.repo?.split(/[\\/]/).pop() ?? "");
-  const hasDetails = !invalid && (p.commands.length > 0 || p.providers.length > 0 || (p.themes?.length ?? 0) > 0 || hasHooks || (p.secrets?.length ?? 0) > 0);
+  const hasDetails =
+    !invalid && (p.commands.length > 0 || p.providers.length > 0 || (p.themes?.length ?? 0) > 0 || (p.secrets?.length ?? 0) > 0 || hasHookRows(p));
   const detailsId = `plugin-details-${p.scope}-${p.id}`;
   return (
     <li className="flex flex-col">

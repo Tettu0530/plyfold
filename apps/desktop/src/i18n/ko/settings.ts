@@ -192,6 +192,8 @@ export const settings: Record<keyof typeof source, string> = {
   pluginInstallHooks: "실행 시점",
   pluginInstallPermissions: "할 수 있는 일",
   pluginInstallSources: "읽는 목록",
+  pluginInstallReports: "읽는 테스트 결과",
+  pluginInstallContext: "내역을 읽는 컨텍스트",
   pluginHooksOn: "훅 사용",
   pluginHookTurnEnd: "턴이 끝날 때",
   pluginHookBeforeMerge: "병합 전(병합을 막을 수 있음)",

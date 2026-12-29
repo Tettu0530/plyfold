@@ -1,11 +1,12 @@
 // A plugin's hooks and what they may do, in plain words: shown before a package is installed, and with each plugin in
 // Settings → Plugins (where a repository plugin is approved). Laid out as label and value rows, so the settings list
 // can add its own rows (keys) to the same grid
-import { Bell, FileDiff, Globe, ListTodo, MessageSquare, Play } from "lucide-react";
+import { Bell, ChartPie, ClipboardCheck, FileDiff, Globe, ListTodo, MessageSquare, Play } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useT, type MessageKey as TKey } from "@/i18n";
 import type { HookEvent, PluginInfo, PluginPermission } from "@/lib/types";
+import { agentName } from "./icons";
 
 const HOOKS: Record<HookEvent, TKey> = {
   turn_end: "settings.pluginHookTurnEnd",
@@ -45,17 +46,19 @@ export function DetailGrid({ children }: { children: ReactNode }) {
   return <dl className="m-0 grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">{children}</dl>;
 }
 
-/** Whether a plugin runs any code: hooks or sources */
-function runsCode(p: PluginInfo): boolean {
-  return hookEvents(p).length > 0 || (p.sources ?? []).length > 0;
+/** Whether PluginHookRows has anything to show */
+export function hasHookRows(p: PluginInfo): boolean {
+  return hookEvents(p).length > 0 || [p.sources, p.reports, p.context].some((x) => (x ?? []).length > 0);
 }
 
-/** When the hooks run, the lists it reads, and what they may do, as rows for a DetailGrid */
+/** When the hooks run, what the plugin reads, and what it may do, as rows for a DetailGrid */
 export function PluginHookRows({ plugin: p }: { plugin: PluginInfo }) {
   const t = useT();
   const events = hookEvents(p);
   const sources = p.sources ?? [];
-  if (!events.length && !sources.length) return null;
+  const reports = p.reports ?? [];
+  const context = p.context ?? [];
+  if (!hasHookRows(p)) return null;
   const permissions = (p.permissions ?? []).filter((x) => x in PERMISSIONS) as (keyof typeof PERMISSIONS)[];
   const hosts = (p.permissions ?? []).flatMap((x) => (x.startsWith("network:") ? [x.slice("network:".length)] : []));
   const can = [
@@ -85,6 +88,33 @@ export function PluginHookRows({ plugin: p }: { plugin: PluginInfo }) {
           </ul>
         </DetailRow>
       )}
+      {reports.length > 0 && (
+        <DetailRow label={t("settings.pluginInstallReports")}>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {reports.map((r) => (
+              <li key={r.id} className="flex items-center gap-1.5">
+                <ClipboardCheck className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 truncate" title={r.commands.join(", ")}>
+                  {r.name}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </DetailRow>
+      )}
+      {context.length > 0 && (
+        <DetailRow label={t("settings.pluginInstallContext")}>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {context.map((c, i) => (
+              <li key={i} className="flex items-center gap-1.5">
+                <ChartPie className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 truncate">{c.agents.map(agentName).join(", ")}</span>
+                <span className="shrink-0 font-mono text-muted-foreground">{c.command}</span>
+              </li>
+            ))}
+          </ul>
+        </DetailRow>
+      )}
       {can.length > 0 && (
         <DetailRow label={t("settings.pluginInstallPermissions")}>
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
@@ -101,12 +131,15 @@ export function PluginHookRows({ plugin: p }: { plugin: PluginInfo }) {
   );
 }
 
-/** The same rows on their own, for the install dialog */
+/** The same rows on their own with the keys it asks for, for the install dialog */
 export function PluginHooksSummary({ plugin }: { plugin: PluginInfo }) {
-  if (!runsCode(plugin)) return null;
+  const t = useT();
+  const secrets = plugin.secrets ?? [];
+  if (!hasHookRows(plugin) && !secrets.length) return null;
   return (
     <DetailGrid>
       <PluginHookRows plugin={plugin} />
+      {secrets.length > 0 && <DetailRow label={t("settings.pluginSecrets")}>{secrets.map((s) => s.label).join(", ")}</DetailRow>}
     </DetailGrid>
   );
 }

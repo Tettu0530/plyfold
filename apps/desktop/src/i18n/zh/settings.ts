@@ -196,6 +196,8 @@ export const settings: Record<keyof typeof source, string> = {
   pluginInstallHooks: "运行时机",
   pluginInstallPermissions: "可以做的事",
   pluginInstallSources: "读取的列表",
+  pluginInstallReports: "读取的测试结果",
+  pluginInstallContext: "读取的上下文明细",
   pluginHooksOn: "运行钩子",
   pluginHookTurnEnd: "轮次结束",
   pluginHookBeforeMerge: "合并前（可能阻止合并）",

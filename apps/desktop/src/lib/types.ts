@@ -184,6 +184,10 @@ export interface PluginInfo {
   secrets?: PluginSecret[];
   /** Lists it reads to start a session from, such as a tracker's issues (schema 5) */
   sources?: PluginSource[];
+  /** Verification commands whose output it reads into counts and failures (schema 2) */
+  reports?: { id: string; name: string; commands: string[] }[];
+  /** Agents whose context breakdown it reads, with the command sent for it (schema 6) */
+  context?: { agents: string[]; command: string }[];
   /** Color themes it adds (schema 7), with every color filled in: custom property to value */
   themes?: { id: string; name: string; scheme: "dark" | "light"; colors: Record<string, string> }[];
 }

@@ -198,6 +198,8 @@ export const settings: Record<keyof typeof source, string> = {
   pluginInstallHooks: "Executa",
   pluginInstallPermissions: "O que pode fazer",
   pluginInstallSources: "Listas que lê",
+  pluginInstallReports: "Resultados de testes que lê",
+  pluginInstallContext: "Contexto que detalha",
   pluginHooksOn: "Executar hooks",
   pluginHookTurnEnd: "Fim de um turno",
   pluginHookBeforeMerge: "Antes de uma mesclagem (pode impedi-la)",
