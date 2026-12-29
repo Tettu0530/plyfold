@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { MIN_QUERY, searchSessions, type SessionHit } from "@/state/find";
 import { comparisonMatches, comparisonsOf, fileMatches, sessionMatches } from "@/state/jump";
 import { restoreTranscript, useStore, isListedRecord, type SessionView } from "@/state/store";
+import { nextMode } from "@/state/store/starting";
 import { standsForUltra } from "@/state/store/ultraRuns";
 import type { TranscriptItem } from "@/state/transcript";
 import { ProviderLogo } from "./icons";
@@ -89,6 +90,7 @@ function SearchCardContent() {
   const recentFiles = useStore((s) => s.recentFiles);
   const { setSearchOpen, switchToSession, newDraft, cancel, openSettings, openProfiles, openPlugins, openRepos, openRemote } = useStore.getState();
   const focusedId = useStore((s) => s.panes[s.focusedPane]);
+  const canSwitchMode = useStore((s) => nextMode(s, focusedId) !== null);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const [messageHits, setMessageHits] = useState<SessionHit[]>([]);
@@ -221,7 +223,17 @@ function SearchCardContent() {
         icon: <AppWindow className="size-3.5" />,
         run: () => useStore.getState().openEmptyView(),
       },
-      { key: "mode", label: t("search.switchMode"), keys: ["shift", "tab"], icon: <ListChecks className="size-3.5" />, run: () => {} },
+      ...(focusedId && canSwitchMode
+        ? [
+            {
+              key: "mode",
+              label: t("search.switchMode"),
+              keys: ["shift", "tab"],
+              icon: <ListChecks className="size-3.5" />,
+              run: () => void useStore.getState().switchMode(focusedId),
+            },
+          ]
+        : []),
       {
         key: "stop",
         label: t("search.stopTurn"),
@@ -281,6 +293,7 @@ function SearchCardContent() {
     listed,
     messageHits,
     focusedId,
+    canSwitchMode,
     records,
     repoNames,
     recentFiles,

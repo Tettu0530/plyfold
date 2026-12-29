@@ -459,6 +459,8 @@ export interface State extends PaneTabs {
   cancel: (id: string) => Promise<void>;
   respondPermission: (id: string, permissionId: string, optionId: string | null) => Promise<void>;
   setCategory: (id: string, category: Category, value: string) => Promise<void>;
+  /** Go to the next mode, as ⇧⇥ in the message box does */
+  switchMode: (id: string) => Promise<void>;
   /** Per-session approval mode for everyday chats and side chats (default "ask") */
   approvalModes: Record<string, ApprovalMode>;
   setApprovalMode: (id: string, mode: ApprovalMode) => Promise<void>;

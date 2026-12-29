@@ -6,9 +6,9 @@ import { computerOf, plainOf } from "@/lib/computerMark";
 import { t } from "@/i18n";
 import { profileInstruction, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
 import type { Attached } from "@/lib/attachments";
-import type { EffortPreferences } from "./types";
+import type { EffortPreferences, State } from "./types";
 import { storeApi } from "./access";
-import { isListed } from "./sessions";
+import { isListed, RUNNING } from "./sessions";
 import { addNotice } from "../transcript";
 
 export const EFFORT_KEY = "plyfold.effort.v1";
@@ -41,6 +41,22 @@ export function rememberEffort(record: SessionRecord, value: string, updateDefau
 export function modeIds(info: Pick<SessionInfo, "config" | "modes"> | null | undefined): string[] {
   if (!info) return [];
   return info.config.find((o) => o.category === "mode")?.choices.map((c) => c.value) ?? info.modes.map((m) => m.value);
+}
+
+/**
+ * What ⇧⇥ switches a session to: the agent's next mode, or the other of Ask and Auto in a conversation. Null when it has
+ * no modes to choose from
+ */
+export function nextMode(s: Pick<State, "sessions" | "infoCache" | "approvalModes">, id: string | null | undefined): string | null {
+  const view = id ? s.sessions[id] : undefined;
+  if (!id || !view) return null;
+  if (view.record.chat) return s.approvalModes[id] === "auto" ? "ask" : "auto";
+  // One that is not running shows what is remembered for its profile
+  const info = view.info ?? (RUNNING.includes(view.record.status) ? undefined : s.infoCache[view.record.profile]);
+  if (!info || info.mode_locked) return null;
+  const modes = modeIds(info);
+  const current = view.pending.mode ?? info.config.find((o) => o.category === "mode")?.current ?? info.current_mode;
+  return modes.length ? modes[(modes.indexOf(current ?? "") + 1) % modes.length] : null;
 }
 
 /** A draft shows the last model used for its profile until the user picks another one. */

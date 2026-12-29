@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
 import { fromWire } from "@/lib/attachments";
-import type { QueuedTask, SessionRecord, ShellEvent, WorkflowRecord } from "@/lib/types";
+import type { QueuedTask, SessionInfo, SessionRecord, ShellEvent, WorkflowRecord } from "@/lib/types";
 import { leaves, preset } from "./layout";
 import { tabsAt } from "./paneTabs";
 import { atHome } from "./store/settings";
 import { ARTIFACT_LIBRARY_PANE, isArtifact, openTabs, turnDiffPaneOf, useStore, type SessionView } from "./store";
+import { nextMode } from "./store/starting";
 import { emptyTranscript } from "./transcript";
 
 const record = (id: string, patch: Partial<SessionRecord> = {}): SessionRecord => ({
@@ -224,6 +225,38 @@ describe("shell runs", () => {
     const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
     get().sendShellOn("a", 7);
     expect(prompt.mock.calls[0][1]).toBe("I ran a command in the session folder (exit 1):\n\n~~~~\n$ ls\none\ntwo\n~~~~");
+  });
+});
+
+describe("switching the mode", () => {
+  const info = {
+    config: [{ id: "m", category: "mode", name: "Mode", current: "default", choices: ["default", "plan"].map((value) => ({ value, name: value })) }],
+    modes: [],
+  } as unknown as SessionInfo;
+
+  it("goes to the agent's next mode and round to the first", async () => {
+    only({ ...view("a"), info });
+    const set = vi.spyOn(api, "setByCategory").mockResolvedValue(undefined);
+    await get().switchMode("a");
+    expect(set).toHaveBeenCalledWith("a", "mode", "plan");
+    // A stopped session keeps the choice for its next start
+    only({ ...view("a", { status: "closed" }), info });
+    await get().switchMode("a");
+    expect(get().sessions.a.pending.mode).toBe("plan");
+    await get().switchMode("a");
+    expect(get().sessions.a.pending.mode).toBe("default");
+  });
+
+  it("switches a conversation between Ask and Auto", async () => {
+    only(view("a", { chat: true }));
+    const set = vi.spyOn(api, "setApprovalMode").mockResolvedValue(undefined);
+    await get().switchMode("a");
+    expect(set).toHaveBeenCalledWith("a", "auto");
+  });
+
+  it("is not there without modes to choose from", () => {
+    only(view("a"), { ...view("b"), info: { ...info, mode_locked: true } });
+    expect([nextMode(get(), "a"), nextMode(get(), "b"), nextMode(get(), "gone"), nextMode(get(), null)]).toEqual([null, null, null, null]);
   });
 });
 

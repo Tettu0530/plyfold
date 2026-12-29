@@ -1,12 +1,12 @@
 // Working with a session's agent: prompts, permissions, model and mode, and shell commands beside it
 
 import { t } from "@/i18n";
-import { isStopped, type ShellEvent } from "@/lib/types";
+import { isStopped, type ApprovalMode, type ShellEvent } from "@/lib/types";
 import { api } from "@/lib/api";
 import type { GetState, SetState, State } from "./types";
 import { addNotice, addShell, beginTurn, endTurn, promptItem, type Transcript, updateShell } from "../transcript";
 import { deferredSteering, STREAM_FLUSH_MS } from "./stream";
-import { rememberEffort, reopenWithChoices } from "./starting";
+import { nextMode, rememberEffort, reopenWithChoices } from "./starting";
 import { RUNNING } from "./sessions";
 
 export const turnActions = (set: SetState, get: GetState) =>
@@ -193,6 +193,13 @@ export const turnActions = (set: SetState, get: GetState) =>
       }
       if (category === "thought_level" && v) rememberEffort(v.record, value, true);
     },
+    switchMode: async (id) => {
+      const next = nextMode(get(), id);
+      if (!next) return;
+      if (get().sessions[id].record.chat) await get().setApprovalMode(id, next as ApprovalMode);
+      else await get().setCategory(id, "mode", next);
+    },
+
     setApprovalMode: async (id, mode) => {
       set((s) => ({ approvalModes: { ...s.approvalModes, [id]: mode } }));
       try {
