@@ -1026,7 +1026,7 @@ fn repositories_with_sessions_are_trusted_after_an_upgrade() {
     assert_eq!(store.unresolved_trusted_repos().unwrap(), ["/code/app"]);
     assert!(!store.is_repo_trusted("/code/app").unwrap());
 
-    store.resolve_trusted_repo("/code/app", &["/code".into()]).unwrap();
+    store.resolve_trusted_repo("/code/app", &[("/code".into(), None)]).unwrap();
     assert_eq!(store.unresolved_trusted_repos().unwrap(), Vec::<String>::new());
     assert!(store.is_repo_trusted("/code").unwrap());
     assert!(!store.is_repo_trusted("/code/app").unwrap());

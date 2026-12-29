@@ -100,7 +100,8 @@ CREATE INDEX IF NOT EXISTS workflows_by_session ON workflows(session_id, created
 CREATE TABLE IF NOT EXISTS trusted_repos (
     path TEXT PRIMARY KEY,
     trusted_at INTEGER NOT NULL,
-    unresolved INTEGER NOT NULL DEFAULT 0
+    unresolved INTEGER NOT NULL DEFAULT 0,
+    git_dir TEXT
 );
 ";
 
@@ -205,6 +206,9 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             params![crate::now_ms()],
         )?;
         conn.pragma_update(None, "user_version", 3)?;
+    }
+    if !cols_of("trusted_repos")?.contains("git_dir") {
+        conn.execute_batch("ALTER TABLE trusted_repos ADD COLUMN git_dir TEXT")?;
     }
     let comparison_cols = cols_of("comparisons")?;
     if !comparison_cols.contains("taken_reason") {

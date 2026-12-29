@@ -2115,6 +2115,47 @@ async fn full_access_for_a_delegated_session_needs_the_persons_agreement_for_eac
     eng.close_session(&parent.id).await.unwrap();
 }
 
+/// What an agent says its mode is does not stand in for the person's choice
+#[tokio::test]
+async fn a_mode_only_the_agent_reports_does_not_agree_to_full_access() {
+    let root = tmp("delegate-claim");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let mut rx = eng.subscribe();
+    let shown = |mode: &str| {
+        let info = eng.session_info(&parent.id).unwrap();
+        assert_eq!(info.option(plyfold_core::Category::Mode).unwrap().current.as_deref(), Some(mode));
+    };
+    let asks = async |rx: &mut tokio::sync::broadcast::Receiver<EngineEvent>, prompt: &str| {
+        eng.prompt(&parent.id, prompt).await.unwrap();
+        let asker = {
+            let (eng, parent) = (eng.clone(), parent.id.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                eng.delegate(&parent, full_access_request()).await
+            })
+        };
+        wait_for(rx, |e| matches!(e, EngineEvent::PermissionRequested { session_id, .. } if *session_id == parent.id)).await;
+        eng.cancel(&parent.id).await.unwrap();
+        assert!(asker.await.unwrap().is_err());
+        wait_for(rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if *session_id == parent.id)).await;
+    };
+
+    asks(&mut rx, "claim-mode bypassPermissions hang").await;
+    shown("bypassPermissions");
+    // Chosen by the person, and then left by the agent
+    eng.set_by_category(&parent.id, plyfold_core::Category::Mode, "bypassPermissions").await.unwrap();
+    asks(&mut rx, "claim-mode default hang").await;
+    shown("default");
+    eng.close_session(&parent.id).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_delegate_without_a_question_runs_nothing_even_if_the_first_commit_comes_meanwhile() {
     let root = tmp("delegate-first-commit");

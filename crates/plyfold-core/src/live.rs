@@ -24,6 +24,8 @@ pub(crate) struct Live {
     pub(crate) permissions: Mutex<HashMap<String, Pending>>,
     /// Delegate calls with full access the person allowed this turn on the agent's own card, each for one call
     pub(crate) agreed_delegates: Mutex<Vec<crate::delegate::DelegateRequest>>,
+    /// The mode Plyfold last put the session in: the person's choice, or the profile's. What the agent reports is only shown
+    pub(crate) chosen_mode: Mutex<Option<String>>,
     pub(crate) forms: Mutex<HashMap<String, elicitation::PendingForm>>,
     pub(crate) last_activity: Mutex<Instant>,
     pub(crate) watchdog_changed: tokio::sync::Notify,

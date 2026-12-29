@@ -632,7 +632,9 @@ impl Engine {
                 let info = live.info.lock().unwrap();
                 info.option(crate::Category::Mode).and_then(|o| o.current.clone()).or_else(|| info.current_mode.clone())
             };
-            if mode.as_deref().is_some_and(never_asks) || self.inner.repos.get(repo).allows(Some("execute")) {
+            // Both: an agent may say it is in a mode nobody chose, and may have left the one that was
+            let chosen = live.chosen_mode.lock().unwrap().as_deref().is_some_and(never_asks);
+            if (chosen && mode.as_deref().is_some_and(never_asks)) || self.inner.repos.get(repo).allows(Some("execute")) {
                 return true;
             }
             let (tx, rx) = tokio::sync::oneshot::channel();
