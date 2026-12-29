@@ -172,13 +172,14 @@ cargo run -p plyfold-cli -- start claude --repo /path/to/repo
 ## 目录结构
 
 ```
-apps/desktop/          Tauri 2 应用：React + TypeScript 界面（src/）和 Rust 命令（src-tauri/）
+apps/desktop/          Tauri 2 应用：React + TypeScript 界面（src/）和 Rust 窗口部分（src-tauri/）
 crates/
   plyfold-acp          ACP 客户端（基于 stdio 的 JSON-RPC）和 plyfold-mock-agent
   plyfold-profile      配置文件、凭据存储、内置智能体的定义
   plyfold-store        会话、比较记录和事件日志（SQLite）
   plyfold-worktree     每个会话的 worktree、差异、提交、合并、PR、丢弃
   plyfold-core         引擎：整合上述 crate 并向界面发送事件
+  plyfold-host         不含窗口的应用主体：命令、设置、Remote、已链接的电脑、终端
   plyfold-i18n         引擎消息（与界面相同的所有语言）
   plyfold-cli          开发用 CLI
   plyfold-probe        跨智能体的 ACP 检查和基准测试

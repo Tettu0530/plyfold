@@ -11,9 +11,7 @@ use axum::routing::{get, post};
 use plyfold_core::{CoreError, Engine};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::Manager;
 
-use crate::AppState;
 use crate::commands::git::{git_write, merge};
 use crate::remote::{Remote, refused};
 
@@ -91,7 +89,7 @@ impl IntoResponse for Problem {
 
 /// Run it to its end, even if the phone goes away meanwhile, and answer with what came of it
 async fn answer(work: impl Future<Output = Result<Value, Problem>> + Send + 'static) -> Response {
-    match tauri::async_runtime::spawn(work).await {
+    match tokio::spawn(work).await {
         Ok(Ok(value)) => Json(value).into_response(),
         Ok(Err(problem)) => problem.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -101,7 +99,7 @@ async fn answer(work: impl Future<Output = Result<Value, Problem>> + Send + 'sta
 /// Git waits for the disk and the network
 async fn blocking<T: Send + 'static>(engine: &Engine, work: impl FnOnce(&Engine) -> Result<T, CoreError> + Send + 'static) -> Result<T, Problem> {
     let engine = engine.clone();
-    match tauri::async_runtime::spawn_blocking(move || work(&engine)).await {
+    match tokio::task::spawn_blocking(move || work(&engine)).await {
         Ok(done) => Ok(done?),
         Err(error) => Err(Problem::Said(error.to_string())),
     }
@@ -114,7 +112,7 @@ async fn state(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Query(of
         return status.into_response();
     }
     let engine = remote.engine().clone();
-    let cleans = remote.app().try_state::<AppState>().is_some_and(|s| s.settings.read().unwrap().cleanup_after_merge);
+    let cleans = remote.host().is_some_and(|s| s.settings.read().unwrap().cleanup_after_merge);
     answer(async move {
         blocking(&engine, move |engine| {
             let record = engine.store().get_session(&of.session)?;
@@ -161,17 +159,17 @@ async fn change(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bo
         GitAct::Pr { title } if title.trim().is_empty() => return StatusCode::BAD_REQUEST.into_response(),
         _ => {}
     }
-    let (engine, app) = (remote.engine().clone(), remote.app().clone());
+    let engine = remote.engine().clone();
     answer(async move {
-        let done = git_write(run(&engine, &app, session, act)).await;
+        let done = git_write(run(&engine, &remote, session, act)).await;
         // The window reads the branch again, also when only part of it went through
-        let _ = tauri::Emitter::emit_to(&app, "main", "git", ());
+        remote.window().emit("git", Value::Null);
         done
     })
     .await
 }
 
-async fn run(engine: &Engine, app: &tauri::AppHandle, id: String, act: GitAct) -> Result<Value, Problem> {
+async fn run(engine: &Engine, remote: &Remote, id: String, act: GitAct) -> Result<Value, Problem> {
     match act {
         GitAct::Commit { message, branch } => {
             blocking(engine, move |e| {
@@ -198,7 +196,7 @@ async fn run(engine: &Engine, app: &tauri::AppHandle, id: String, act: GitAct) -
             Ok(json!({ "url": engine.create_pr_checked(&id, draft).await? }))
         }
         GitAct::Merge { target } => {
-            let Some(state) = app.try_state::<AppState>() else { return Err(Problem::Said("Plyfold is closing".into())) };
+            let Some(state) = remote.host() else { return Err(Problem::Said("Plyfold is closing".into())) };
             Ok(json!(merge(&state, id, Some(target), None).await.map_err(Problem::Said)?))
         }
     }

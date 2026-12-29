@@ -1,7 +1,7 @@
 /* The app's themes. Each sets the same tokens, picked with data-theme on <html> (lib/theme.ts); a theme also applies to
    any element that carries the attribute, which is how Settings draws its samples. Every text, state and code color keeps
    at least 4.5:1 on the theme's surfaces. The dark theme's --plyfold-* values are in ui-tokens.css, which embedded
-   artifacts share. A new theme needs a block here, an entry in lib/theme.ts and window_theme.rs, and a name in i18n.
+   artifacts share. A new theme needs a block here, an entry in lib/theme.ts, window_theme.rs and plyfold-host's THEMES, and a name in i18n.
    A plugin's theme has no block: lib/theme.ts sets the same tokens on the element (crates/plyfold-core/src/themes.rs) */
 
 :root,

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const calls = vi.hoisted(() => ({ made: [] as [string, Record<string, unknown>][], answer: (_cmd: string): unknown => null }));
+const calls = vi.hoisted(() => ({ made: [] as [string, Record<string, unknown>][], direct: [] as string[], answer: (_cmd: string): unknown => null }));
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {
     onmessage: (v: unknown) => void;
@@ -8,8 +8,11 @@ vi.mock("@tauri-apps/api/core", () => ({
       this.onmessage = handler;
     }
   },
-  invoke: (cmd: string, args: Record<string, unknown>) => {
-    calls.made.push([cmd, args]);
+  // What goes to the host is noted as the command it names
+  invoke: (tauri: string, sent: Record<string, unknown>) => {
+    const { cmd, args, ...beside } = tauri === "host" ? (sent as { cmd: string; args: Record<string, unknown> }) : { cmd: tauri, args: sent };
+    calls.direct.push(tauri);
+    calls.made.push([cmd, { ...args, ...beside }]);
     return new Promise((resolve) => resolve(calls.answer(cmd)));
   },
 }));
@@ -25,6 +28,7 @@ const record = { id: "s1", repo_path: "/code/app", worktree_path: null, delegate
 
 beforeEach(() => {
   calls.made = [];
+  calls.direct = [];
   calls.answer = () => null;
 });
 
@@ -53,6 +57,20 @@ describe("which computer a call goes to", () => {
   it("does not open another computer's file with this one's programs", async () => {
     await expect(invoke("open_file_default", { path: markFor(A, "/x.sh") })).rejects.toThrow();
     expect(calls.made).toEqual([]);
+  });
+});
+
+describe("the way to this computer's app", () => {
+  it("is the host, but for what needs the desktop", async () => {
+    await invoke("list_sessions");
+    await invoke("open_url", { url: "https://example.com" });
+    expect(calls.direct).toEqual(["host", "open_url"]);
+  });
+
+  it("passes a channel beside the arguments", async () => {
+    const created = new Channel();
+    await invoke("start_chat", { profile: "claude", title: "t", created });
+    expect(calls.made).toEqual([["start_chat", { profile: "claude", title: "t", output: created }]]);
   });
 });
 

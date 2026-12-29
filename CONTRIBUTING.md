@@ -51,20 +51,21 @@ apps/desktop/
     i18n/              UI dictionaries: ja/, en/, zh/
     state/             Zustand store and transcript building
     lib/               Tauri API bindings and helpers
-  src-tauri/           Tauri commands, app settings
+  src-tauri/           The window and what needs the desktop: menus, notifications, browser pane, updater
 crates/
   plyfold-acp          ACP client and plyfold-mock-agent
   plyfold-profile      Profiles, Keychain, built-in agent definitions
   plyfold-store        Sessions and event log (SQLite)
   plyfold-worktree     Worktrees, diffs, commit / merge / PR / discard
-  plyfold-core         Engine; the only crate the UI talks to
+  plyfold-core         Engine
+  plyfold-host         What the app is without a window: commands, settings, Remote, linked computers, terminals
   plyfold-i18n         tr! macro for engine messages
   plyfold-cli          Development CLI
   plyfold-probe        ACP checks and benchmarks
 docs/                  Design notes, i18n rules, probe findings
 ```
 
-The UI talks only to `plyfold-core` (through the Tauri commands in `apps/desktop/src-tauri`). Keep agent, git and storage logic in the crates, not in the frontend.
+The UI talks to `plyfold-host`, whose commands are listed once in `crates/plyfold-host/src/dispatch.rs` and mostly pass on to `plyfold-core`. A command goes in `apps/desktop/src-tauri` only if it needs the window or this computer's desktop; `plyfold-host` must not depend on Tauri. A linked computer can call only what `link_host.rs` lists, so add a command there only if someone at another computer should have it. Keep agent, git and storage logic in the crates, not in the frontend.
 
 ## Checks
 

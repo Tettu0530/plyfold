@@ -172,13 +172,14 @@ cargo run -p plyfold-cli -- start claude --repo /path/to/repo
 ## ディレクトリの構成
 
 ```
-apps/desktop/          Tauri 2 のアプリ。React + TypeScript の画面（src/）と Rust のコマンド（src-tauri/）
+apps/desktop/          Tauri 2 のアプリ。React + TypeScript の画面（src/）と Rust のウィンドウ側（src-tauri/）
 crates/
   plyfold-acp          ACP のクライアント（stdio の JSON-RPC）と plyfold-mock-agent
   plyfold-profile      プロファイル、認証情報の保存、組み込みのエージェントの定義
   plyfold-store        セッション、比較、イベントログ（SQLite）
   plyfold-worktree     セッションごとの worktree、差分、コミット、マージ、PR、破棄
   plyfold-core         エンジン。上のクレートをまとめ、画面にイベントを送る
+  plyfold-host         ウィンドウを除いたアプリ本体。コマンド、設定、Remote、リンクしたコンピューター、ターミナル
   plyfold-i18n         エンジンのメッセージ（画面と同じ全言語）
   plyfold-cli          開発用の CLI
   plyfold-probe        エージェントをまたいだ ACP の確認とベンチマーク
