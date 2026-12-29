@@ -291,6 +291,36 @@ fn has(cmd: &str) -> bool {
     crate::has_program(cmd)
 }
 
+/// gh is not installed: how to install it on `os` (std::env::consts::OS)
+pub(crate) fn gh_missing(os: &str) -> String {
+    let install = match os {
+        "macos" => "brew install gh",
+        "windows" => "winget install --id GitHub.cli",
+        _ => {
+            return plyfold_i18n::tr!(
+                "gh（GitHub CLI）が見つかりません。https://cli.github.com の手順で入れて、gh auth login してください",
+                "gh (GitHub CLI) not found. Install it from https://cli.github.com, then run gh auth login",
+                "找不到 gh（GitHub CLI）。请按 https://cli.github.com 的说明安装，然后运行 gh auth login",
+                "No se encontró gh (GitHub CLI). Instálalo desde https://cli.github.com y luego ejecuta gh auth login",
+                "gh (GitHub CLI) não encontrado. Instale a partir de https://cli.github.com e depois execute gh auth login",
+                "gh (GitHub CLI) introuvable. Installez-le depuis https://cli.github.com, puis exécutez gh auth login",
+                "gh(GitHub CLI)를 찾을 수 없습니다. https://cli.github.com 의 안내에 따라 설치한 뒤 gh auth login을 실행하세요",
+                "gh (GitHub CLI) не найден. Установите его с https://cli.github.com, затем выполните gh auth login"
+            );
+        }
+    };
+    plyfold_i18n::tr!(
+        "gh（GitHub CLI）が見つかりません。{install} で入れて、gh auth login してください",
+        "gh (GitHub CLI) not found. Install it with {install}, then run gh auth login",
+        "找不到 gh（GitHub CLI）。请用 {install} 安装，然后运行 gh auth login",
+        "No se encontró gh (GitHub CLI). Instálalo con {install} y luego ejecuta gh auth login",
+        "gh (GitHub CLI) não encontrado. Instale com {install} e depois execute gh auth login",
+        "gh (GitHub CLI) introuvable. Installez-le avec {install}, puis exécutez gh auth login",
+        "gh(GitHub CLI)를 찾을 수 없습니다. {install} 명령으로 설치한 뒤 gh auth login을 실행하세요",
+        "gh (GitHub CLI) не найден. Установите его командой {install}, затем выполните gh auth login"
+    )
+}
+
 /// Pushes the branch to origin and opens a GitHub PR (via gh). Returns the PR URL
 pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<String, WorktreeError> {
     let st = status(wt)?;
@@ -325,16 +355,7 @@ pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<Strin
     match crate::remote::gh_status(&wt.repo) {
         crate::remote::GhStatus::Ready => {}
         crate::remote::GhStatus::Missing => {
-            return Err(fail(plyfold_i18n::tr!(
-                "gh（GitHub CLI）が見つかりません。brew install gh で入れて、gh auth login してください",
-                "gh (GitHub CLI) not found. Install it with brew install gh, then run gh auth login",
-                "找不到 gh（GitHub CLI）。请用 brew install gh 安装，然后运行 gh auth login",
-                "No se encontró gh (GitHub CLI). Instálalo con brew install gh y luego ejecuta gh auth login",
-                "gh (GitHub CLI) não encontrado. Instale com brew install gh e depois execute gh auth login",
-                "gh (GitHub CLI) introuvable. Installez-le avec brew install gh, puis exécutez gh auth login",
-                "GitHub CLI가 찾을 수 없습니다. brew install gh 명령으로 설치한 후, gh auth login을 실행하세요.",
-                "gh (GitHub CLI) не найден. Установите его с помощью команды brew install gh, затем выполните команду gh auth login."
-            )));
+            return Err(fail(gh_missing(std::env::consts::OS)));
         }
         crate::remote::GhStatus::NoRemote => {
             return Err(fail(plyfold_i18n::tr!(

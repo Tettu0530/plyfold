@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
+import { GH_INSTALL } from "@/lib/platform";
 import type { GhStatus, PullRequest, SessionRecord } from "@/lib/types";
 import { notePullRequest, requestGitStatus, useGitStatus } from "@/state/gitStatus";
 import { useStore } from "@/state/store";
@@ -47,7 +48,7 @@ export function CandidatePrState({ pr, url, title }: { pr?: PullRequest; url: st
 
 /** The command that fixes what keeps gh from opening a PR, shown for the user to run */
 function nextStep(status: GhStatus): string | null {
-  if (status.state === "missing") return "brew install gh && gh auth login";
+  if (status.state === "missing") return GH_INSTALL;
   if (status.state === "signed_out") return `gh auth login --hostname ${status.host}`;
   if (status.state === "no_remote") return "git remote add origin <url>";
   return null;

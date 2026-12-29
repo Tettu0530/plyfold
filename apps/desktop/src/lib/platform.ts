@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import type { MessageKey } from "@/i18n";
 import { inTauri } from "./api";
 
 // Per-OS differences in the UI. Outside a browser (tests) this counts as macOS, the platform the app was built on
@@ -7,6 +8,12 @@ import { inTauri } from "./api";
 export const isMac = typeof navigator === "undefined" || /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 export const isWindows = typeof navigator !== "undefined" && /Win/.test(navigator.platform || navigator.userAgent);
+
+/** What showing a file in the system's file manager is called */
+export const REVEAL_LABEL: MessageKey = isMac ? "pane.revealMac" : isWindows ? "pane.revealWindows" : "pane.revealLinux";
+
+/** How to install gh (GitHub CLI): a command, or its page where that depends on the distribution */
+export const GH_INSTALL = isMac ? "brew install gh" : isWindows ? "winget install --id GitHub.cli" : "https://cli.github.com";
 
 /**
  * Whether the browser pane can show its page in a native webview over the pane (macOS and Windows). On Linux the main

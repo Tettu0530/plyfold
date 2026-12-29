@@ -11,6 +11,15 @@ fn errors_follow_the_language() {
 }
 
 #[test]
+fn the_missing_gh_hint_fits_the_os() {
+    for (os, how) in [("macos", "brew install gh"), ("windows", "winget install --id GitHub.cli"), ("linux", "https://cli.github.com")] {
+        let hint = crate::ops::gh_missing(os);
+        assert!(hint.contains(how) && hint.contains("gh auth login"), "{hint}");
+        assert_eq!(hint.contains("brew"), os == "macos", "{hint}");
+    }
+}
+
+#[test]
 fn a_worktree_is_added_while_git_is_still_writing_another() {
     let d = tmp("add-race");
     init(&d).unwrap();
