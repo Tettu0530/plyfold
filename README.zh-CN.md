@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml/badge.svg)](https://github.com/Tettu0530/plyfold/actions/workflows/ci.yml)
 
-Plyfold 是一款桌面应用，用于并排运行多个编程智能体并比较它们的结果。它通过 [Agent Client Protocol](https://agentclientprotocol.com)（ACP）驱动现有的智能体 CLI（Claude Code、Codex、OpenCode 和 Antigravity）。支持 macOS，Windows 和 Linux 版本目前为预览版。
+Plyfold 是一款桌面应用，用于并排运行多个编程智能体并比较它们的结果。它通过 [Agent Client Protocol](https://agentclientprotocol.com)（ACP）驱动现有的智能体 CLI（Claude Code、Codex、OpenCode 和 Antigravity）。支持 macOS 和 Windows，Linux 版本目前为预览版。
 
 Plyfold 没有自己的智能体循环。模型调用、工具执行和文件编辑都由智能体 CLI 完成。Plyfold 负责启动 CLI、展示它的操作、回应权限请求，并处理 git 相关的工作。
 
@@ -24,7 +24,7 @@ Plyfold 没有自己的智能体循环。模型调用、工具执行和文件编
 
 ### 比较候选
 
-在新建会话界面中打开"比较"，选择 2 到 4 个配置文件。每个配置文件会在自己的 worktree 中收到相同的指令，并排打开。
+在新建会话界面中选择“并行比较”，再选择 2 到 4 个配置文件。每个配置文件会在自己的 worktree 中收到相同的指令，并排打开。
 
 - 查看每个候选的耗时、令牌、费用和更改，以及候选之间共同点与差异的摘要
 - 在每个 worktree 中运行验证命令（测试、类型检查、构建）。结果与候选的版本绑定保存，候选发生变化后会标记为过期
@@ -35,6 +35,7 @@ Plyfold 没有自己的智能体循环。模型调用、工具执行和文件编
 
 ### 会话与窗格
 
+- 可以从 GitHub 链接开始：仓库、分支、拉取请求或 Issue
 - 侧边栏按仓库对会话分组，并显示状态（运行中、等待授权、无响应、空闲、已停止、错误）
 - 窗格可以向任意方向拆分（⌘\ 向右，⌘⇧\ 向下），拖动会话和窗格即可重新排列，拖动边界可调整大小
 - 对话中显示消息、思考过程、工具调用、内联差异、智能体的计划以及正在运行的子智能体
@@ -62,7 +63,7 @@ Plyfold 没有自己的智能体循环。模型调用、工具执行和文件编
 
 - 每个配置文件可选三种认证方式：CLI 自身的登录、使用密钥的官方 API，或自定义提供商（基础 URL 加密钥）
 - 连接测试会比较设置的模型和智能体实际报告的模型
-- 标题栏显示订阅的用量上限。密钥达到上限时可切换到另一个密钥，上限解除后会重新发送指令
+- 状态栏显示订阅的用量上限。密钥达到上限时可切换到另一个密钥，上限解除后会重新发送指令
 - MCP 服务器可以在所有配置文件间共享，也可以按配置文件单独设置。令牌和请求头保存在系统的凭据存储中
 
 详情请参阅 [docs/agents.md](docs/agents.md)（英文）。

@@ -316,7 +316,7 @@ A hook can reach a service on the network, one declared host at a time, with key
   `config.toml`), so one key can back a Claude Code and a Codex profile.
 - When the provider declares `models`, the model field suggests the provider's models once a key is entered. A
   name outside the list is still accepted.
-- When it declares `usage`, the header and Profiles show its windows like a subscription's.
+- When it declares `usage`, the status bar and Profiles show its windows like a subscription's.
 
 ## Packages
 

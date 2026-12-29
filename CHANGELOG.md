@@ -4,6 +4,26 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- A session an agent asks for (delegated work, workflow tasks) starts from the commit the asking session has checked out, so what the agent committed before is there. It used to start from the default start branch. Uncommitted changes are not carried over ([docs/workflows.md](docs/workflows.md)).
+- Before a worktree is deleted, from the trash, the clean-up list or the Git pane, Plyfold says how many uncommitted files go with it.
+- A Codex or OpenCode profile can set a model and keep using your existing config directory. Profiles offers a config directory and a model only for agents that take one.
+- The plugin screen lists everything a plugin adds, before and after you install it.
+- When a plugin may set the title or body of a pull request, the form for a comparison says so.
+- Chinese and Japanese texts use one word for each thing throughout.
+
+### Fixed
+
+- An Ultra Workflow starts from the branch chosen on the start screen.
+- A queued task keeps its start branch, attachments, model and mode.
+- The Git pane no longer says there is no pull request when it could not look, for example because `gh` is not signed in.
+- A comparison's verdict marks the right candidate when several use the same profile.
+- Switch mode in the search card switches the mode.
+- When a plugin cannot read its provider's usage limits, the reason is shown.
+- The title of a pull request and the label of a branch set by a plugin may be 256 and 120 characters long in every language. They were cut by bytes, which left about a third of that in Japanese or Chinese.
+- The notice shown while an agent starts, the names of the file manager and the credential store, and the way to install `gh` follow your language and OS.
+
 ## [0.33.1] - 2026-12-29
 
 ### Security

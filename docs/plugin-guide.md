@@ -121,7 +121,7 @@ provider declares, and only with the key the person entered.
 - Requests send `Authorization: Bearer <key>`, time out after 15 seconds and read at most 1 MB.
 
 To use it, create a profile, choose Custom provider and pick it. The base URL is filled in and locked, the model field
-suggests the provider's models, and the header shows its usage windows.
+suggests the provider's models, and the status bar shows its usage windows.
 
 The [OpenKodo plugin](https://github.com/Tettu0530/plyfold-plugins/tree/main/plugins/openkodo) is a complete
 provider.
