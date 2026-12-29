@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.33.2] - 2026-12-29
+
 ### Changed
 
 - A session an agent asks for (delegated work, workflow tasks) starts from the commit the asking session has checked out, so what the agent committed before is there. It used to start from the default start branch. Uncommitted changes are not carried over ([docs/workflows.md](docs/workflows.md)).
@@ -1253,6 +1255,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.33.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.2
 [0.33.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.1
 [0.33.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.0
 [0.32.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.32.1
