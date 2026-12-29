@@ -20,8 +20,11 @@ use crate::handler::Policy;
 use crate::scenario::{self, Opts};
 
 const AGENT_TIMEOUT: Duration = Duration::from_secs(900);
-/// Each run works in a folder of its own in here, `pfcode-<run>`. The path contains no user or project name
-const RUNS: &str = "/tmp";
+/// Each run works in a folder of its own in here, `pfcode-<run>`. Outside Windows the path has no user or project name
+fn runs() -> PathBuf {
+    // Windows has no /tmp, and its own folder for temporary files is the user's alone
+    if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") }
+}
 const TEST_TIMEOUT: Duration = Duration::from_secs(180);
 
 struct TaskDef {
@@ -209,7 +212,7 @@ async fn run_task(cfg: &Config, target: &str, opts: &Opts, task: &TaskDef, root:
 
 pub async fn codebench(cfg: Arc<Config>, targets: Vec<String>, opts: Opts) -> Result<PathBuf> {
     let opts = Opts { quiet: true, policy: Policy::Allow, ..opts };
-    let (stamp, root) = new_run(Path::new(RUNS))?;
+    let (stamp, root) = new_run(&runs())?;
 
     let mut handles = Vec::new();
     for t in targets.clone() {
@@ -346,7 +349,7 @@ fn graded_folder(run: &Path, result: &CodeResult) -> Result<PathBuf> {
 pub async fn regrade(json_path: &Path) -> Result<PathBuf> {
     let text = std::fs::read_to_string(json_path)?;
     let mut routes: Vec<RouteResult> = serde_json::from_str(&text)?;
-    let root = run_folder(Path::new(RUNS), json_path)?;
+    let root = run_folder(&runs(), json_path)?;
     // All of them before the first is written to
     for x in routes.iter().flat_map(|r| &r.results) {
         graded_folder(&root, x)?;
@@ -450,7 +453,7 @@ mod tests {
         std::fs::create_dir_all(elsewhere.join("tests")).unwrap();
         std::fs::write(elsewhere.join("tests/own.rs"), "").unwrap();
         // A run of its own, so that the folder is what is refused
-        let (stamp, run) = new_run(Path::new(RUNS)).unwrap();
+        let (stamp, run) = new_run(&runs()).unwrap();
         let routes =
             [RouteResult { target: "mock".into(), results: vec![CodeResult { task: "calc".into(), workdir: elsewhere.clone(), ..Default::default() }] }];
         let json = base.join(format!("codebench-{stamp}.json"));
