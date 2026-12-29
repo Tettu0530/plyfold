@@ -45,6 +45,21 @@ The `.deb` is not updated from inside the app; `install.sh` updates it.
 
 To build a tag again (for example after a runner failure), run the workflow by hand from the Actions tab with the tag. It replaces the files and keeps the notes.
 
+### When no macOS runner comes
+
+GitHub sometimes has no macOS machine to give, and the macOS job is cancelled after waiting. Run it again first. If that keeps failing, the macOS build can be made on a Mac and published with the Windows and Linux builds of the same run:
+
+```sh
+scripts/release-macos.sh build 0.3.0          # builds the tag in a folder of its own; needs no key
+scripts/release-macos.sh sign 0.3.0           # fetches the other builds, signs the update file, checks everything
+scripts/release-macos.sh publish 0.3.0        # shows what would be published
+scripts/release-macos.sh publish 0.3.0 --yes  # cancels the Release run and publishes
+```
+
+It needs `gh` (signed in with write access), `jq`, Node, Rust, and the updater's private key at `~/.tauri/plyfold-updater.key` (or `PLYFOLD_UPDATER_KEY`). The key is used by `sign` only. The script refuses a version that is already published, a build that holds paths of the Mac it was made on, and an update file whose signature does not match the public key in `tauri.conf.json` or names another version. Open the built app once before publishing: the script does not start it.
+
+It builds with ad hoc signing only, and stops when `MACOS_SIGNING_TEAM_ID` is set. Afterwards remove the source folder with `git worktree remove /tmp/plyfold-release-0.3.0/src`, then the rest of `/tmp/plyfold-release-0.3.0`.
+
 A pull request that changes the workflow builds all three systems without publishing, so changes to it can be tried first.
 
 ## macOS distribution signing
