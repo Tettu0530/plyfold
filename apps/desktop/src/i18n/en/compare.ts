@@ -157,6 +157,7 @@ export const compare: Record<keyof typeof source, string> = {
   prCheckAgain: "Check again",
   prTitle: "Title",
   prBody: "Description",
+  prPluginDecides: "If a plugin ({names}) gives a title or body, it is used instead.",
   prConfirm: "Commits any uncommitted changes, pushes {branch} and opens a PR into {base}.",
   prConfirmNoBase: "Commits any uncommitted changes, pushes {branch} and opens a PR.",
   prBusy: "A PR can be created once it has finished",

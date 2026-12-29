@@ -28,9 +28,11 @@ pub struct StartSession {
     pub branch_hint: Option<String>,
 }
 
-/// Another session's work, which a worktree starts from instead of a branch
+/// A commit a worktree starts from instead of a branch: what the asking session has checked out, or another session's work
 pub(crate) struct StartCommit {
     pub commit: String,
+    /// The branch the work is merged into (see [`SessionRecord::base_branch`])
+    pub base_branch: Option<String>,
     /// Run the setup on it. Not when neither that session nor the new one may run commands: the setup runs what the
     /// files say
     pub set_up: bool,
@@ -69,10 +71,9 @@ impl Engine {
             let (inner, repo, id, worktree) = (inner.clone(), req.repo.clone(), rec.id.clone(), req.worktree);
             tokio::task::spawn_blocking(move || {
                 if worktree {
-                    // From a commit (a workflow's child that continues another session's work), or from a start branch,
-                    // fetched first, with a branch named after the session
+                    // From a commit (a session another one asked for), or from a start branch, fetched first
                     let wt = match base {
-                        Some(from) => inner.worktrees.create(&repo, &id, Some(&from.commit))?,
+                        Some(from) => inner.worktrees.create_at(&repo, &id, &from.commit, &name_from, from.base_branch)?,
                         None => inner.worktrees.create_session(&repo, &id, &plyfold_worktree::start::SessionStart { base: start_branch, name_from })?,
                     };
                     inner.store.set_base_branch(&id, wt.base_branch.as_deref())?;
@@ -110,6 +111,29 @@ impl Engine {
         self.launch(&rec.id, &req.profile, &cwd, Resume::New).await?;
         self.spawn_hooks(&rec.id, plugins::HookEvent::SessionCreated, Value::Null);
         Ok(inner.store.get_session(&rec.id)?)
+    }
+
+    /// Where a session that `asker` starts in `repo` begins: at the commit `asker` has checked out, in its worktree or in
+    /// the repository's folder. Without an asker here (another computer's), at the folder's. Nothing is fetched. None
+    /// without a commit. `runs_commands`: whether the new session may run commands
+    pub(crate) async fn start_commit(&self, repo: &str, asker: Option<&SessionRecord>, runs_commands: bool) -> Result<Option<StartCommit>, CoreError> {
+        let repo = PathBuf::from(repo);
+        self.check_repo_async(&repo).await?;
+        // A worktree that was removed leaves the repository's folder
+        let theirs = asker.and_then(crate::git::worktree_of).filter(|wt| wt.path.exists());
+        tokio::task::spawn_blocking(move || {
+            let Some(wt) = theirs else {
+                let base_branch = plyfold_worktree::current_branch(&repo);
+                return Ok(plyfold_worktree::head(&repo).map(|commit| StartCommit { commit, base_branch, set_up: true }));
+            };
+            plyfold_worktree::verify(&wt)?;
+            let Some(commit) = plyfold_worktree::head(&wt.path) else { return Ok(None) };
+            // The setup runs what the files say: files an agent committed are run only for a session that may run commands
+            let known = commit == wt.base || plyfold_worktree::start::default_base(&repo).is_some_and(|b| plyfold_worktree::start::holds(&repo, &b, &commit));
+            Ok(Some(StartCommit { commit, base_branch: wt.base_branch, set_up: runs_commands || known }))
+        })
+        .await
+        .unwrap_or_else(|e| Err(CoreError::SessionMessage(e.to_string())))
     }
 
     /// A repository can name the profile that reviews its sessions from the start (the Repositories screen)
@@ -344,7 +368,7 @@ impl Engine {
                     plyfold_i18n::tr!(
                         "このエージェントには、操作の前に確認するモードが見つかりませんでした。会話でも、エージェントが確認せずにファイルを編集したりコマンドを実行したりすることがあります",
                         "This agent has no mode Plyfold knows to ask before acting, so even in a conversation it may edit files or run commands without asking",
-                        "未找到此代理在操作前确认的模式，因此即使在对话中，代理也可能不经确认就编辑文件或执行命令",
+                        "未找到此智能体在操作前确认的模式，因此即使在对话中，智能体也可能不经确认就编辑文件或执行命令",
                         "Este agente no tiene ningún modo que Plyfold reconozca para preguntar antes de actuar, por lo que incluso en una conversación puede editar archivos o ejecutar comandos sin preguntar",
                         "Este agente não tem nenhum modo que o Plyfold reconheça para perguntar antes de agir, portanto, mesmo em uma conversa, ele pode editar arquivos ou executar comandos sem perguntar",
                         "Cet agent ne dispose d'aucun mode reconnu par Plyfold pour demander avant d'agir ; même dans une conversation, il peut donc modifier des fichiers ou exécuter des commandes sans demander", "이 에이전트는 행동을 취하기 전에 요청을 받는 모드가 없습니다. 따라서 대화 중에도 요청 없이 파일을 편집하거나 명령을 실행할 수 있습니다.", "Этот агент не имеет режима, который позволял бы ему спрашивать разрешение перед выполнением действий. Поэтому даже в процессе разговора он может редактировать файлы или выполнять команды без какого-либо разрешения."
@@ -420,7 +444,7 @@ impl Engine {
         inner.notice(
             id,
             plyfold_i18n::tr!(
-                "作業フォルダを {dir} に移しました",
+                "作業フォルダーを {dir} に移しました",
                 "Moved the working folder to {dir}",
                 "已将工作文件夹移到 {dir}",
                 "Se movió la carpeta de trabajo a {dir}",

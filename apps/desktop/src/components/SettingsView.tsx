@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useT, LANGS, type Lang, type MessageKey } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
-import { isMac, isWindows } from "@/lib/platform";
+import { isMac, isWindows, REVEAL_LABEL } from "@/lib/platform";
 import type { AppInfo, EditorChoice, SettingsView as Paths } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DEFAULT_QUOTA_SUMMARY_WINDOW, QUOTA_SUMMARY_WINDOWS, type QuotaSummaryWindow } from "@/state/quotaSummary";
@@ -368,7 +368,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
 
 function PathRow({ label, path, onReveal }: { label: string; path?: string; onReveal: () => void }) {
   const t = useT();
-  const revealLabel = t(isMac ? "pane.revealMac" : isWindows ? "pane.revealWindows" : "pane.revealLinux");
+  const revealLabel = t(REVEAL_LABEL);
   return (
     <div className="flex items-center gap-4">
       <div className="flex min-w-0 grow flex-col gap-1">

@@ -1,7 +1,6 @@
 //! Reviews: a reviewer that reads each turn's diff, a review of one candidate, and the verdict that compares the runs
 //! started from one prompt
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
@@ -155,9 +154,10 @@ impl Engine {
     }
 
     /// Ask a reviewer which of the runs started together from one prompt to take. It reads every run's diff and the
-    /// numbers given in `facts` (session id → a line such as time, tokens and cost), and answers in a session of its
-    /// own at the repository. Returns that session's id
-    pub async fn compare_verdict(&self, group: &str, profile: &str, instruction: &str, facts: &HashMap<String, String>) -> Result<String, CoreError> {
+    /// numbers given in `facts` (session id and a line such as time, tokens and cost), and answers in a session of its
+    /// own at the repository. A run is named by its place in `facts`, from 1; runs missing there come after.
+    /// Returns that session's id
+    pub async fn compare_verdict(&self, group: &str, profile: &str, instruction: &str, facts: &[(String, String)]) -> Result<String, CoreError> {
         let inner = &self.inner;
         let agent = inner.known_agent(profile)?;
         let mut members: Vec<SessionRecord> = inner
@@ -166,18 +166,24 @@ impl Engine {
             .into_iter()
             .filter(|s| s.run_group.as_deref() == Some(group) && s.trashed_at.is_none() && s.side_of.is_none() && !s.review && s.worktree_path.is_some())
             .collect();
-        members.sort_by_key(|s| s.created_at);
+        let place = |id: &str| facts.iter().position(|(of, _)| of == id);
+        members.sort_by_key(|s| (place(&s.id).unwrap_or(facts.len()), s.created_at));
         if members.len() < 2 {
             return Err(CoreError::NotEnoughRuns);
         }
         let repo = members[0].repo_path.clone().ok_or_else(|| CoreError::NoWorkspace(members[0].id.clone()))?;
         let mut runs = Vec::new();
+        let mut next = facts.len();
         for m in &members {
             let diff = self.diff(&m.id)?;
+            let at = place(&m.id);
+            let index = at.unwrap_or(next);
+            next += usize::from(at.is_none());
             runs.push(VerdictRun {
+                number: index + 1,
                 label: if m.profile == m.agent { m.agent.clone() } else { m.profile.clone() },
                 branch: m.branch.clone().unwrap_or_default(),
-                facts: facts.get(&m.id).cloned().unwrap_or_default(),
+                facts: at.map(|i| facts[i].1.clone()).unwrap_or_default(),
                 diff,
             });
         }
@@ -267,8 +273,13 @@ pub(crate) fn cut_patch(patch: &str, max: usize) -> (&str, bool) {
     (&patch[..end], true)
 }
 
+/// Starts the last line of a verdict: the number of the run to take, or `none`. Read by apps/desktop/src/lib/verdict.ts
+const VERDICT_LINE: &str = "PLYFOLD-VERDICT:";
+
 /// One run in a comparison, as the verdict reviewer sees it
 struct VerdictRun {
+    /// Its name in the request and the answer: two runs may have the same profile
+    number: usize,
     label: String,
     branch: String,
     facts: String,
@@ -283,7 +294,7 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
     let mut text = plyfold_i18n::tr!(
         "同じ指示を複数のエージェントに並べて実行させました。それぞれの結果を比べ、どれをマージすべきかを判断してください。ファイルの編集や、何かを変えるコマンドの実行はしないでください（ファイルを読むのは構いません）。\n\n共通の指示:\n{instruction}",
         "The same instruction was run side by side on several agents. Compare the results and decide which one to take. Do not edit files or run commands that change anything (reading files is fine).\n\nThe shared instruction:\n{instruction}",
-        "同一条指令被并行交给多个代理执行。请比较各自的结果，判断应采用哪一个。不要编辑文件，也不要运行会更改任何内容的命令（可以读取文件）。\n\n共同的指令：\n{instruction}",
+        "同一条指令被并行交给多个智能体执行。请比较各自的结果，判断应采用哪一个。不要编辑文件，也不要运行会更改任何内容的命令（可以读取文件）。\n\n共同的指令：\n{instruction}",
         "La misma instrucción se ejecutó en paralelo en varios agentes. Compara los resultados y decide cuál adoptar. No edites archivos ni ejecutes comandos que cambien algo (leer archivos está bien).\n\nLa instrucción compartida:\n{instruction}",
         "A mesma instrução foi executada em paralelo em vários agentes. Compare os resultados e decida qual adotar. Não edite arquivos nem execute comandos que alterem algo (ler arquivos tudo bem).\n\nA instrução compartilhada:\n{instruction}",
         "La même instruction a été exécutée en parallèle sur plusieurs agents. Comparez les résultats et décidez lequel adopter. Ne modifiez pas de fichiers et n'exécutez pas de commandes qui modifient quoi que ce soit (lire des fichiers est autorisé).\n\nL'instruction partagée :\n{instruction}",
@@ -302,11 +313,15 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
             "\n\nПри оценке учитывайте правила ревью этого репозитория:\n{rules}"
         );
     }
-    for (i, run) in runs.iter().enumerate() {
+    for run in runs {
         let files = file_list(&run.diff);
         let (patch, cut) = cut_patch(&run.diff.patch, share);
-        text +=
-            &format!("\n\n## {} {}: {}", plyfold_i18n::tr!("実行", "Run", "运行", "Ejecución", "Execução", "Exécution", "실행", "Запустить"), i + 1, run.label);
+        text += &format!(
+            "\n\n## {} {}: {}",
+            plyfold_i18n::tr!("実行", "Run", "运行", "Ejecución", "Execução", "Exécution", "실행", "Запуск"),
+            run.number,
+            run.label
+        );
         if !run.branch.is_empty() {
             text += &format!(" ({})", run.branch);
         }
@@ -316,7 +331,7 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
         text += &format!("\n\n{files}\n\n~~~~diff\n{patch}\n~~~~");
         if cut {
             text += &plyfold_i18n::tr!(
-                "\n（差分が長いので途中で切りました。残りは作業フォルダのファイルを読んで確かめてください）",
+                "\n（差分が長いので途中で切りました。残りは作業フォルダーのファイルを読んで確かめてください）",
                 "\n(The diff is long and was cut here; read the files in the worktree for the rest)",
                 "\n（差异过长，已在此截断；其余部分请读取工作文件夹中的文件）",
                 "\n(El diff es largo y se cortó aquí; lee los archivos en el worktree para ver el resto)",
@@ -328,14 +343,14 @@ fn verdict_prompt(instruction: &str, runs: &[VerdictRun], rules: Option<&str>) -
         }
     }
     text += &plyfold_i18n::tr!(
-        "\n\n最初の行に「採用: <実行の名前>」と書き、続けて理由を、正しさ、指示への沿い方、変更の小ささ、リスクの順に短く述べてください。他の実行でマージする価値のある部分や、どれも採用できない場合はその理由も添えてください。",
-        "\n\nStart with `Take: <the run's name>`, then give the reasons briefly: correctness, how well it follows the instruction, how small the change is, and risks. Mention anything worth taking from the others, or say why none should be taken.",
-        "\n\n第一行写「采用：<运行名称>」，然后简要说明理由：正确性、对指令的贴合度、改动是否精简、风险。如果其他运行中有值得采纳的部分，或都不应采用，请一并说明。",
-        "\n\nEmpieza con `Adoptar: <nombre de la ejecución>` y luego expón brevemente los motivos: corrección, qué tan bien sigue la instrucción, qué tan pequeño es el cambio y riesgos. Menciona cualquier cosa que valga la pena tomar de las otras ejecuciones o explica por qué no debería adoptarse ninguna.",
-        "\n\nComece com `Adotar: <nome da execução>` e depois dê os motivos brevemente: correção, o quanto segue a instrução, o quão pequena é a alteração e os riscos. Mencione qualquer coisa que valha a pena aproveitar das outras execuções ou diga por que nenhuma deve ser adotada.",
-        "\n\nCommencez par `Adopter : <nom de l'exécution>`, puis donnez brièvement les raisons : exactitude, respect de l'instruction, taille réduite du changement et risques. Mentionnez tout ce qui mérite d'être repris des autres exécutions, ou expliquez pourquoi aucune ne devrait être adoptée.",
-        "\n\n첫 줄에 ‘채택: <실행 이름>’을 쓰고 정확성, 지시 준수, 변경 범위, 위험을 기준으로 이유를 짧게 설명하세요. 다른 실행에서 가져올 만한 부분이 있거나 어느 것도 채택할 수 없다면 그 이유도 알려 주세요.",
-        "\n\nНачните со строки «Выбор: <название запуска>». Кратко объясните выбор с учётом корректности, выполнения инструкции, размера изменений и рисков. Укажите, что стоит взять из других вариантов, или объясните, почему ни один не подходит."
+        "\n\n実行は番号で呼んでください。どの実行を採用するかと、その理由を、正しさ、指示への沿い方、変更の小ささ、リスクの順に短く述べてください。他の実行でマージする価値のある部分や、どれも採用できない場合はその理由も添えてください。\n\n最後の行には、採用する実行の番号を使って `{VERDICT_LINE} <番号>` とだけ書いてください。どれも採用しない場合は `{VERDICT_LINE} none` とします。この行は翻訳しないでください。",
+        "\n\nCall the runs by their numbers. Say which run to take, then give the reasons briefly: correctness, how well it follows the instruction, how small the change is, and risks. Mention anything worth taking from the others, or say why none should be taken.\n\nEnd with a last line that holds only `{VERDICT_LINE} <number>`, with the number of the run to take, or `{VERDICT_LINE} none` if none should be taken. Do not translate that line.",
+        "\n\n请用编号称呼各个运行。说明应采用哪个运行，然后简要说明理由：正确性、对指令的贴合度、改动是否精简、风险。如果其他运行中有值得采纳的部分，或都不应采用，请一并说明。\n\n最后一行只写 `{VERDICT_LINE} <编号>`，填入要采用的运行的编号；如果都不应采用，则写 `{VERDICT_LINE} none`。不要翻译这一行。",
+        "\n\nLlama a las ejecuciones por su número. Di qué ejecución adoptar y luego expón brevemente los motivos: corrección, qué tan bien sigue la instrucción, qué tan pequeño es el cambio y riesgos. Menciona cualquier cosa que valga la pena tomar de las otras ejecuciones o explica por qué no debería adoptarse ninguna.\n\nTermina con una última línea que contenga solo `{VERDICT_LINE} <número>`, con el número de la ejecución que se debe adoptar, o `{VERDICT_LINE} none` si no debería adoptarse ninguna. No traduzcas esa línea.",
+        "\n\nChame as execuções pelo número. Diga qual execução adotar e depois dê os motivos brevemente: correção, o quanto segue a instrução, o quão pequena é a alteração e os riscos. Mencione qualquer coisa que valha a pena aproveitar das outras execuções ou diga por que nenhuma deve ser adotada.\n\nTermine com uma última linha contendo apenas `{VERDICT_LINE} <número>`, com o número da execução a adotar, ou `{VERDICT_LINE} none` se nenhuma deve ser adotada. Não traduza essa linha.",
+        "\n\nDésignez les exécutions par leur numéro. Dites quelle exécution adopter, puis donnez brièvement les raisons : exactitude, respect de l'instruction, taille réduite du changement et risques. Mentionnez tout ce qui mérite d'être repris des autres exécutions, ou expliquez pourquoi aucune ne devrait être adoptée.\n\nTerminez par une dernière ligne contenant uniquement `{VERDICT_LINE} <numéro>`, avec le numéro de l'exécution à adopter, ou `{VERDICT_LINE} none` si aucune ne devrait l'être. Ne traduisez pas cette ligne.",
+        "\n\n각 실행은 번호로 부르세요. 어느 실행을 채택할지 말하고 정확성, 지시 준수, 변경 범위, 위험을 기준으로 이유를 짧게 설명하세요. 다른 실행에서 가져올 만한 부분이 있거나 어느 것도 채택할 수 없다면 그 이유도 알려 주세요.\n\n마지막 줄에는 채택할 실행의 번호를 넣어 `{VERDICT_LINE} <번호>`만 쓰세요. 어느 것도 채택하지 않으면 `{VERDICT_LINE} none`이라고 쓰세요. 이 줄은 번역하지 마세요.",
+        "\n\nНазывайте запуски по номерам. Укажите, какой запуск выбрать, и кратко объясните выбор с учётом корректности, выполнения инструкции, размера изменений и рисков. Укажите, что стоит взять из других вариантов, или объясните, почему ни один не подходит.\n\nВ последней строке напишите только `{VERDICT_LINE} <номер>` с номером выбранного запуска или `{VERDICT_LINE} none`, если не подходит ни один. Не переводите эту строку."
     );
     text
 }
@@ -348,7 +363,7 @@ fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>, sn
     let mut text = plyfold_i18n::tr!(
         "次の候補の差分をレビューしてください。ファイルの編集や、何かを変えるコマンドの実行はしないでください。\n\nそのエージェントが受けた最後の指示:\n{instruction}\n\n変更のあったファイル:\n{files}\n\nベースとの差分:\n~~~~diff\n{patch}\n~~~~",
         "Review the candidate changes below. Do not edit files or run commands that change anything.\n\nThe last instruction that agent was given:\n{instruction}\n\nFiles changed:\n{files}\n\nDiff against the base:\n~~~~diff\n{patch}\n~~~~",
-        "请审查以下候选的更改。不要编辑文件，也不要运行会更改任何内容的命令。\n\n该代理收到的最后一条指令：\n{instruction}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~",
+        "请审查以下候选的更改。不要编辑文件，也不要运行会更改任何内容的命令。\n\n该智能体收到的最后一条指令：\n{instruction}\n\n有更改的文件：\n{files}\n\n与基准的差异：\n~~~~diff\n{patch}\n~~~~",
         "Revisa los cambios candidatos a continuación. No edites archivos ni ejecutes comandos que cambien algo.\n\nLa última instrucción que recibió ese agente:\n{instruction}\n\nArchivos modificados:\n{files}\n\nDiff respecto a la base:\n~~~~diff\n{patch}\n~~~~",
         "Revise as alterações candidatas abaixo. Não edite arquivos nem execute comandos que alterem algo.\n\nA última instrução dada a esse agente:\n{instruction}\n\nArquivos alterados:\n{files}\n\nDiff em relação à base:\n~~~~diff\n{patch}\n~~~~",
         "Examinez les modifications candidates ci-dessous. Ne modifiez pas de fichiers et n'exécutez pas de commandes qui modifient quoi que ce soit.\n\nLa dernière instruction donnée à cet agent :\n{instruction}\n\nFichiers modifiés :\n{files}\n\nDiff par rapport à la base :\n~~~~diff\n{patch}\n~~~~",
@@ -390,6 +405,7 @@ fn review_prompt(diff: &Diff, instruction: Option<&str>, rules: Option<&str>, sn
             "\n\nПравила проверки для этого репозитория (согласуйте с этими правилами):\n{rules}"
         );
     }
+    // The answers for "nothing is wrong" are read by apps/desktop/src/lib/verdict.ts
     text += &plyfold_i18n::tr!(
         "\n\n問題を重いものから順に、1 件ずつ「パス:行 — 問題 — 直し方」の形で挙げてください。この会話の前のレビューで挙げたものは、まだ直っていないときだけ挙げます。問題がなければ「指摘なし」とだけ答えてください。",
         "\n\nList the problems, most severe first, one per line as `path:line — problem — fix`. Mention a problem from an earlier review in this conversation only if it is still not fixed. If nothing is wrong, answer only \"No findings\".",
@@ -410,14 +426,16 @@ mod tests {
 
     #[test]
     fn the_verdict_request_carries_every_run() {
-        let run = |label: &str, patch: &str| VerdictRun {
+        let run = |number: usize, label: &str, patch: &str| VerdictRun {
+            number,
             label: label.into(),
             branch: format!("plyfold/{label}"),
             facts: "time 3s".into(),
             diff: Diff { files: vec![], patch: patch.into() },
         };
-        let text = verdict_prompt("add a flag", &[run("claude", "+a"), run("codex", "+b")], Some("Check tests"));
-        for needle in ["add a flag", "claude", "codex", "plyfold/codex", "time 3s", "+a", "+b", "Check tests"] {
+        let text = verdict_prompt("add a flag", &[run(1, "claude", "+a"), run(2, "claude", "+c"), run(4, "codex", "+b")], Some("Check tests"));
+        for needle in ["add a flag", " 1: claude", " 2: claude", " 4: codex", "`PLYFOLD-VERDICT: none`", "plyfold/codex", "time 3s", "+a", "+b", "Check tests"]
+        {
             assert!(text.contains(needle), "missing {needle}");
         }
     }

@@ -665,18 +665,68 @@ fn pr_view(branch: &str) -> [&str; 6] {
     ["pr", "view", "--json", "number,url,title,state,isDraft,reviewDecision,statusCheckRollup", "--", branch]
 }
 
-/// The pull request for the current branch (via gh). None when there is none, or gh isn't available
+/// The pull request for the current branch (via gh). None when there is none; an error when gh could not say, with what
+/// to do about it
 pub fn pull_request(dir: &Path) -> Result<Option<PullRequest>, WorktreeError> {
-    if !has_gh() || git(dir, &["remote", "get-url", "origin"]).is_err() {
+    pull_request_by("gh", dir)
+}
+
+fn pull_request_by(gh: &str, dir: &Path) -> Result<Option<PullRequest>, WorktreeError> {
+    let Ok(origin) = git(dir, &["remote", "get-url", "origin"]) else { return Ok(None) };
+    let Ok(branch) = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]) else { return Ok(None) };
+    let host = remote_host(&origin).unwrap_or_else(|| "github.com".into());
+    if !crate::has_program(gh) {
+        // Without gh nothing tells whether another host is a GitHub one
+        if host != "github.com" {
+            return Ok(None);
+        }
+        return Err(WorktreeError::Op(plyfold_i18n::tr!(
+            "gh（GitHub CLI）が見つかりません。gh を入れて gh auth login を実行してから、もう一度確認してください",
+            "gh (GitHub CLI) was not found. Install gh, run gh auth login, then check again",
+            "找不到 gh（GitHub CLI）。请安装 gh 并运行 gh auth login，然后重新检查",
+            "No se encontró gh (GitHub CLI). Instala gh, ejecuta gh auth login y vuelve a comprobar",
+            "gh (GitHub CLI) não encontrado. Instale o gh, execute gh auth login e verifique novamente",
+            "gh (GitHub CLI) est introuvable. Installez gh, exécutez gh auth login, puis vérifiez à nouveau",
+            "gh(GitHub CLI)를 찾을 수 없습니다. gh를 설치하고 gh auth login을 실행한 뒤 다시 확인하세요",
+            "gh (GitHub CLI) не найден. Установите gh, выполните gh auth login и проверьте снова"
+        )));
+    }
+    let (status, out, err) = run_network_raw(gh, dir, &pr_view(branch.trim()))?;
+    let problem = if status.success() {
+        match parse_pr(&String::from_utf8_lossy(&out)) {
+            Some(pr) => return Ok(Some(pr)),
+            None => "gh pr view --json".to_string(),
+        }
+    } else {
+        redact(String::from_utf8_lossy(&err).trim())
+    };
+    // The second is a repository on another service (GitLab), or on a GitHub Enterprise host gh was never told about
+    if problem.contains("no pull requests found") || problem.contains("known GitHub host") {
         return Ok(None);
     }
-    let Ok(branch) = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]) else { return Ok(None) };
-    let out = match run_network("gh", dir, &pr_view(branch.trim())) {
-        Ok(o) => o,
-        // "no pull requests found" (and not logged in) both mean there is nothing to show
-        Err(_) => return Ok(None),
-    };
-    Ok(parse_pr(&out))
+    // gh ends with 4 when it has no sign-in, and names the command when the one it has is refused
+    if status.code() == Some(4) || problem.contains("gh auth login") {
+        return Err(WorktreeError::Op(plyfold_i18n::tr!(
+            "gh が {host} にログインしていません。ターミナルで gh auth login --hostname {host} を実行してから、もう一度確認してください",
+            "gh is not signed in to {host}. Run gh auth login --hostname {host} in a terminal, then check again",
+            "gh 未登录 {host}。请在终端运行 gh auth login --hostname {host}，然后重新检查",
+            "gh no ha iniciado sesión en {host}. Ejecuta gh auth login --hostname {host} en una terminal y vuelve a comprobar",
+            "O gh não está conectado a {host}. Execute gh auth login --hostname {host} em um terminal e verifique novamente",
+            "gh n'est pas connecté à {host}. Exécutez gh auth login --hostname {host} dans un terminal, puis vérifiez à nouveau",
+            "gh가 {host}에 로그인되어 있지 않습니다. 터미널에서 gh auth login --hostname {host}를 실행한 뒤 다시 확인하세요",
+            "gh не выполнил вход в {host}. Выполните gh auth login --hostname {host} в терминале и проверьте снова"
+        )));
+    }
+    Err(WorktreeError::Op(plyfold_i18n::tr!(
+        "PR を取得できませんでした。もう一度確認してください: {problem}",
+        "Could not look up the PR. Check again: {problem}",
+        "无法获取 PR，请重新检查：{problem}",
+        "No se pudo consultar el PR. Vuelve a comprobar: {problem}",
+        "Não foi possível consultar o PR. Verifique novamente: {problem}",
+        "Impossible de récupérer la PR. Vérifiez à nouveau : {problem}",
+        "PR을 가져오지 못했습니다. 다시 확인하세요: {problem}",
+        "Не удалось получить PR. Проверьте снова: {problem}"
+    )))
 }
 
 pub fn parse_pr(json: &str) -> Option<PullRequest> {
@@ -753,6 +803,52 @@ mod tests {
 
     #[cfg(unix)]
     const ID: &str = "git -c user.name=t -c user.email=t@example.com";
+
+    /// A stand-in for gh that prints `out` and `err` and ends with `code`
+    #[cfg(unix)]
+    fn stand_in(dir: &Path, out: &str, err: &str, code: i32) -> String {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::write(dir.join("out"), out).unwrap();
+        std::fs::write(dir.join("err"), err).unwrap();
+        let path = dir.join("gh-stand-in");
+        let at = dir.display();
+        std::fs::write(&path, format!("#!/bin/sh\ncat '{at}/out'\ncat '{at}/err' >&2\nexit {code}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.display().to_string()
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn no_pull_request_is_told_from_one_that_could_not_be_asked_for() {
+        let root = temp("pr");
+        let work = root.join("work");
+        sh(&root, "git init -q -b topic work && git -C work remote add origin git@ghe.example.com:o/r.git");
+        let ask = |out: &str, err: &str, code: i32| pull_request_by(&stand_in(&root, out, err, code), &work);
+
+        let found = ask(r#"{"number":7,"url":"https://ghe.example.com/o/r/pull/7","state":"OPEN"}"#, "", 0).unwrap();
+        assert_eq!(found.map(|pr| pr.number), Some(7));
+        assert_eq!(ask("", "no pull requests found for branch \"topic\"", 1).unwrap(), None);
+
+        for (err, code) in
+            [("To get started with GitHub CLI, please run:  gh auth login", 4), ("HTTP 401: Bad credentials\nTry authenticating with:  gh auth login", 1)]
+        {
+            let said = ask("", err, code).unwrap_err().to_string();
+            assert!(said.contains("gh auth login --hostname ghe.example.com"), "{said}");
+        }
+        let said = ask("", "error connecting to https://me:secret@ghe.example.com", 1).unwrap_err().to_string();
+        assert!(said.contains("error connecting") && !said.contains("secret"), "{said}");
+        assert!(ask("not json", "", 0).is_err());
+        let elsewhere = "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`";
+        assert_eq!(ask("", elsewhere, 1).unwrap(), None, "a repository on GitLab has no pull request, and nothing to sign in to");
+        assert_eq!(pull_request_by("plyfold-no-such-program", &work).unwrap(), None);
+        sh(&work, "git remote set-url origin https://github.com/o/r.git");
+        assert!(pull_request_by("plyfold-no-such-program", &work).unwrap_err().to_string().contains("gh auth login"));
+
+        // Nothing to ask about: no branch, no remote
+        sh(&work, "git remote remove origin");
+        assert_eq!(pull_request_by("plyfold-no-such-program", &work).unwrap(), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn strips_credentials_and_finds_web_pages() {

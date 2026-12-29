@@ -51,11 +51,14 @@ pub struct QuotaReport {
     pub status: QuotaStatus,
     pub plan: Option<String>,
     pub windows: Vec<QuotaWindow>,
+    /// Why a plugin's usage could not be read
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl QuotaReport {
     pub fn only(status: QuotaStatus) -> Self {
-        Self { status, plan: None, windows: Vec::new() }
+        Self { status, plan: None, windows: Vec::new(), error: None }
     }
 }
 
@@ -165,10 +168,12 @@ async fn ask_codex(Conversation { stdin, lines, .. }: &mut Conversation) -> Quot
     }
     let plan = current["planType"].as_str().map(str::to_string);
     if current["type"].as_str() != Some("chatgpt") {
-        return QuotaReport { status: QuotaStatus::Unsupported, plan, windows: Vec::new() };
+        return QuotaReport { status: QuotaStatus::Unsupported, plan, windows: Vec::new(), error: None };
     }
     let _ = put(stdin, json!({"id": 3, "method": "account/rateLimits/read"})).await;
-    let Some(limits) = reply(lines, |v| v["id"] == 3).await else { return QuotaReport { status: QuotaStatus::Unavailable, plan, windows: Vec::new() } };
+    let Some(limits) = reply(lines, |v| v["id"] == 3).await else {
+        return QuotaReport { status: QuotaStatus::Unavailable, plan, windows: Vec::new(), error: None };
+    };
     let windows = codex_windows(&limits["result"]);
     let status = if !limits["result"].is_object() {
         QuotaStatus::Unavailable
@@ -177,7 +182,7 @@ async fn ask_codex(Conversation { stdin, lines, .. }: &mut Conversation) -> Quot
     } else {
         QuotaStatus::Ready
     };
-    QuotaReport { status, plan, windows }
+    QuotaReport { status, plan, windows, error: None }
 }
 
 fn reset_millis(value: &Value) -> Option<i64> {
@@ -204,7 +209,7 @@ fn claude_report(usage: &Value) -> QuotaReport {
         })
         .collect::<Vec<_>>();
     let status = if windows.is_empty() { QuotaStatus::Unavailable } else { QuotaStatus::Ready };
-    QuotaReport { status, plan: usage["subscription_type"].as_str().filter(|s| !s.is_empty()).map(str::to_owned), windows }
+    QuotaReport { status, plan: usage["subscription_type"].as_str().filter(|s| !s.is_empty()).map(str::to_owned), windows, error: None }
 }
 
 async fn claude_request(stdin: &mut ChildStdin, lines: &mut Lines, id: &str, request: Value) -> Option<Value> {
@@ -266,7 +271,7 @@ fn antigravity_report(output: &Value) -> Option<QuotaReport> {
         }
     }
     let status = if windows.is_empty() { QuotaStatus::Unsupported } else { QuotaStatus::Ready };
-    Some(QuotaReport { status, plan: None, windows })
+    Some(QuotaReport { status, plan: None, windows, error: None })
 }
 
 /// Read the quota report from the standalone Antigravity CLI's `/usage` command.
@@ -296,7 +301,7 @@ fn opencode_report(output: &Value) -> Option<QuotaReport> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(QuotaReport { status: QuotaStatus::Ready, plan: Some("OpenCode Go".into()), windows })
+    Some(QuotaReport { status: QuotaStatus::Ready, plan: Some("OpenCode Go".into()), windows, error: None })
 }
 
 /// Query the Go allowance through the OpenCode CLI's local API using its Console sign-in.

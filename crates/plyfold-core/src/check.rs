@@ -143,7 +143,7 @@ pub async fn profile_options(config: &Config, profile: &str, state_dir: &Path, s
         Err(_) => Err(plyfold_i18n::tr!(
             "{} 秒たってもエージェントが応答しません",
             "The agent did not answer within {} seconds",
-            "{} 秒后代理仍未响应",
+            "{} 秒后智能体仍未响应",
             "El agente no respondió en {} segundos",
             "O agente não respondeu em {} segundos",
             "L'agent n'a pas répondu en {} secondes",

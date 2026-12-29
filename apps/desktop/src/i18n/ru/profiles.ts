@@ -103,7 +103,7 @@ export const profiles: Record<keyof typeof source, string> = {
   mcpAuthBearer: "Bearer-токен",
   mcpAuthHeaders: "Свои заголовки",
   mcpBearerPlaceholder: "Вставьте токен",
-  mcpSecretSaved: "Сохранено в связке ключей",
+  mcpSecretSaved: "Сохранено в хранилище учётных данных ОС",
   mcpSecretSavedPlaceholder: "Сохранено (вводите, только чтобы заменить)",
   mcpKeepSaved: "Оставить сохранённое",
   mcpKeychainHint: "Учётные данные хранятся в хранилище учётных данных ОС и скрываются в журналах.",

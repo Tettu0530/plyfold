@@ -78,7 +78,7 @@ pub enum CoreError {
         plyfold_i18n::tr!(
             "セッション {} のエージェントは動いていません",
             "The agent for session {} is not running",
-            "会话 {} 的代理未在运行",
+            "会话 {} 的智能体未在运行",
             "El agente de la sesión {} no está en ejecución",
             "O agente da sessão {} não está em execução",
             "L'agent de la session {} n'est pas en cours d'exécution", "세션 {0}의 에이전트가 실행 중이 아닙니다", "Агент для сессии {0} не работает",
@@ -93,7 +93,7 @@ pub enum CoreError {
         plyfold_i18n::tr!(
             "セッション {} のエージェントはもう動いています",
             "The agent for session {} is already running",
-            "会话 {} 的代理已在运行",
+            "会话 {} 的智能体已在运行",
             "El agente de la sesión {} ya está en ejecución",
             "O agente da sessão {} já está em execução",
             "L'agent de la session {} est déjà en cours d'exécution", "세션 {0}의 에이전트는 이미 실행 중입니다", "Агент для сессии {0} уже работает",
@@ -132,7 +132,7 @@ pub enum CoreError {
         plyfold_i18n::tr!(
             "このサブエージェントは停止できません",
             "This subagent does not support cancellation",
-            "此子代理不支持停止",
+            "此子智能体不支持停止",
             "Este subagente no admite la cancelación",
             "Este subagente não suporta cancelamento",
             "Ce sous-agent ne prend pas en charge l'annulation", "이 서브에이전트는 중지할 수 없습니다", "Этот субагент нельзя остановить"
@@ -155,7 +155,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "このセッションの作業フォルダは移せません。移せるのは、worktree を使わずフォルダで直接作業しているセッションだけです",
+            "このセッションの作業フォルダーは移せません。移せるのは、worktree を使わずフォルダーで直接作業しているセッションだけです",
             "This session's folder cannot be changed. Only a session working in a folder directly, without a worktree, can move",
             "无法更改此会话的文件夹。只有不使用 worktree、直接在文件夹中工作的会话才能移动",
             "No se puede cambiar la carpeta de esta sesión. Solo puede moverse una sesión que trabaja directamente en una carpeta, sin worktree",
@@ -169,9 +169,9 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "このエージェントは会話を開き直せない (session/load がない) ので、作業フォルダを移せません",
+            "このエージェントは会話を開き直せない (session/load がない) ので、作業フォルダーを移せません",
             "This agent cannot reopen a conversation (no session/load), so its folder cannot be changed",
-            "此代理无法重新打开对话（不支持 session/load），因此无法更改其文件夹",
+            "此智能体无法重新打开对话（不支持 session/load），因此无法更改其文件夹",
             "Este agente no puede reabrir una conversación (sin session/load), así que no se puede cambiar su carpeta",
             "Este agente não consegue reabrir uma conversa (sem session/load), então a pasta não pode ser alterada",
             "Cet agent ne peut pas rouvrir une conversation (pas de session/load), donc son dossier ne peut pas être changé",
@@ -219,7 +219,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "フォルダ {} が見つかりません",
+            "フォルダー {} が見つかりません",
             "The folder {} does not exist",
             "找不到文件夹 {}",
             "La carpeta {} no existe",
@@ -235,7 +235,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "{} の Git の設定は、このパソコンでプログラムを実行します。使うには、このパソコンの Plyfold で新しいセッションのフォルダに選び、信頼してください",
+            "{} の Git の設定は、このパソコンでプログラムを実行します。使うには、このパソコンの Plyfold で新しいセッションのフォルダーに選び、信頼してください",
             "The Git settings of {} run programs on this computer. To use it, choose it as the folder of a new session in Plyfold on this computer and trust it",
             "{} 的 Git 设置会在这台电脑上运行程序。要使用它，请在这台电脑的 Plyfold 中将其选为新会话的文件夹并信任它",
             "La configuración de Git de {} ejecuta programas en este equipo. Para usarlo, elígelo como carpeta de una sesión nueva en Plyfold en este equipo y confía en él",
@@ -264,7 +264,7 @@ pub enum CoreError {
         plyfold_i18n::tr!(
             "このエージェントには {:?} の設定項目がありません",
             "This agent has no {:?} option",
-            "此代理没有 {:?} 设置项",
+            "此智能体没有 {:?} 设置项",
             "Este agente no tiene la opción {:?}",
             "Este agente não tem a opção {:?}",
             "Cet agent n'a pas l'option {:?}", "이 에이전트에는 {0:?} 옵션이 없습니다", "Этот агент не имеет опции {0:?}",
@@ -292,7 +292,7 @@ pub enum CoreError {
         plyfold_i18n::tr!(
             "このエージェントは分岐に対応していません",
             "This agent cannot fork a session",
-            "此代理不支持分叉会话",
+            "此智能体不支持分叉会话",
             "Este agente no puede bifurcar una sesión",
             "Este agente não pode bifurcar uma sessão",
             "Cet agent ne peut pas bifurquer une session", "이 에이전트는 세션을 포크할 수 없습니다", "Этот агент не может отсоединяться от сессии"
@@ -317,7 +317,7 @@ pub enum CoreError {
         plyfold_i18n::tr!(
             "セッション {} の作業場所ではエージェントが動いています。止めてから分岐するか、新しい worktree で分岐してください",
             "An agent is running in session {}'s workspace. Stop it and fork again, or fork into a new worktree",
-            "会话 {} 的工作区里有代理在运行。请先停止再分叉，或在新 worktree 中分叉",
+            "会话 {} 的工作区里有智能体在运行。请先停止再分叉，或在新 worktree 中分叉",
             "Hay un agente ejecutándose en el espacio de trabajo de la sesión {}. Detenlo y vuelve a bifurcar, o bifurca en un nuevo worktree",
             "Há um agente em execução no espaço de trabalho da sessão {}. Pare-o e bifurque novamente, ou bifurque em um novo worktree",
             "Un agent est en cours d'exécution dans l'espace de travail de la session {}. Arrêtez-le et bifurquez à nouveau, ou bifurquez dans un nouveau worktree", "세션 {0}의 작업 공간에서 에이전트가 실행 중입니다. 해당 에이전트를 중단시키고, 새로운 worktree로 포크하세요.", "Агент работает в рабочей области сессии {0}. Необходимо остановить его и снова выделиться в новую worktree.",
@@ -342,7 +342,7 @@ pub enum CoreError {
         plyfold_i18n::tr!(
             "このエージェントは会話の一覧に対応していません",
             "This agent cannot list its conversations",
-            "此代理不支持列出会话",
+            "此智能体不支持列出会话",
             "Este agente no puede listar sus conversaciones",
             "Este agente não pode listar suas conversas",
             "Cet agent ne peut pas lister ses conversations", "이 에이전트는 자신의 대화 내용을 목록으로 표시할 수 없습니다", "Этот агент не может просматривать свои собственные разговоры"
@@ -354,7 +354,7 @@ pub enum CoreError {
         plyfold_i18n::tr!(
             "このエージェントは既存の会話を開けません",
             "This agent cannot open an existing conversation",
-            "此代理无法打开已有对话",
+            "此智能体无法打开已有对话",
             "Este agente no puede abrir una conversación existente",
             "Este agente não pode abrir uma conversa existente",
             "Cet agent ne peut pas ouvrir une conversation existante", "이 에이전트는 기존의 대화를 열 수 없습니다", "Этот агент не может открывать уже существующий разговор"
@@ -366,7 +366,7 @@ pub enum CoreError {
         plyfold_i18n::tr!(
             "エージェントの側にこの会話の記録がありません",
             "The agent has no record of this conversation",
-            "代理端没有此对话的记录",
+            "智能体端没有此对话的记录",
             "El agente no tiene registro de esta conversación",
             "O agente não tem registro desta conversa",
             "L'agent n'a aucune trace de cette conversation", "이 대화에 대한 에이전트의 기록은 없습니다", "Агент не имеет записей о данной беседе"
@@ -418,7 +418,7 @@ pub enum CoreError {
         plyfold_i18n::tr!(
             "セッション {} の作業場所ではエージェントが動いています。止めてから巻き戻してください",
             "An agent is running in session {}'s workspace. Stop it, then rewind again",
-            "会话 {} 的工作区里有代理在运行。请先停止，再回退",
+            "会话 {} 的工作区里有智能体在运行。请先停止，再回退",
             "Hay un agente ejecutándose en el espacio de trabajo de la sesión {}. Detenlo y vuelve a rebobinar",
             "Há um agente em execução no espaço de trabalho da sessão {}. Pare-o e volte novamente",
             "Un agent est en cours d'exécution dans l'espace de travail de la session {}. Arrêtez-le, puis rembobinez à nouveau",

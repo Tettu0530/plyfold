@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { mergedIds, mergeState, worktreeSessions } from "@/lib/worktreeCleanup";
 import { isBusyStatus, useStore } from "@/state/store";
 import { Spinner } from "./icons";
+import { UncommittedNote, useUncommitted } from "./UncommittedNote";
 
 const BUTTON = "inline-flex min-h-8 items-center gap-2 rounded-lg border border-input px-3 text-xs hover:bg-accent disabled:opacity-40";
 
@@ -54,7 +55,10 @@ export function WorktreeCleanup() {
   const selectable = rows.filter((r) => !inUse(r)).map((r) => r.id);
   const chosen = selectable.filter((id) => picked.has(id));
   const allPicked = selectable.length > 0 && chosen.length === selectable.length;
-  const merged = mergedIds(selectable, branches);
+  const { uncommitted } = useUncommitted(inTauri ? rows.map((r) => r.id) : []);
+  // Read again when the question is asked: an agent may have worked since the list was opened
+  const { uncommitted: losing, ready } = useUncommitted(confirming ? chosen : []);
+  const merged = mergedIds(selectable, branches, uncommitted);
   const keeping = chosen.filter((id) => mergeState(branches[id]).kind === "unmerged").length;
 
   const toggle = (id: string) =>
@@ -127,15 +131,18 @@ export function WorktreeCleanup() {
 
       {confirming && chosen.length > 0 && (
         <div role="alertdialog" aria-describedby={description} className="flex flex-col gap-2 rounded-lg border p-3">
-          <p id={description} className="text-xs leading-relaxed text-muted-foreground">
-            {t("settings.worktreesRemoveConfirm", { count: chosen.length })}
-            {keeping > 0 && <> {t("sidebar.unmergedKeptMany", { count: keeping })}</>}
-          </p>
+          <div id={description} className="flex flex-col gap-1 text-xs leading-relaxed">
+            <p className="text-muted-foreground">
+              {t("settings.worktreesRemoveConfirm", { count: chosen.length })}
+              {keeping > 0 && <> {t("sidebar.unmergedKeptMany", { count: keeping })}</>}
+            </p>
+            <UncommittedNote ids={chosen} uncommitted={losing} />
+          </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={BUTTON} disabled={running} onClick={() => setConfirming(false)}>
               {t("common.cancel")}
             </button>
-            <button type="button" className={cn(BUTTON, "text-error")} disabled={running} onClick={() => void remove()}>
+            <button type="button" className={cn(BUTTON, "text-error")} disabled={running || !ready} onClick={() => void remove()}>
               {running ? <Spinner className="size-3.5" aria-hidden /> : <Trash2 className="size-3.5" aria-hidden />}
               {t("settings.worktreesRemoveRun", { count: chosen.length })}
             </button>
@@ -167,6 +174,7 @@ export function WorktreeCleanup() {
               r={r}
               branch={branches[r.id]}
               size={sizes[r.id]}
+              uncommitted={uncommitted[r.id]}
               picked={picked.has(r.id)}
               disabled={running}
               onToggle={() => toggle(r.id)}
@@ -182,6 +190,7 @@ function WorktreeRow({
   r,
   branch,
   size,
+  uncommitted,
   picked,
   disabled,
   onToggle,
@@ -190,6 +199,8 @@ function WorktreeRow({
   branch: UnmergedBranch | undefined;
   /** Bytes; null when too costly to count, undefined while counting */
   size: number | null | undefined;
+  /** Files with uncommitted changes */
+  uncommitted: number | null | undefined;
   picked: boolean;
   disabled: boolean;
   onToggle: () => void;
@@ -222,6 +233,7 @@ function WorktreeRow({
               </span>
             )}
             {state.kind === "unmerged" && <span className="shrink-0">{t("settings.worktreesUnmerged", { count: state.commits, against: state.against })}</span>}
+            {!!uncommitted && <span className="shrink-0">{t("settings.worktreesUncommitted", { count: uncommitted })}</span>}
             {typeof size === "number" && (
               <span className="ml-auto flex shrink-0 items-center gap-1">
                 <HardDrive className="size-3" aria-hidden />

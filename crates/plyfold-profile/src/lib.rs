@@ -27,7 +27,7 @@ pub enum ProfileError {
     #[error("{}", plyfold_i18n::tr!(
         "'{}' はプロファイルにもエージェントにもありません",
         "'{}' is neither a profile nor an agent",
-        "'{}' 既不是配置，也不是代理",
+        "'{}' 既不是配置文件，也不是智能体",
         "'{}' no es ni un perfil ni un agente",
         "'{}' não é nem um perfil nem um agente",
         "'{}' n'est ni un profil ni un agent", "“{0}”은 프로필이거나 에이전트가 아닙니다", "“{0}” не является ни профилем, ни агентом",
@@ -37,7 +37,7 @@ pub enum ProfileError {
     #[error("{}", plyfold_i18n::tr!(
         "プロファイル '{}' のエージェント '{}' が定義されていません",
         "Agent '{1}' for profile '{0}' is not defined",
-        "配置 '{}' 的代理 '{}' 未定义",
+        "配置文件 '{}' 的智能体 '{}' 未定义",
         "El agente '{1}' para el perfil '{0}' no está definido",
         "O agente '{1}' do perfil '{0}' não está definido",
         "L'agent '{1}' pour le profil '{0}' n'est pas défini", "프로필 '{0}'에 대한 에이전트 '{1}'이 정의되어 있지 않습니다", "Агент '{1}' для профиля '{0}' не определен",
@@ -48,7 +48,7 @@ pub enum ProfileError {
     #[error("{}", plyfold_i18n::tr!(
         "エージェント '{}' は config_dir_env がないので isolate できません",
         "Agent '{}' has no config_dir_env, so it cannot be isolated",
-        "代理 '{}' 没有 config_dir_env，无法 isolate",
+        "智能体 '{}' 没有 config_dir_env，无法 isolate",
         "El agente '{}' no tiene config_dir_env, por lo que no se puede aislar",
         "O agente '{}' não tem config_dir_env, portanto não pode ser isolado",
         "L'agent '{}' n'a pas de config_dir_env et ne peut donc pas être isolé", "에이전트 '{0}'에는 config_dir_env이 없으므로, 격리될 수 없습니다", "Агент '{0}' не имеет переменной config_dir_env, поэтому его нельзя изолировать",
@@ -72,7 +72,7 @@ pub enum ProfileError {
         "未知的密钥来源 '{}'（keychain / keychain:<名称>/<变量名> / env:VAR）",
         "Origen de clave desconocido '{}' (usa keychain / keychain:<nombre>/<variable> / env:VAR)",
         "Origem de chave desconhecida '{}' (use keychain / keychain:<nome>/<variável> / env:VAR)",
-        "Source de clé inconnue '{}' (utilisez keychain / keychain:<nom>/<variable> / env:VAR)", "알 수 없는 키 소스 '{0}'입니다. (키체인 사용 / 키체인:<이름>/<변수> / env:VAR)를 사용하세요.", "Неизвестный ключ источника '{0}' (используйте keychain / keychain:<название>/<переменная> / env:VAR)",
+        "Source de clé inconnue '{}' (utilisez keychain / keychain:<nom>/<variable> / env:VAR)", "알 수 없는 키 소스 '{0}'입니다. (keychain / keychain:<이름>/<변수> / env:VAR)를 사용하세요.", "Неизвестный ключ источника '{0}' (используйте keychain / keychain:<название>/<переменная> / env:VAR)",
         .0
     ))]
     BadKeySource(String),

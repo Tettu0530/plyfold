@@ -499,15 +499,22 @@ interface EditorProps {
   onDeleted: () => void;
 }
 
-/** The variable each built-in agent reads its config directory from (the Rust side knows it for saved profiles) */
-const CONFIG_DIR_ENV: Record<string, string> = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME", opencode: "XDG_CONFIG_HOME" };
+/** Agents a profile can set the model of (plyfold-profile's edit.rs knows how) */
+const MODEL_AGENTS = ["claude", "codex", "opencode"];
 /** Example paths shown in the empty command and config directory fields (paths, so not translated) */
 const COMMAND_EXAMPLE: Record<string, string> = { claude: "~/bin/claude-agent-acp", codex: "~/bin/codex-acp", opencode: "~/.opencode/bin/opencode" };
-const CONFIG_DIR_EXAMPLE: Record<string, string> = { claude: "~/.claude-work", codex: "~/.codex-work", opencode: "~/.config-work" };
+const CONFIG_DIR_EXAMPLE: Record<string, string> = {
+  claude: "~/.claude-work",
+  codex: "~/.codex-work",
+  opencode: "~/.config-work",
+  "antigravity-acp": "~/.gemini-work",
+};
 
-function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: EditorProps) {
+export function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: EditorProps) {
   const t = useT();
   const refreshProfiles = useStore((s) => s.refreshProfiles);
+  // The variable the agent reads its config directory from; without one a profile cannot have a directory of its own
+  const agentDirEnv = useStore((s) => s.profiles.find((p) => p.name === agent)?.config_dir_env);
   const [detail, setDetail] = useState<ProfileDetail | null>(null);
   const [form, setForm] = useState<ProfileForm>({
     name: "",
@@ -515,7 +522,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
     label: null,
     auth: KEY_VAR[agent] ? "api" : "login",
     base_url: null,
-    isolate: true,
+    isolate: !!agentDirEnv,
     config_dir: null,
     command: null,
     mcp: [],
@@ -534,7 +541,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
   const load = async (n: string) => {
     const d = await api.profileDetail(n);
     setDetail(d);
-    setForm(d.form);
+    setForm({ ...d.form, isolate: d.form.isolate && !!d.config_dir_env });
   };
   useEffect(() => {
     if (name) void load(name).catch((e) => setError(String(e)));
@@ -543,8 +550,9 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
   if (name && !detail) return error ? <p className="p-6 text-xs text-error">{error}</p> : null;
   const supported = detail?.supported ?? (KEY_VAR[agent] ? AUTH_ORDER : ["login"]);
   const needsKey = form.auth !== "login";
-  const codexCustom = agent === "codex" && form.auth === "custom";
-  const configDirEnv = detail?.config_dir_env ?? CONFIG_DIR_ENV[agent];
+  // Their custom provider is written to a config file, so it needs a directory of its own
+  const needsOwnDir = (agent === "codex" || agent === "opencode") && form.auth === "custom";
+  const configDirEnv = detail ? detail.config_dir_env : agentDirEnv;
   const ownDir = !!form.config_dir?.trim();
   const dirty = !detail || JSON.stringify(form) !== JSON.stringify(detail.form) || !!key;
   const set = (patch: Partial<ProfileForm>) => setForm((f) => ({ ...f, ...patch }));
@@ -553,7 +561,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
     setBusy("save");
     setError(null);
     try {
-      await api.saveProfile({ ...form, isolate: !ownDir && (codexCustom || form.isolate) }, name);
+      await api.saveProfile({ ...form, isolate: !ownDir && (needsOwnDir || form.isolate) }, name);
       if (needsKey && key) await api.setProfileKey(form.name, key);
       await refreshProfiles();
       setKey(null);
@@ -682,7 +690,7 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
         </div>
       )}
 
-      {supported.length > 1 && (
+      {MODEL_AGENTS.includes(agent) && (
         <Field label={t("profiles.model")} htmlFor="pf-model">
           <Input
             id="pf-model"
@@ -736,19 +744,21 @@ function Editor({ agent, name, sessions, check, onCheck, onSaved, onDeleted }: E
         </Field>
       )}
 
-      <div className="flex items-start gap-4">
-        <div className="flex grow flex-col gap-1">
-          <label htmlFor="pf-iso" className="font-medium">
-            {t("profiles.isolate")}
-          </label>
+      {configDirEnv && (
+        <div className="flex items-start gap-4">
+          <div className="flex grow flex-col gap-1">
+            <label htmlFor="pf-iso" className="font-medium">
+              {t("profiles.isolate")}
+            </label>
+          </div>
+          <Switch
+            id="pf-iso"
+            checked={!ownDir && (needsOwnDir || form.isolate)}
+            disabled={needsOwnDir || ownDir}
+            onCheckedChange={(isolate) => set({ isolate })}
+          />
         </div>
-        <Switch
-          id="pf-iso"
-          checked={!ownDir && (codexCustom || form.isolate)}
-          disabled={codexCustom || ownDir}
-          onCheckedChange={(isolate) => set({ isolate })}
-        />
-      </div>
+      )}
 
       <FallbackPicker agent={agent} self={name ?? form.name} value={form.fallback ?? null} onChange={(fallback) => set({ fallback })} />
       {name && <DailyLimitEditor key={name} name={name} />}

@@ -35,15 +35,16 @@ import { dismissMergedOffer, mergedOfferDismissed } from "@/lib/mergedOffer";
 import { fixChecksPrompt, resolvePrompt } from "@/lib/gitPrompts";
 import type { BranchStatus, FileStat, PullRequest, SessionRecord, WtStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { notePullRequest } from "@/state/gitStatus";
+import { notePrFailed, notePullRequest, stillKnown, useGitStatus } from "@/state/gitStatus";
 import { gitSessionOf, loadSession, useIsGitFolder, useStore } from "@/state/store";
 import { Spinner } from "../icons";
 import { Keys } from "../Keys";
 import { Segmented } from "../Segmented";
+import { UncommittedNote, useUncommitted } from "../UncommittedNote";
 import { useUnmerged } from "../useUnmerged";
 import { GitHistoryView } from "./GitHistory";
 import { BaseStatus, UpstreamStatus } from "./gitParts";
-import { PrRow, unpushed, useGitInfo } from "./GitMenu";
+import { PrFailed, PrRow, unpushed, useGitInfo } from "./GitMenu";
 import { InitGitButton } from "./InitGit";
 
 const BUTTON = "inline-flex min-h-8 items-center gap-2 rounded-lg border border-input px-3 text-xs hover:bg-accent disabled:opacity-40";
@@ -166,8 +167,9 @@ function CheckoutOverview({
   const diffVersion = useStore((s) => s.diffVersion);
   const inTurn = useStore((s) => !!s.sessions[r.id]?.transcript.inTurn);
   const [worktree, setWorktree] = useState<WtStatus | null>(null);
-  // The PR lookup for a branch: its PR (null when it has none), or that the lookup failed
-  const [prResult, setPrResult] = useState<{ branch: string; pr: PullRequest | null; failed?: boolean } | null>(null);
+  // The PR lookup for a branch: its PR (null when it has none, undefined when that is not known), and why the last one failed
+  const [prResult, setPrResult] = useState<{ branch: string; pr: PullRequest | null | undefined; error?: string } | null>(null);
+  const [prAsked, setPrAsked] = useState(0);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [message, setMessage] = useState(r.title);
   const [newName, setNewName] = useState("");
@@ -186,7 +188,9 @@ function CheckoutOverview({
   const branch = info?.branch;
   const hasRemote = !!info?.remote_url;
   const changedCount = info?.changed ?? 0;
-  const unmerged = useUnmerged(confirm === "cleanUp" && managed ? [r.id] : [])[0];
+  const removing = confirm === "cleanUp" && managed ? [r.id] : [];
+  const unmerged = useUnmerged(removing)[0];
+  const { uncommitted, ready: uncommittedRead } = useUncommitted(removing);
 
   useEffect(() => {
     if (!active || original) return;
@@ -243,7 +247,16 @@ function CheckoutOverview({
           notePullRequest(r.id, branch, pr, diffVersion);
           if (current === request) setPrResult({ branch, pr });
         },
-        () => current === request && setPrResult({ branch, pr: null, failed: true }),
+        (e) => {
+          const seen = useGitStatus.getState()[r.id];
+          notePrFailed(r.id, branch, String(e), diffVersion);
+          if (current === request)
+            setPrResult((before) => ({
+              branch,
+              pr: stillKnown(before, branch) ?? stillKnown({ branch: seen?.prBranch, pr: seen?.pr }, branch),
+              error: String(e),
+            }));
+        },
       );
     };
     read();
@@ -252,7 +265,7 @@ function CheckoutOverview({
       request++;
       window.removeEventListener("focus", read);
     };
-  }, [active, original, hasRemote, branch, r.id, diffVersion, busy]);
+  }, [active, original, hasRemote, branch, r.id, diffVersion, busy, prAsked]);
 
   // What plugins say about the branch (CI elsewhere, a tracker). Plyfold reuses their answers for a minute
   const [branchStatus, setBranchStatus] = useState<BranchStatus[]>([]);
@@ -289,15 +302,12 @@ function CheckoutOverview({
   }
 
   const branchUrl = info.web_url && branch ? `${info.web_url}/tree/${branch.split("/").map(encodeURIComponent).join("/")}` : info.web_url;
-  const prLooked = !!branch && prResult?.branch === branch;
-  const prFailed = prLooked && !!prResult.failed;
-  // Known: looked up, and the answer came back (a PR, or none)
-  const prKnown = prLooked && !prFailed;
-  const pr = prKnown ? prResult.pr : null;
+  const looked = branch && prResult?.branch === branch ? prResult : null;
+  const pr = looked?.pr;
   const target = worktree?.target;
   const conflict = info.conflict;
   const onSessionBranch = !managed || (!!worktree?.on_session_branch && branch === r.branch);
-  const can = gitAllows({ info, onSessionBranch, worktree, pr: prKnown ? prResult.pr : undefined });
+  const can = gitAllows({ info, onSessionBranch, worktree, pr });
   // A session that started from a branch merges into it only while the original folder has it checked out
   const mergeElsewhere = !!r.base_branch && !!worktree && !!target && worktree.checked_out !== target;
   // Renamed only while the branch is on this machine alone: not pushed, so no pull request either
@@ -309,8 +319,8 @@ function CheckoutOverview({
     managed,
     onSessionBranch,
     worktree: worktree && { commits: worktree.commits, merged: worktree.merged },
-    pr: prKnown ? prResult.pr : undefined,
-    prFailed,
+    pr,
+    prFailed: !!looked?.error,
   });
   // Once the offer is turned down it is not made again; the removal moves to the menu
   const step: typeof offered = offered.kind === "cleanUp" && offerDismissed ? { kind: "none", reason: "merged" } : offered;
@@ -690,6 +700,7 @@ function CheckoutOverview({
                 <div className="flex flex-col gap-2">
                   <p className="text-xs text-muted-foreground">{t(confirm === "cleanUp" ? "pane.gitCleanUpConfirm" : "diff.discardWithCommits")}</p>
                   {confirm === "cleanUp" && unmerged && <p className="text-xs text-muted-foreground">{t("sidebar.unmergedKept", { ...unmerged })}</p>}
+                  <UncommittedNote ids={removing} uncommitted={uncommitted} className="text-xs" />
                   <div className="flex flex-wrap gap-2">
                     <button type="button" className={BUTTON} onClick={() => setConfirm(null)} disabled={!!running}>
                       {t("common.cancel")}
@@ -697,7 +708,7 @@ function CheckoutOverview({
                     <button
                       type="button"
                       className={cn(BUTTON, "text-error")}
-                      disabled={!!running || busy || (confirm === "discard" && !canDiscard)}
+                      disabled={!!running || busy || !uncommittedRead || (confirm === "discard" && !canDiscard)}
                       onClick={() => void execute(confirm)}
                     >
                       {running ? <Spinner className="size-3.5" aria-hidden /> : <Trash2 className="size-3.5" aria-hidden />}
@@ -789,8 +800,9 @@ function CheckoutOverview({
           {!original && hasRemote && branch && (
             <div className="flex flex-wrap items-center justify-between gap-2 py-2">
               <dt className="text-muted-foreground">{t("pane.gitPullRequest")}</dt>
-              <dd className="min-w-0">
-                {pr ? <PrRow pr={pr} title={r.title} /> : t(prFailed ? "pane.gitPrFailed" : prKnown ? "pane.gitNoPr" : "pane.gitLoading")}
+              <dd className="flex min-w-0 flex-col gap-1">
+                {pr ? <PrRow pr={pr} title={r.title} /> : !looked?.error && t(looked ? "pane.gitNoPr" : "pane.gitLoading")}
+                {looked?.error && <PrFailed error={looked.error} onRetry={() => setPrAsked((n) => n + 1)} />}
               </dd>
             </div>
           )}

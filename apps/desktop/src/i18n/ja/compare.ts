@@ -155,6 +155,7 @@ export const compare = {
   prCheckAgain: "もう一度確認",
   prTitle: "タイトル",
   prBody: "本文",
+  prPluginDecides: "プラグイン（{names}）がタイトルや本文を指定した場合は、そちらを使います。",
   prConfirm: "未コミットの変更をコミットし、{branch} を push して、{base} への PR を作成します。",
   prConfirmNoBase: "未コミットの変更をコミットし、{branch} を push して PR を作成します。",
   prBusy: "実行の完了後に PR を作成できます。",

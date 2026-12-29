@@ -13,7 +13,7 @@ export const draft: Record<keyof typeof source, string> = {
   title: "새 세션",
   profiles: "프로필",
   last30Days: "최근 30일",
-  noProfiles: "아직 프로필이 없습니다. 사이드바에서 프로필을 추가해 주세요.",
+  noProfiles: "아직 프로필이 없습니다. 맨 왼쪽의 '프로필'에서 추가하세요.",
   searchProfiles: "프로필 검색",
   noMatches: "프로필이 일치하지 않습니다.",
   starting: "에이전트 시작",

@@ -9,7 +9,7 @@ import { api, inTauri } from "@/lib/api";
 import { dropPathsAt, hoverPathsAt } from "@/lib/drop";
 import { groupByFile, matchSegments } from "@/lib/contentSearch";
 import { changedEntries, changedFolders, folderEntries, stateMap, type ExplorerEntry } from "@/lib/explorer";
-import { isWindows } from "@/lib/platform";
+import { REVEAL_LABEL } from "@/lib/platform";
 import type { ContentMatch, ContentSearch, DirEntry, FileHit, GitFileState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { MIN_QUERY } from "@/state/find";
@@ -106,7 +106,7 @@ function FileMenu({ base, rel, children }: { base: string; rel: string; children
           )}
           {inTauri && (
             <ContextMenu.Item className={MENU_ITEM} onSelect={() => void api.revealFile(abs).catch(() => {})}>
-              {t(isWindows ? "pane.revealWindows" : "pane.revealMac")}
+              {t(REVEAL_LABEL)}
             </ContextMenu.Item>
           )}
           <ContextMenu.Item className={MENU_ITEM} onSelect={() => void navigator.clipboard.writeText(abs)}>

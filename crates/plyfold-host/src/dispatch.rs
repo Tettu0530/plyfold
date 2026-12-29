@@ -235,6 +235,7 @@ commands! {
     async sessions::restore_session(id);
     async sessions::empty_trash(remove_worktree);
     async sessions::delete_session(id, remove_worktree);
+    async sessions::uncommitted_files(ids);
     async sessions::unmerged_commits(ids);
     async sessions::worktree_sizes(ids);
     async sessions::prompt(id, text, attachments, sender);

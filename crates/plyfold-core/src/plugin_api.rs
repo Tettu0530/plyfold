@@ -310,13 +310,17 @@ impl Engine {
         let Ok((p, dir)) = self.provider_in(provider) else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
         let Some(spec) = p.usage else { return quota::QuotaReport::only(quota::QuotaStatus::Unsupported) };
         let Some(key) = self.profile_key_off_thread(profile).await else { return quota::QuotaReport::only(quota::QuotaStatus::SignedOut) };
-        let Ok(v) = plugins::fetch_json(&spec.url, &key).await else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
+        let failed = |e: String| quota::QuotaReport { error: Some(e.chars().take(300).collect()), ..quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };
+        let v = match plugins::fetch_json(&spec.url, &key).await {
+            Ok(v) => v,
+            Err(e) => return failed(e.to_string()),
+        };
         match &spec.transform {
             Some(t) => match plugins::run_transform(&dir, t, v).await.and_then(|out| plugins::usage_from_transform(&out)) {
                 Ok(report) => report,
                 Err(e) => {
                     tracing::warn!("provider {provider}: {e}");
-                    quota::QuotaReport::only(quota::QuotaStatus::Unavailable)
+                    failed(e)
                 }
             },
             None => plugins::read_usage(&spec, &v),

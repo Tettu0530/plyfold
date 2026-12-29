@@ -173,7 +173,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 let mut msg = plyfold_i18n::tr!(
                     "エージェントのプロセスが終了しました",
                     "The agent process exited",
-                    "代理进程已退出",
+                    "智能体进程已退出",
                     "El proceso del agente finalizó",
                     "O processo do agente foi encerrado",
                     "Le processus de l'agent s'est terminé",
@@ -238,7 +238,7 @@ pub(crate) async fn watchdog(inner: Arc<Inner>, id: String, live: Arc<Live>) {
             plyfold_i18n::tr!(
                 "{} 秒間、エージェントから何も届いていません",
                 "Nothing has arrived from the agent for {} seconds",
-                "已有 {} 秒没有收到代理的任何消息",
+                "已有 {} 秒没有收到智能体的任何消息",
                 "No ha llegado nada del agente durante {} segundos",
                 "Nada chegou do agente há {} segundos",
                 "Rien n'est arrivé de l'agent depuis {} secondes",

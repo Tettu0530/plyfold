@@ -61,7 +61,7 @@ Choose Parallel compare on the new session screen and pick 2 to 4 profiles. Each
 
 - Three kinds of authentication per profile: the CLI's own sign-in, the official API with a key, or a custom provider (base URL plus key)
 - A connection test that compares the configured model with the one the agent reports
-- Subscription usage limits in the header, key fallback when a key hits a limit, and resuming a prompt when the limit lifts
+- Subscription usage limits in the status bar, key fallback when a key hits a limit, and resuming a prompt when the limit lifts
 - MCP servers shared by every profile or set per profile, with tokens and headers kept in the OS credential store
 
 See [docs/agents.md](docs/agents.md) for the details.

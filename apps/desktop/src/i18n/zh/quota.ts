@@ -4,7 +4,7 @@ export const quota = {
   refresh: "重新获取",
   updatedAt: "最后更新：{time}",
   usedShort: "已用",
-  manage: "管理配置",
+  manage: "管理配置文件",
   noData: "无法获取",
   untilReset: "距重置",
   usageBased: "按量计费",
@@ -19,5 +19,6 @@ export const quota = {
   timeElapsed: "时间已过 {percent}%",
   signed_out: "未登录",
   unsupported: "此配置文件无法显示使用额度。",
+  pluginFailed: "插件无法获取用量上限：{error}",
   unavailable: "无法获取使用额度。请检查 CLI 是否已安装并登录。",
 } satisfies Record<string, string>;

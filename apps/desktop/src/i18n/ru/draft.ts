@@ -14,7 +14,7 @@ export const draft: Record<keyof typeof source, string> = {
   title: "Новый сеанс",
   profiles: "Профили",
   last30Days: "Последние 30 дней",
-  noProfiles: "Ещё нет профилей. добавьте один из профилей в боковой линии.",
+  noProfiles: "Профилей пока нет. Добавьте профиль в разделе «Профили» у левого края.",
   searchProfiles: "Поиск профилей",
   noMatches: "Нет соответствующих профилей.",
   starting: "Запуск агента",

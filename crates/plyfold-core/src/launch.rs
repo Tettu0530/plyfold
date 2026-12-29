@@ -122,11 +122,7 @@ impl Engine {
                 resolved.spawn.env_set.push(("PORT".into(), port.to_string()));
                 resolved.spawn.env_set.push(("PLYFOLD_PORT".into(), port.to_string()));
             }
-            let mut msg = format!("起動: {} {}", resolved.spawn.command, resolved.spawn.args.join(" "));
-            if !resolved.env_summary.is_empty() {
-                msg += &format!("（{}）", resolved.env_summary.join(", "));
-            }
-            inner.notice(id, msg);
+            inner.notice(id, launch_notice(&resolved.spawn.command, &resolved.spawn.args, &resolved.env_summary));
 
             // Hold a weak reference to avoid an Inner → Live → connection → sink → Inner cycle.
             // `profile` is fixed for the lifetime of this Live connection (switching profiles relaunches).
@@ -318,7 +314,7 @@ impl Engine {
                                             )
                                         } else {
                                             plyfold_i18n::tr!(
-                                                "この CLI にあった会話を、このフォルダのまま開きました",
+                                                "この CLI にあった会話を、このフォルダーのまま開きました",
                                                 "Opened a conversation this CLI already had, in this folder",
                                                 "已在此文件夹中打开此 CLI 已有的对话",
                                                 "Se abrió una conversación que este CLI ya tenía, en esta carpeta",
@@ -343,7 +339,7 @@ impl Engine {
                                 fallback = Some(plyfold_i18n::tr!(
                                     "エージェントの側にこの会話の記録が見つからないため、新しいセッションを作りました（文脈は引き継がれません。Plyfold の記録は残っています）",
                                     "The agent has no record of this conversation, so a new session was created (context is not carried over; Plyfold keeps its own record)",
-                                    "代理端找不到此对话的记录，因此新建了会话（上下文不会延续。Plyfold 的记录仍会保留）",
+                                    "智能体端找不到此对话的记录，因此新建了会话（上下文不会延续。Plyfold 的记录仍会保留）",
                                     "El agente no tiene registro de esta conversación, por lo que se creó una nueva sesión (el contexto no se conserva; Plyfold mantiene su propio registro)",
                                     "O agente não tem registro desta conversa, portanto foi criada uma nova sessão (o contexto não é mantido; o Plyfold mantém seu próprio registro)",
                                     "L'agent n'a aucune trace de cette conversation, une nouvelle session a donc été créée (le contexte n'est pas conservé ; Plyfold conserve son propre historique)", "에이전트는 이 대화에 대한 기록이 없으므로, 새로운 세션이 생성되었습니다. (컨텐츠는 이어지지 않으며, Plyfold은 자체 기록을 유지합니다.)", "Агент не имеет записей этого разговора, поэтому была создана новая сессия (контекст не передается; Plyfold сохраняет свои записи)."
@@ -357,7 +353,7 @@ impl Engine {
                         fallback = Some(plyfold_i18n::tr!(
                             "このエージェントは開き直しに対応していないため、新しいセッションを作りました（文脈は引き継がれません）",
                             "This agent cannot reopen sessions, so a new session was created (context is not carried over)",
-                            "此代理不支持重新打开会话，因此新建了会话（上下文不会延续）",
+                            "此智能体不支持重新打开会话，因此新建了会话（上下文不会延续）",
                             "Este agente no puede reabrir sesiones, por lo que se creó una nueva sesión (el contexto no se conserva)",
                             "Este agente não pode reabrir sessões, portanto foi criada uma nova sessão (o contexto não é mantido)",
                             "Cet agent ne peut pas rouvrir de sessions, une nouvelle session a donc été créée (le contexte n'est pas conservé)", "이 에이전트는 세션을 다시 열 수 없으므로, 새로운 세션이 생성되었습니다 (컨텐츠는 이어지지 않습니다).", "Этот агент не может снова открывать сессии, поэтому была создана новая сессия (контекст не передается в следующую сессию)."
@@ -425,7 +421,7 @@ impl Engine {
                     plyfold_i18n::tr!(
                         "エージェントを起動できません: {e}",
                         "Cannot start the agent: {e}",
-                        "无法启动代理：{e}",
+                        "无法启动智能体：{e}",
                         "No se puede iniciar el agente: {e}",
                         "Não é possível iniciar o agente: {e}",
                         "Impossible de démarrer l'agent : {e}",
@@ -438,6 +434,34 @@ impl Engine {
             }
         }
     }
+}
+
+/// What a session shows when its agent starts: the command line and the variables set for it (secrets masked)
+fn launch_notice(command: &str, args: &[String], env: &[String]) -> String {
+    let line = std::iter::once(command).chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
+    if env.is_empty() {
+        return plyfold_i18n::tr!(
+            "起動: {line}",
+            "Started: {line}",
+            "已启动：{line}",
+            "Iniciado: {line}",
+            "Iniciado: {line}",
+            "Démarré : {line}",
+            "시작: {line}",
+            "Запущено: {line}"
+        );
+    }
+    let env = env.join(", ");
+    plyfold_i18n::tr!(
+        "起動: {line}（{env}）",
+        "Started: {line} ({env})",
+        "已启动：{line}（{env}）",
+        "Iniciado: {line} ({env})",
+        "Iniciado: {line} ({env})",
+        "Démarré : {line} ({env})",
+        "시작: {line} ({env})",
+        "Запущено: {line} ({env})"
+    )
 }
 
 /// Ports handed to sessions, clear of the usual defaults (3000, 5173, 8000, 8080)
@@ -479,5 +503,17 @@ pub(crate) fn release_mailbox(inner: &Inner, id: &str, live: &Live) {
     let Some(token) = live.mailbox_token.lock().unwrap().take() else { return };
     if let Some(mailbox) = inner.mailbox.read().unwrap().as_ref() {
         mailbox.forget(id, Some(&token));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_launch_notice_shows_the_command_and_its_variables() {
+        let args = ["-y".to_string(), "agent".to_string()];
+        assert_eq!(launch_notice("npx", &args, &[]), "起動: npx -y agent");
+        assert_eq!(launch_notice("agent", &[], &["A=1".into(), "B=2".into()]), "起動: agent（A=1, B=2）");
     }
 }

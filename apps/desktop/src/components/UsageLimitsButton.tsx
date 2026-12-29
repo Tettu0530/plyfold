@@ -243,13 +243,19 @@ function UsageList({ profiles, reports }: { profiles: QuotaProfile[]; reports: R
       {others.length > 0 && (
         <ul className={cn("m-0 flex list-none flex-col gap-1.5 p-0", limited.length > 0 && "mt-3 border-t pt-2.5")}>
           {others.map((p) => {
-            const { status, plan } = reports[p.name];
+            const { status, plan, error } = reports[p.name];
             return (
-              <li key={p.name} className="flex items-center gap-2">
+              <li key={p.name} className="flex flex-wrap items-center gap-x-2">
                 <ProfileName profile={p} plan={plan} />
                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                   {t(isUsageBased(plan) ? "quota.usageBased" : status === "signed_out" ? "quota.signed_out" : "quota.noData")}
                 </span>
+                {/* Two lines are enough to tell why: the rest is in the title */}
+                {error && (
+                  <span className="line-clamp-2 basis-full pl-5.5 text-xs wrap-anywhere text-muted-foreground" title={error}>
+                    {error}
+                  </span>
+                )}
               </li>
             );
           })}

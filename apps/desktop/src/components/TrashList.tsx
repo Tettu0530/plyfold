@@ -8,6 +8,7 @@ import type { KeptBranch, SessionRecord } from "@/lib/types";
 import { useStore } from "@/state/store";
 import { useLinks } from "@/state/store/links";
 import { ProviderLogo } from "./icons";
+import { UncommittedNote, useUncommitted } from "./UncommittedNote";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { useUnmerged } from "./useUnmerged";
 
@@ -39,13 +40,17 @@ export function TrashList({ items, onKept }: { items: SessionRecord[]; onKept: (
   };
   const anyWorktree = !!items.find((r) => r.id === confirm)?.worktree_path;
   const unmerged = useUnmerged(anyWorktree && confirm ? [confirm] : [])[0];
+  const atRisk = anyWorktree && confirm ? [confirm] : [];
+  const { uncommitted, ready } = useUncommitted(atRisk);
   const choices = confirm && (
     <div className="flex flex-col gap-0.5 nested-surface-1 border">
+      <UncommittedNote ids={atRisk} uncommitted={uncommitted} className="px-2 py-1 text-xs leading-relaxed" />
       {anyWorktree && (
         <button
           type="button"
+          disabled={!ready}
           onClick={() => run(removeSession(confirm, true))}
-          className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-error hover:bg-error/10"
+          className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-error hover:bg-error/10 disabled:opacity-50"
         >
           <Trash2 className="size-3.5" aria-hidden />
           {t("sessionMenu.deleteWithWorktree")}
@@ -120,6 +125,7 @@ function EmptyTrashButton({ items, onKept }: { items: SessionRecord[]; onKept: (
   const cancel = useRef<HTMLButtonElement>(null);
   const hasWorktrees = withWorktrees.length > 0;
   const unmerged = useUnmerged(open ? withWorktrees : []);
+  const { uncommitted, ready } = useUncommitted(open ? withWorktrees : []);
 
   const changeOpen = (next: boolean) => {
     setOpen(next);
@@ -166,11 +172,12 @@ function EmptyTrashButton({ items, onKept }: { items: SessionRecord[]; onKept: (
           {t("sidebar.emptyTrashConfirm", { count })}
           {unmerged.length > 0 && <> {t("sidebar.unmergedKeptMany", { count: unmerged.length })}</>}
         </p>
+        <UncommittedNote ids={withWorktrees} uncommitted={uncommitted} className="px-2 pb-1.5" />
         {(hasWorktrees ? [false, true] : [false]).map((removeWorktrees) => (
           <button
             key={String(removeWorktrees)}
             type="button"
-            disabled={busy}
+            disabled={busy || (removeWorktrees && !ready)}
             onClick={() => void empty(removeWorktrees)}
             className="flex min-h-7 items-center gap-2 rounded-md px-2 py-1 text-left text-error hover:bg-error/10 disabled:opacity-50"
           >

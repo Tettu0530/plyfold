@@ -64,7 +64,7 @@ pub use diff::{
     diff, diff_stats, diff_with, working_diff, working_diff_stats, working_diff_with,
 };
 use manage::branch_exists;
-pub use manage::{KeptBranch, Worktrees, disk_size, unmerged_commits};
+pub use manage::{KeptBranch, Worktrees, disk_size, uncommitted_files, unmerged_commits};
 pub use ops::WtStatus;
 pub use pinned::git_in;
 

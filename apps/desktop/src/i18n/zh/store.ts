@@ -20,7 +20,7 @@ export const store: Record<keyof typeof source, string> = {
   startModelFailed: "无法切换至 {model}。请确认模型后再发送队列中的提示。",
   modelSwitchFailed: "无法切换到 {model}：{error}",
   startModeFailed: "无法切换至 {mode}。请确认权限模式后再发送队列中的提示。",
-  compareStartFailed: "并排启动的会话中有一个无法启动：{error}",
+  compareStartFailed: "并行比较中有一个会话无法启动：{error}",
   rerunUnavailable: "此会话没有 worktree 或首条指令，无法重新运行",
   rerunFailed: "无法重新开始运行：{error}",
   rewindFailed: "无法回退：{error}",

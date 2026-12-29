@@ -1,11 +1,12 @@
 // The task queue: prompts that start as sessions while fewer than max_parallel are busy
 
+import { fromWire } from "@/lib/attachments";
 import type { QueuedTask } from "@/lib/types";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { storeApi } from "./access";
 import { BUSY, newView } from "./sessions";
-import { applyStartingChoices } from "./starting";
+import { applyStartingChoices, draftModelChoice, sendStartingPrompt } from "./starting";
 import type { GetState, SetState, State } from "./types";
 
 /** One pump at a time; tasks being started count as busy until their session reports a state */
@@ -26,13 +27,20 @@ async function runTask(queued: QueuedTask) {
       repo: task.repo,
       title: task.title || t("store.newSessionTitle"),
       worktree: task.worktree,
-      branch: { hint: task.prompt },
+      branch: { base: task.base, hint: task.prompt },
     });
     storeApi.setState((s) => ({
       sessions: { ...s.sessions, [rec.id]: s.sessions[rec.id] ? { ...s.sessions[rec.id], record: rec } : { ...newView(rec), historyLoaded: true } },
     }));
-    await applyStartingChoices(rec);
-    const error = await storeApi.getState().sendPrompt(rec.id, task.prompt);
+    const { settings, infoCache } = storeApi.getState();
+    const choiceError = await applyStartingChoices(rec, task.choices, settings.default_mode, infoCache[task.profile]);
+    const attachments = (task.attachments ?? []).map(fromWire);
+    if (choiceError) {
+      // As from the start screen: the prompt waits in the session, which says what could not be set
+      await sendStartingPrompt(rec.id, task.prompt, attachments, choiceError);
+      return;
+    }
+    const error = await storeApi.getState().sendPrompt(rec.id, task.prompt, attachments);
     if (error) throw Error(error);
   } catch (e) {
     // Back at the head of the queue with the reason, waiting to be started again by hand
@@ -48,9 +56,9 @@ export const taskActions = (set: SetState, get: GetState) =>
   ({
     tasks: [],
 
-    queueTask: async (draftId, prompt) => {
+    queueTask: async (draftId, prompt, attachments = []) => {
       const d = get().drafts[draftId];
-      if (!d?.profile || d.chat || !prompt.trim()) return;
+      if (!d?.profile || d.chat || !prompt.trim()) return false;
       const task: QueuedTask = {
         id: crypto.randomUUID(),
         profile: d.profile,
@@ -59,11 +67,21 @@ export const taskActions = (set: SetState, get: GetState) =>
         prompt,
         title: prompt.trim().split("\n")[0].slice(0, 40),
         created_at: Date.now(),
+        base: d.worktree ? d.base : null,
+        choices: draftModelChoice(get().infoCache[d.profile], d.choices),
+        attachments: attachments.map((a) => a.wire),
       };
       const tasks = [...get().tasks, task];
-      await api.saveTasks(tasks);
+      try {
+        await api.saveTasks(tasks);
+      } catch (e) {
+        get().updateDraft(draftId, { error: String(e) });
+        return false;
+      }
       set({ tasks });
+      get().updateDraft(draftId, { error: null });
       void get().pumpTasks();
+      return true;
     },
 
     cancelTask: async (id) => {

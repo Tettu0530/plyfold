@@ -7,25 +7,26 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
+import { GH_INSTALL } from "@/lib/platform";
 import type { GhStatus, PullRequest, SessionRecord } from "@/lib/types";
-import { notePullRequest, requestGitStatus, useGitStatus } from "@/state/gitStatus";
+import { knownPr, notePullRequest, requestGitStatus, retryPullRequest, useGitStatus } from "@/state/gitStatus";
+import { usePluginsVersion } from "@/state/plugins";
 import { useStore } from "@/state/store";
 import { Spinner } from "../icons";
 import { CompareAction as Action } from "./CompareAction";
 import { PrRow } from "./GitMenu";
 
 /**
- * The candidate's PR, as the sidebar's Git state last saw it or as just created. Undefined while none is known.
- * Asks for the state to be read while the comparison is on screen
+ * The candidate's PR, as the sidebar's Git state last saw it or as just created: null for none, undefined while that is
+ * not known. Asks for the state to be read while the comparison is on screen
  */
-export function useCandidatePr(r: SessionRecord, active: boolean, created: PullRequest | null): PullRequest | undefined {
+export function useCandidatePr(r: SessionRecord, active: boolean, created: PullRequest | null) {
   const version = useStore((s) => s.diffVersion);
   const entry = useGitStatus((s) => s[r.id]);
   useEffect(() => {
     if (active && r.worktree_path) requestGitStatus(r.id, version);
   }, [active, r.id, r.worktree_path, version]);
-  if (created) return created;
-  return entry?.pr && entry.prBranch === r.branch ? entry.pr : undefined;
+  return { ...(created ? { pr: created } : knownPr(entry, r.branch)), retry: () => retryPullRequest(r.id, version) };
 }
 
 /** The PR's state, as the Git pane shows it; or only its link when the lookup after creating it found nothing yet */
@@ -47,7 +48,7 @@ export function CandidatePrState({ pr, url, title }: { pr?: PullRequest; url: st
 
 /** The command that fixes what keeps gh from opening a PR, shown for the user to run */
 function nextStep(status: GhStatus): string | null {
-  if (status.state === "missing") return "brew install gh && gh auth login";
+  if (status.state === "missing") return GH_INSTALL;
   if (status.state === "signed_out") return `gh auth login --hostname ${status.host}`;
   if (status.state === "no_remote") return "git remote add origin <url>";
   return null;
@@ -57,6 +58,24 @@ function nextStep(status: GhStatus): string | null {
  * Check that gh can open a PR, then the drafted title and body to edit, then push and create. Uncommitted changes
  * are committed first (as merging does)
  */
+/** The plugins that may set the title and body of this repository's pull requests: what they give wins over the form */
+function usePrPlugins(repo: string | null): string[] {
+  const version = usePluginsVersion((s) => s.n);
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.listPlugins(repo ? [repo] : []).then(
+      (all) =>
+        live && setNames(all.filter((p) => p.hooks_enabled && p.state.kind === "loaded" && p.hooks.some((h) => h.on === "pr_create")).map((p) => p.name)),
+      () => live && setNames([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [repo, version]);
+  return names;
+}
+
 export function CandidatePrForm({
   r,
   base,
@@ -80,6 +99,7 @@ export function CandidatePrForm({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const deciding = usePrPlugins(r.repo_path);
 
   useEffect(() => {
     let alive = true;
@@ -187,6 +207,7 @@ export function CandidatePrForm({
               }}
             />
           </label>
+          {deciding.length > 0 && <p className="m-0 text-xs text-muted-foreground">{t("compare.prPluginDecides", { names: deciding.join(", ") })}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <span className="grow text-xs text-muted-foreground">
               {base ? t("compare.prConfirm", { branch: r.branch ?? "", base }) : t("compare.prConfirmNoBase", { branch: r.branch ?? "" })}

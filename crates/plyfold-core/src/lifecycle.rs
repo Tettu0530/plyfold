@@ -56,7 +56,7 @@ pub(crate) fn restart_refusal(block: &SuspendBlock) -> String {
         SuspendBlock::Turn => plyfold_i18n::tr!(
             "ターンの実行中はエージェントを再起動できません。終わるのを待つか、停止してから再起動してください",
             "Cannot restart the agent while a turn is running. Wait for it to end, or stop it first",
-            "轮次进行中无法重启代理。请等待其结束，或先停止",
+            "轮次进行中无法重启智能体。请等待其结束，或先停止",
             "No se puede reiniciar el agente mientras un turno está en curso. Espera a que termine o detenlo primero",
             "Não é possível reiniciar o agente enquanto um turno está em andamento. Aguarde terminar ou pare-o primeiro",
             "Impossible de redémarrer l'agent pendant un tour. Attendez qu'il se termine ou arrêtez-le d'abord",
@@ -66,7 +66,7 @@ pub(crate) fn restart_refusal(block: &SuspendBlock) -> String {
         SuspendBlock::Request => plyfold_i18n::tr!(
             "許可や質問への回答待ちがあるため再起動できません。先に回答してください",
             "Cannot restart the agent while a permission request or question is waiting. Answer it first",
-            "有待答复的权限请求或问题，无法重启代理。请先答复",
+            "有待答复的权限请求或问题，无法重启智能体。请先答复",
             "No se puede reiniciar el agente mientras hay una solicitud de permiso o una pregunta pendiente. Respóndela primero",
             "Não é possível reiniciar o agente enquanto há uma solicitação de permissão ou pergunta pendente. Responda primeiro",
             "Impossible de redémarrer l'agent tant qu'une demande d'autorisation ou une question attend. Répondez d'abord",
@@ -76,7 +76,7 @@ pub(crate) fn restart_refusal(block: &SuspendBlock) -> String {
         SuspendBlock::Background => plyfold_i18n::tr!(
             "サブエージェントやバックグラウンドの処理がまだ動いているため再起動できません。終わってから再起動してください",
             "Cannot restart the agent while subagents or background work are still running. Restart it once they finish",
-            "子代理或后台任务仍在运行，无法重启代理。请在其完成后再重启",
+            "子智能体或后台任务仍在运行，无法重启智能体。请在其完成后再重启",
             "No se puede reiniciar el agente mientras subagentes o tareas en segundo plano siguen en marcha. Reinícialo cuando terminen",
             "Não é possível reiniciar o agente enquanto subagentes ou tarefas em segundo plano ainda estão em execução. Reinicie quando terminarem",
             "Impossible de redémarrer l'agent tant que des sous-agents ou des tâches en arrière-plan tournent. Redémarrez-le quand ils auront fini",
@@ -86,7 +86,7 @@ pub(crate) fn restart_refusal(block: &SuspendBlock) -> String {
         SuspendBlock::CannotReload => plyfold_i18n::tr!(
             "このエージェントは会話を開き直せない (session/load がない) ので、会話を保ったまま再起動できません",
             "This agent cannot reopen a conversation (no session/load), so it cannot be restarted with the conversation kept",
-            "此代理无法重新打开对话（不支持 session/load），因此无法在保留对话的情况下重启",
+            "此智能体无法重新打开对话（不支持 session/load），因此无法在保留对话的情况下重启",
             "Este agente no puede reabrir una conversación (sin session/load), así que no se puede reiniciar conservando la conversación",
             "Este agente não consegue reabrir uma conversa (sem session/load), então não pode ser reiniciado mantendo a conversa",
             "Cet agent ne peut pas rouvrir une conversation (pas de session/load), donc il ne peut pas redémarrer en gardant la conversation",
@@ -122,7 +122,7 @@ impl std::fmt::Display for SuspendBlock {
             SuspendBlock::Background => plyfold_i18n::tr!(
                 "サブエージェントやバックグラウンドの処理がまだ動いているため休止できません。終わってから休止してください",
                 "Cannot suspend while subagents or background work are still running. Suspend it once they finish",
-                "子代理或后台任务仍在运行，无法休眠。请在其完成后再休眠",
+                "子智能体或后台任务仍在运行，无法休眠。请在其完成后再休眠",
                 "No se puede suspender mientras subagentes o tareas en segundo plano siguen en marcha. Suspéndela cuando terminen",
                 "Não é possível suspender enquanto subagentes ou tarefas em segundo plano ainda estão em execução. Suspenda quando terminarem",
                 "Impossible de suspendre tant que des sous-agents ou des tâches en arrière-plan tournent. Suspendez-la quand ils auront fini",
@@ -132,7 +132,7 @@ impl std::fmt::Display for SuspendBlock {
             SuspendBlock::CannotReload => plyfold_i18n::tr!(
                 "このエージェントは会話を開き直せない (session/load がない) ので、休止できません",
                 "This agent cannot reopen a conversation (no session/load), so it cannot be suspended",
-                "此代理无法重新打开对话（不支持 session/load），因此无法休眠",
+                "此智能体无法重新打开对话（不支持 session/load），因此无法休眠",
                 "Este agente no puede reabrir una conversación (sin session/load), así que no se puede suspender",
                 "Este agente não consegue reabrir uma conversa (sem session/load), então não pode ser suspenso",
                 "Cet agent ne peut pas rouvrir une conversation (pas de session/load), donc il ne peut pas être suspendu",
@@ -406,6 +406,20 @@ impl Engine {
             let rec = self.inner.store.get_session(id)?;
             if let Some(branch) = worktree_of(&rec).filter(|wt| self.check_repo(&wt.repo).is_ok()).and_then(|wt| plyfold_worktree::unmerged_commits(&wt)) {
                 out.push(UnmergedBranch { id: id.clone(), branch });
+            }
+        }
+        Ok(out)
+    }
+
+    /// For each session, the files in its worktree with changes that are not committed: deleting the worktree loses them.
+    /// None where git could not tell. Sessions without a worktree are left out
+    pub fn uncommitted_files(&self, ids: &[String]) -> Result<Vec<(String, Option<usize>)>, CoreError> {
+        let mut out = Vec::new();
+        for id in ids {
+            let rec = self.inner.store.get_session(id)?;
+            if let Some(wt) = worktree_of(&rec) {
+                let files = self.check_repo(&wt.repo).ok().and_then(|()| plyfold_worktree::uncommitted_files(&wt).ok());
+                out.push((id.clone(), files));
             }
         }
         Ok(out)

@@ -35,6 +35,9 @@ export const sidebar: Record<keyof typeof source, string> = {
   cancelTask: "Удалить “{title}” из очереди",
   taskFailed: "Не удалось запустить: {error}",
   pinned: "Закреплённые",
+  uncommittedLost: "Файлов с незакоммиченными изменениями: {count}. Они будут потеряны вместе с worktree.",
+  uncommittedLostMany: "Worktree с незакоммиченными изменениями: {count}. Эти изменения будут потеряны.",
+  uncommittedUnknown: "Не всё удалось проверить на незакоммиченные изменения.",
   unmergedKept:
     "В {against} нет {count, plural, one {# коммита} few {# коммитов} many {# коммитов} other {# коммита}} из {branch}, поэтому ветка будет сохранена",
   unmergedKeptMany:

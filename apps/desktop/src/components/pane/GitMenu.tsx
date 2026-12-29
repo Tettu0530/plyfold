@@ -1,3 +1,5 @@
+import { RefreshCw } from "lucide-react";
+import { useT } from "@/i18n";
 import { useVisible } from "@/lib/visibility";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -59,5 +61,19 @@ export function PrRow({ pr, title }: { pr: PullRequest; title: string }) {
     >
       <PrLines pr={pr} />
     </button>
+  );
+}
+
+/** The PR could not be looked up: why, what to do about it, and a way to ask again */
+export function PrFailed({ error, onRetry }: { error: string; onRetry: () => void }) {
+  const t = useT();
+  return (
+    <div role="status" className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <span className="min-w-0 whitespace-pre-wrap wrap-anywhere select-text">{error}</span>
+      <button type="button" onClick={onRetry} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-input px-2 hover:bg-accent">
+        <RefreshCw className="size-3.5" aria-hidden />
+        {t("compare.prCheckAgain")}
+      </button>
+    </div>
   );
 }

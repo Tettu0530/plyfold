@@ -110,7 +110,6 @@ export const pane: Record<keyof typeof source, string> = {
   gitBranchNeutral: "결과 없음",
   gitBranchError: "읽을 수 없음",
   gitNoPr: "아직 PR이 없습니다",
-  gitPrFailed: "PR을 가져오지 못했습니다",
   gitOpenPr: "PR 열기",
   gitActions: "Git 작업",
   gitCreatePr: "PR 만들기",

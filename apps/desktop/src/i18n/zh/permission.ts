@@ -2,7 +2,7 @@
 import type { permission as source } from "../ja/permission";
 
 export const permission: Record<keyof typeof source, string> = {
-  question: "代理发来的问题",
+  question: "智能体发来的问题",
   questionSend: "发送回答",
   questionSkip: "跳过",
   questionYes: "是",

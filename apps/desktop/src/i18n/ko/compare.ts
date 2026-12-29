@@ -157,6 +157,7 @@ export const compare: Record<keyof typeof source, string> = {
   prCheckAgain: "다시 확인",
   prTitle: "제목",
   prBody: "설명",
+  prPluginDecides: "플러그인({names})이 제목이나 본문을 지정하면 그 내용을 사용합니다.",
   prConfirm: "커밋하지 않은 변경 사항을 커밋하고, {branch}을(를) push한 뒤 {base}(으)로 향하는 PR을 엽니다.",
   prConfirmNoBase: "커밋하지 않은 변경 사항을 커밋하고, {branch}을(를) push한 뒤 PR을 엽니다.",
   prBusy: "실행이 끝나면 PR을 만들 수 있습니다",

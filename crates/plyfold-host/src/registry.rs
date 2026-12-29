@@ -540,7 +540,7 @@ pub fn remove(state_dir: &Path, config_path: &Path, agents: &BTreeMap<String, Ag
         return Err(plyfold_i18n::tr!(
             "{id} は組み込みのエージェントなので削除できません。起動方法は「既定に戻す」で元に戻せます",
             "{id} is built in, so it cannot be removed; Reset puts its launch back as it was",
-            "{id} 是内置代理，无法删除；可用“恢复默认”还原启动方式",
+            "{id} 是内置智能体，无法删除；可用“恢复默认”还原启动方式",
             "{id} está integrado, así que no se puede quitar; Restablecer devuelve su inicio a como estaba",
             "{id} é integrado, então não pode ser removido; Redefinir devolve a inicialização ao que era",
             "{id} est intégré et ne peut pas être supprimé ; Réinitialiser rétablit son lancement",
@@ -552,7 +552,7 @@ pub fn remove(state_dir: &Path, config_path: &Path, agents: &BTreeMap<String, Ag
         return Err(plyfold_i18n::tr!(
             "プロファイル {} がこのエージェントを使っています。先にプロファイルを削除してください",
             "The profile {} uses this agent; delete it first",
-            "配置文件 {} 正在使用此代理，请先删除它",
+            "配置文件 {} 正在使用此智能体，请先删除它",
             "El perfil {} usa este agente; elimínalo primero",
             "O perfil {} usa este agente; exclua-o primeiro",
             "Le profil {} utilise cet agent ; supprimez-le d'abord",
@@ -690,7 +690,7 @@ pub fn reset(state_dir: &Path, config_path: &Path, id: &str) -> Result<(), Strin
         return Err(plyfold_i18n::tr!(
             "{id} は組み込みのエージェントではありません",
             "{id} is not a built-in agent",
-            "{id} 不是内置代理",
+            "{id} 不是内置智能体",
             "{id} no es un agente integrado",
             "{id} não é um agente integrado",
             "{id} n'est pas un agent intégré",

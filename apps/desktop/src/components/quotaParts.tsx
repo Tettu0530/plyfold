@@ -92,7 +92,9 @@ export function QuotaWindows({ report }: { report: QuotaReport | null }) {
           })}
         </ul>
       ) : (
-        <p className="m-0 text-xs text-muted-foreground">{report ? t(`quota.${report.status}`) : t("quota.loading")}</p>
+        <p className="m-0 text-xs wrap-anywhere text-muted-foreground">
+          {report?.error ? t("quota.pluginFailed", { error: report.error }) : report ? t(`quota.${report.status}`) : t("quota.loading")}
+        </p>
       )}
     </>
   );

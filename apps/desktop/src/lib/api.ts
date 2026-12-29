@@ -183,6 +183,7 @@ export const api = {
   closeSession: (id: string) => invoke<void>("close_session", { id }),
   deleteSession: (id: string, removeWorktree: boolean) => invoke<KeptBranch | null>("delete_session", { id, removeWorktree }),
   unmergedCommits: (ids: string[]) => invokeEach<UnmergedBranch>("unmerged_commits", ids),
+  uncommittedFiles: (ids: string[]) => invokeEach<[string, number | null]>("uncommitted_files", ids),
   worktreeSizes: (ids: string[]) => invokeEach<[string, number | null]>("worktree_sizes", ids),
   trashSession: (id: string) => invoke<SessionRecord>("trash_session", { id }),
   restoreSession: (id: string) => invoke<SessionRecord>("restore_session", { id }),

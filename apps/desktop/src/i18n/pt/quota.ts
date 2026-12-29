@@ -21,5 +21,6 @@ export const quota: Record<keyof typeof source, string> = {
   timeElapsed: "{percent}% do tempo já passou",
   signed_out: "Não conectado",
   unsupported: "Os limites de uso não estão disponíveis para este perfil.",
+  pluginFailed: "O plugin não conseguiu ler os limites de uso: {error}",
   unavailable: "Não foi possível ler os limites de uso. Verifique a instalação da CLI e o login.",
 };

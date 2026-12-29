@@ -300,6 +300,11 @@ pub(crate) async fn unmerged_commits(state: &Host, ids: Vec<String>) -> CmdResul
     blocking(state, move |engine| engine.unmerged_commits(&ids)).await
 }
 
+/// The files with uncommitted changes in each session's worktree, or None where git could not tell
+pub(crate) async fn uncommitted_files(state: &Host, ids: Vec<String>) -> CmdResult<Vec<(String, Option<usize>)>> {
+    blocking(state, move |engine| engine.uncommitted_files(&ids)).await
+}
+
 /// Entries walked before a worktree's size is given up as too costly to count
 const SIZE_WALK_LIMIT: usize = 20_000;
 

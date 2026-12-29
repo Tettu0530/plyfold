@@ -61,6 +61,13 @@ export function fromPath(path: string): Attached {
   return { key: `a${++seq}`, wire: { kind: "file", path }, preview: { kind: isImagePath(path) ? "image" : "file", name: baseName(path), path } };
 }
 
+/** An attachment kept without its preview (a queued task) */
+export function fromWire(wire: AttachmentWire): Attached {
+  if (wire.kind === "file") return fromPath(wire.path);
+  const preview: AttachmentPreview = { kind: "image", name: wire.name ?? "image", src: `data:${wire.mime};base64,${wire.data}` };
+  return { key: `a${++seq}`, wire, preview };
+}
+
 /** Rebuild previews from sent session/prompt blocks (when rebuilding a conversation from the log) */
 /** Previews of a prompt's attachments. With the log `event` the prompt came from, images are referred to, not copied */
 export function previewsOfPrompt(blocks: unknown[], event?: number, session?: string): AttachmentPreview[] {

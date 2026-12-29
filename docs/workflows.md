@@ -93,9 +93,21 @@ Where a session works:
 
 | `workspace` | Folder | Access |
 | --- | --- | --- |
-| `"worktree"` (default) | A git worktree of its own, from the current commit. With `from`, from another session of the same workflow as it is now, committed or not (once that session's turn has ended); its branch then includes that work | As allowed |
+| `"worktree"` (default) | A git worktree of its own, from the commit the asking session has checked out (see [below](#where-its-work-starts)). With `from`, from another session of the same workflow as it is now, committed or not (once that session's turn has ended); its branch then includes that work | As allowed |
 | `"shared"` | The asking session's folder (its worktree, or the repository) | Read only, so sessions working at once do not edit the same files |
 | `"none"` | An empty folder of its own, outside the repository | Read only |
+
+#### Where its work starts
+
+A session started by another one (`plyfold.agent`, `delegate`, an Ultra Workflow's orchestrator and its tasks) starts
+from the commit the asking session has checked out: in that session's worktree, or in the repository's folder when it
+works there. Commits made there are included, uncommitted changes are not, and nothing is fetched. Its work is merged into
+the same branch as the asking session's. An Ultra Workflow started from the start screen therefore begins at the start
+branch picked there.
+
+The repository's [setup](repository-setup.md) runs in the new worktree when that commit is the one the asking session
+started from, or part of the default start branch. After other commits it runs only for a session that may run commands,
+since the setup runs what the files say.
 
 ### Typed results
 

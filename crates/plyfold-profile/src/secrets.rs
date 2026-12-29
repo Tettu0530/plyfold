@@ -40,14 +40,14 @@ fn not_found(account: &str) -> ProfileError {
     err(
         account,
         plyfold_i18n::tr!(
-            "キーチェーンに登録されていません",
-            "Not found in the keychain",
-            "未在钥匙串中找到",
-            "No se encontró en el Keychain",
-            "Não encontrado no Keychain",
-            "Introuvable dans le Keychain",
-            "키체인에서 찾지 못함",
-            "Не найдено в ключевом списке"
+            "OS の資格情報ストアに登録されていません",
+            "Not found in the OS credential store",
+            "未在系统凭据存储中找到",
+            "No se encontró en el almacén de credenciales del sistema",
+            "Não encontrado no armazenamento de credenciais do sistema",
+            "Introuvable dans le gestionnaire d'identifiants du système",
+            "OS 자격 증명 저장소에서 찾지 못함",
+            "Не найдено в хранилище учётных данных ОС"
         ),
     )
 }
@@ -56,14 +56,14 @@ fn save_failed(account: &str) -> ProfileError {
     err(
         account,
         plyfold_i18n::tr!(
-            "登録に失敗しました",
-            "Could not save to the keychain",
-            "保存到钥匙串失败",
-            "No se pudo guardar en el Keychain",
-            "Não foi possível salvar no Keychain",
-            "Impossible d'enregistrer dans le Keychain",
-            "키체인에 저장할 수 없습니다",
-            "Не удалось сохранить в ключевой файл"
+            "OS の資格情報ストアに保存できませんでした",
+            "Could not save to the OS credential store",
+            "保存到系统凭据存储失败",
+            "No se pudo guardar en el almacén de credenciales del sistema",
+            "Não foi possível salvar no armazenamento de credenciais do sistema",
+            "Impossible d'enregistrer dans le gestionnaire d'identifiants du système",
+            "OS 자격 증명 저장소에 저장할 수 없습니다",
+            "Не удалось сохранить в хранилище учётных данных ОС"
         ),
     )
 }
@@ -73,13 +73,13 @@ fn delete_failed(account: &str) -> ProfileError {
         account,
         plyfold_i18n::tr!(
             "削除に失敗しました（登録されていない可能性があります）",
-            "Could not delete (it may not be in the keychain)",
-            "删除失败（可能不在钥匙串中）",
-            "No se pudo eliminar (puede que no esté en el Keychain)",
-            "Não foi possível excluir (pode não estar no Keychain)",
-            "Impossible de supprimer (il n'est peut-être pas dans le Keychain)",
-            "삭제할 수 없습니다. (아마도 키체인에 있지 않을 수도 있습니다.)",
-            "Невозможно удалить (возможно, файл не находится в блоке ключей)."
+            "Could not delete (it may not be in the OS credential store)",
+            "删除失败（可能不在系统凭据存储中）",
+            "No se pudo eliminar (puede que no esté en el almacén de credenciales del sistema)",
+            "Não foi possível excluir (pode não estar no armazenamento de credenciais do sistema)",
+            "Impossible de supprimer (il n'est peut-être pas dans le gestionnaire d'identifiants du système)",
+            "삭제할 수 없습니다(OS 자격 증명 저장소에 없을 수 있습니다)",
+            "Не удалось удалить (возможно, записи нет в хранилище учётных данных ОС)"
         ),
     )
 }

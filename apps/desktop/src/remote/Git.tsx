@@ -26,6 +26,7 @@ import { useT, type MessageKey } from "@/i18n";
 import { gitAllows, nextGitStep, NO_STEP, unpushed } from "@/lib/gitNextStep";
 import { fixChecksPrompt, resolvePrompt } from "@/lib/gitPrompts";
 import type { PullRequest } from "@/lib/types";
+import { stillKnown } from "@/state/gitStatus";
 import { useComputer, useSend } from "./computers";
 import type { RemoteSession } from "./feed";
 import { goBack } from "./nav";
@@ -43,7 +44,7 @@ export function useBranch(session: RemoteSession | null, sessionId: string, on: 
   /** Undefined: not read yet. Null: no repository */
   const [git, setGit] = useState<BranchState | null>();
   const [error, setError] = useState<string | null>(null);
-  const [found, setFound] = useState<{ branch: string; pr: PullRequest | null; failed: boolean } | null>(null);
+  const [found, setFound] = useState<{ branch: string; pr: PullRequest | null | undefined; error?: string } | null>(null);
   useEffect(() => {
     if (!on) return;
     let gone = false;
@@ -64,8 +65,8 @@ export function useBranch(session: RemoteSession | null, sessionId: string, on: 
     if (!on || !branch || !remote) return;
     let gone = false;
     readPullRequest(computer, sessionId)
-      .then((pr) => !gone && setFound({ branch, pr, failed: false }))
-      .catch(() => !gone && setFound({ branch, pr: null, failed: true }));
+      .then((pr) => !gone && setFound({ branch, pr }))
+      .catch((e: unknown) => !gone && setFound((before) => ({ branch, pr: stillKnown(before, branch), error: e instanceof Error ? e.message : String(e) })));
     return () => {
       gone = true;
     };
@@ -74,9 +75,9 @@ export function useBranch(session: RemoteSession | null, sessionId: string, on: 
   if (!on || (!git && !error)) return null;
   if (!git) return { error, git: null };
   const { info, worktree } = git;
-  const looked = !!branch && found?.branch === branch;
-  const pr = looked && !found.failed ? found.pr : undefined;
-  const prFailed = looked && found.failed;
+  const looked = branch && found?.branch === branch ? found : null;
+  const pr = looked?.pr;
+  const prError = looked?.error;
   const managed = worktree !== null;
   const onSessionBranch = !worktree || (worktree.on_session_branch && info.branch === git.branch);
   const busy = !!status && isRunning(status);
@@ -87,12 +88,12 @@ export function useBranch(session: RemoteSession | null, sessionId: string, on: 
     error,
     git,
     pr,
-    prFailed,
+    prError,
     managed,
     busy,
     elsewhere,
     can: { ...allowed, merge: allowed.merge && !elsewhere },
-    step: nextGitStep({ info, busy, managed, onSessionBranch, worktree, pr, prFailed }),
+    step: nextGitStep({ info, busy, managed, onSessionBranch, worktree, pr, prFailed: !!prError }),
   };
 }
 
@@ -139,7 +140,7 @@ export function BranchPanel({ branch }: { branch: Branch }) {
           <PrLines pr={branch.pr} />
         </a>
       )}
-      {branch.prFailed && <p className="text-muted-foreground">{t("pane.gitPrFailed")}</p>}
+      {branch.prError && <p className="leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground select-text">{branch.prError}</p>}
     </section>
   );
 }

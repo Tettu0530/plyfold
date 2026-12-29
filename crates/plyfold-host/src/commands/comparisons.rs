@@ -4,9 +4,9 @@ use plyfold_store::SessionRecord;
 
 use crate::{CmdResult, Host, blocking, err};
 
-/// Ask a reviewer which run of a comparison to take. `facts` pairs a session id with a line of its numbers
+/// Ask a reviewer which run of a comparison to take. `facts` pairs a session id with a line of its numbers, in the order
+/// the runs are numbered on screen
 pub(crate) async fn compare_verdict(state: &Host, group: String, profile: String, instruction: String, facts: Vec<(String, String)>) -> CmdResult<String> {
-    let facts: std::collections::HashMap<String, String> = facts.into_iter().collect();
     state.engine.compare_verdict(&group, &profile, &instruction, &facts).await.map_err(err)
 }
 

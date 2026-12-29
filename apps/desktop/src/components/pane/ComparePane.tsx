@@ -23,6 +23,7 @@ import { CompareAction as Action } from "./CompareAction";
 import { CompareSummary } from "./CompareSummary";
 import { CombineCandidates } from "./CombineCandidates";
 import { CompareReview } from "./CompareReview";
+import { PrFailed } from "./GitMenu";
 import { CandidatePrForm, CandidatePrState, useCandidatePr } from "./ComparePr";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -121,6 +122,7 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
   const members = useStore(useShallow(useHeldSelector((s: State) => memberIds.flatMap((id) => (s.sessions[id] ? [s.sessions[id]] : [])))));
   // The verdict on this comparison, if one was asked for: which run it names to take
   const verdictId = useStore((s) => s.verdicts[group]);
+  const numbered = useStore((s) => (verdictId ? s.verdictRuns[verdictId] : undefined));
   const verdictView = useStore(useHeldSelector((s: State) => (verdictId ? s.sessions[verdictId] : undefined)));
   const answer = useMemo(() => (verdictView?.transcript.items ?? []).flatMap((it) => (it.kind === "agent" ? [it.text] : [])).join("\n"), [verdictView]);
   // Not answered yet; a conversation that is not loaded (after a restart) is opened from the button instead
@@ -131,9 +133,10 @@ export function ComparePane({ index, id, active }: { index: number; id: string; 
         ? verdictChoice(
             answer,
             members.map((m) => m.record),
+            numbered,
           )
         : null,
-    [answer, members],
+    [answer, members, numbered],
   );
   const checks = useCompareChecks(group, members[0]?.record.repo_path ?? null, members, active);
   const mergeTarget = useMergeTarget(members[0]?.record.id, active);
@@ -363,7 +366,11 @@ function VerdictBar({
         return [m.record.id, `time ${sum.ms > 0 ? seconds(sum.ms) : "—"} · tokens ${tokenCounts} · cost ${cost}`];
       });
       const id = await api.compareVerdict(group, profile, first?.kind === "user" ? first.text : "", facts);
-      useStore.getState().setVerdict(group, id);
+      useStore.getState().setVerdict(
+        group,
+        id,
+        members.map((m) => m.record.id),
+      );
       await useStore.getState().openInPane(id);
     } catch (e) {
       setError(String(e));
@@ -481,7 +488,7 @@ function Row({
   const setConfirm = (on: boolean) => setPanel(on ? "merge" : null);
   // The PR made here: its link, and its state when the lookup found it
   const [created, setCreated] = useState<{ url: string; pr: PullRequest | null } | null>(null);
-  const pr = useCandidatePr(r, active, created?.pr ?? null);
+  const { pr, error: prError, retry: retryPr } = useCandidatePr(r, active, created?.pr ?? null);
   const [reason, setReason] = useState("");
   const { openInPane, openDiff } = useStore.getState();
   const isMerged = merged?.id === r.id;
@@ -492,12 +499,14 @@ function Row({
   const nothing = !diff || diff.files === 0;
   // Offered once this candidate is chosen (the merge step is open) or was made by combining, while it has no PR
   const canPr = !merged && !pr && !created && !!r.worktree_path;
+  // One it may have already is not made a second time
+  const prUnknown = pr === undefined;
   const prAction = (
     <Action
       icon={<GitPullRequest className="size-3.5" aria-hidden />}
       onClick={() => setPanel("pr")}
-      disabled={mergeBlocked || busy || nothing}
-      title={busy ? t("compare.prBusy") : nothing ? t("compare.mergeNothing") : undefined}
+      disabled={mergeBlocked || busy || nothing || prUnknown}
+      title={busy ? t("compare.prBusy") : nothing ? t("compare.mergeNothing") : prUnknown ? (prError ?? t("pane.gitWhyPrLoading")) : undefined}
     >
       {t("pane.gitCreatePr")}
     </Action>
@@ -564,7 +573,8 @@ function Row({
         </p>
       )}
       <CheckResults results={checks} current={checking} historical={!!outdatedChecks} />
-      {(pr || created) && <CandidatePrState pr={pr} url={created?.url ?? null} title={r.title} />}
+      {(pr || created) && <CandidatePrState pr={pr ?? undefined} url={created?.url ?? null} title={r.title} />}
+      {prError && (pr || (canPr && (panel || combined))) && <PrFailed error={prError} onRetry={retryPr} />}
       <div className="flex flex-wrap items-center gap-1">
         <Action icon={<ExternalLink className="size-3.5" aria-hidden />} onClick={() => void openInPane(r.id, undefined, `session:${r.id}`)}>
           {t("compare.open")}
@@ -578,7 +588,7 @@ function Row({
             r={r}
             base={mergeTarget}
             draft={() => prDraft(reason, checks, diff)}
-            blocked={mergeBlocked || busy}
+            blocked={mergeBlocked || busy || prUnknown}
             onCancel={() => setPanel(null)}
             onCreated={(url, found) => {
               setCreated({ url, pr: found });

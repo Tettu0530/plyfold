@@ -8,6 +8,7 @@ import { api, inTauri } from "@/lib/api";
 import { parsePatch, type PatchLine } from "@/lib/patch";
 import type { CandidateEvidence, SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { foundNothing } from "@/lib/verdict";
 import { useVirtualRange } from "@/lib/virtual";
 import { restoreTranscript, loadSession, useStore } from "@/state/store";
 import type { TranscriptItem } from "@/state/transcript";
@@ -17,7 +18,6 @@ import { runName } from "./ComparisonHistory";
 import { Markdown } from "./Markdown";
 
 const BUSY = new Set(["starting", "working", "awaiting_permission", "stalled"]);
-const NO_FINDINGS = /^(?:no findings|指摘なし|没有发现问题)[.!。！]?$/i;
 
 export const CompareReview = memo(function CompareReview({
   candidate,
@@ -192,7 +192,7 @@ function ReviewResult({
   const working = candidateView?.transcript.inTurn || BUSY.has(candidate.status);
   const state = revision && candidateView?.historyLoaded ? revisionStatus(candidateView.transcript.items, revision, working) : "compare.revisionWorking";
   const currentReview = !!candidateRevision && candidateRevision === reviewedRevision;
-  const canRevise = complete && currentReview && !NO_FINDINGS.test(answer) && (!revision || state === "compare.revisionFailed");
+  const canRevise = complete && currentReview && !foundNothing(answer) && (!revision || state === "compare.revisionFailed");
 
   const revise = async () => {
     if (blocked || sending || !canRevise || !candidate.worktree_path) return;

@@ -26,7 +26,7 @@ const KEEP_OUTPUT: usize = 32 * 1024;
 /// A hook's prompt to its session
 const MAX_PROMPT: usize = 32 * 1024;
 
-/// A PR title and body a `pr_create` hook may set
+/// A PR title (in characters, as GitHub counts them) and body (in bytes) a `pr_create` hook may set
 const MAX_PR_TITLE: usize = 256;
 const MAX_PR_BODY: usize = 60 * 1024;
 /// How long what the `branch_status` hooks said is reused before they are asked again
@@ -69,6 +69,12 @@ fn clipped(v: &Value, max: usize) -> Option<String> {
         end -= 1;
     }
     Some(s[..end].to_string())
+}
+
+/// As [`clipped`], counted in characters: for text people read, which has the same room in every language
+fn clipped_chars(v: &Value, max: usize) -> Option<String> {
+    let s = v.as_str()?.trim();
+    (!s.is_empty()).then(|| s.chars().take(max).collect())
 }
 
 pub(crate) fn check_slots() -> &'static tokio::sync::Semaphore {
@@ -283,12 +289,11 @@ impl Engine {
         let (mut title, mut body) = (None, None);
         for run in self.run_hooks(id, HookEvent::PrCreate, json!({ "target": target })).await {
             let Ok(v) = run.result else { continue };
-            title = title.or_else(|| clipped(&v["title"], MAX_PR_TITLE));
+            title = title.or_else(|| clipped_chars(&v["title"], MAX_PR_TITLE));
             body = body.or_else(|| clipped(&v["body"], MAX_PR_BODY));
         }
-        let given = |text: Option<String>, max: usize| text.and_then(|t| clipped(&Value::String(t), max));
-        title = title.or_else(|| given(draft.title, MAX_PR_TITLE));
-        body = body.or_else(|| given(draft.body, MAX_PR_BODY));
+        title = title.or_else(|| clipped_chars(&Value::String(draft.title?), MAX_PR_TITLE));
+        body = body.or_else(|| clipped(&Value::String(draft.body?), MAX_PR_BODY));
         let engine = self.clone();
         let id = id.to_string();
         tokio::task::spawn_blocking(move || engine.create_pr_with(&id, title, body)).await.map_err(|e| CoreError::Plugin(e.to_string()))?
@@ -311,7 +316,7 @@ impl Engine {
                 Ok(v) => {
                     let state = v["state"].as_str().filter(|s| matches!(*s, "pass" | "fail" | "pending" | "neutral"))?.to_string();
                     let url = clipped(&v["url"], 2048).filter(|u| u.starts_with("https://"));
-                    Some(BranchStatus { plugin: run.plugin, state, label: clipped(&v["label"], 120), url })
+                    Some(BranchStatus { plugin: run.plugin, state, label: clipped_chars(&v["label"], 120), url })
                 }
                 Err(e) => Some(BranchStatus { plugin: run.plugin, state: "error".into(), label: clipped(&Value::String(e), 200), url: None }),
             })
@@ -568,4 +573,18 @@ async fn net_fetch(engine: &Engine, net: &Net, args: Value) -> Result<Value, Str
 async fn blocking<T: Send + 'static>(engine: &Engine, f: impl FnOnce(&Engine) -> Result<T, CoreError> + Send + 'static) -> Result<T, String> {
     let engine = engine.clone();
     tokio::task::spawn_blocking(move || f(&engine)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_people_read_is_cut_by_characters() {
+        let long = Value::String("題".repeat(300));
+        assert_eq!(clipped_chars(&long, MAX_PR_TITLE).unwrap().chars().count(), MAX_PR_TITLE);
+        assert_eq!(clipped_chars(&Value::String("  a ".into()), 120).as_deref(), Some("a"));
+        assert_eq!(clipped_chars(&Value::String("  ".into()), 120), None);
+        assert_eq!(clipped_chars(&Value::Null, 120), None);
+    }
 }

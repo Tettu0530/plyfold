@@ -117,7 +117,7 @@ async fn side_chat_reads_beside_a_working_session_and_leaves_no_trace() {
     assert!(!wt.join("mock-output.txt").exists(), "the side chat must not write");
     let side_events = eng.store().events(&side.id, None, 10_000).unwrap();
     assert!(side_events.iter().any(|e| e.payload.contains("permission rejected")));
-    assert!(side_events.iter().any(|e| e.payload.contains("サイドチャットでは作業フォルダのファイルを変更しないため")));
+    assert!(side_events.iter().any(|e| e.payload.contains("サイドチャットでは作業フォルダーのファイルを変更しないため")));
     assert!(!eng.store().events(&main.id, None, 10_000).unwrap().iter().any(|e| e.payload.contains("permission please")));
 
     // A queued command still needs confirmation when switching to Auto.

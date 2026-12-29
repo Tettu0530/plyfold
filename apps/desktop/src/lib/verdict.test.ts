@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { verdictChoice } from "./verdict";
+import { foundNothing, verdictChoice } from "./verdict";
 
 const runs = [
   { id: "a", profile: "claude", agent: "claude" },
@@ -28,5 +28,44 @@ describe("verdictChoice", () => {
     expect(verdictChoice("None of them should be taken.", runs)).toBeNull();
     expect(verdictChoice("Take: gemini", runs)).toBeNull();
     expect(verdictChoice("Take: claude or codex", runs)).toBeNull();
+  });
+
+  it("reads the old first line in the other languages too", () => {
+    for (const line of ["Adoptar: codex", "Adotar: codex", "Adopter : codex", "채택: codex", "Выбор: codex"]) expect(verdictChoice(line, runs)).toBe("c");
+  });
+
+  const twins = [
+    { id: "x", profile: "claude", agent: "claude" },
+    { id: "y", profile: "claude", agent: "claude" },
+  ];
+
+  it("gives no choice when two runs have the name", () => {
+    expect(verdictChoice("Take: claude", twins)).toBeNull();
+  });
+
+  it("reads the number on the last line, whatever the runs are called", () => {
+    expect(verdictChoice("Run 2 is smaller.\n\nPLYFOLD-VERDICT: 2", twins, ["x", "y"])).toBe("y");
+    expect(verdictChoice("**`PLYFOLD-VERDICT: 1`**", twins, ["x", "y"])).toBe("x");
+    // Asked again in the same conversation: the later answer
+    expect(verdictChoice("PLYFOLD-VERDICT: 1\nOn second thought\nPLYFOLD-VERDICT: 2", twins, ["x", "y"])).toBe("y");
+  });
+
+  it("gives no choice when the last line names none, several, or a run that is gone", () => {
+    for (const said of ["none", "1 or 2", "3", "0", ""]) expect(verdictChoice(`Take: claude\nPLYFOLD-VERDICT: ${said}`, runs, ["a", "b"])).toBeNull();
+    expect(verdictChoice("PLYFOLD-VERDICT: 1", twins, ["gone", "y"])).toBeNull();
+    expect(verdictChoice("PLYFOLD-VERDICT: 1", twins)).toBeNull();
+  });
+});
+
+describe("foundNothing", () => {
+  it("reads it in every language the reviewer is asked in", () => {
+    const said = ["指摘なし", "No findings.", "没有发现问题。", "Sin hallazgos", "Sem apontamentos", "Aucun problème", "‘지적 사항 없음’", "«Замечаний нет»."];
+    for (const answer of said) expect(foundNothing(answer), answer).toBe(true);
+    expect(foundNothing("**No findings**")).toBe(true);
+  });
+
+  it("is not taken from an answer that lists something", () => {
+    expect(foundNothing("a.ts:1 — No findings are shown — show them")).toBe(false);
+    expect(foundNothing("")).toBe(false);
   });
 });

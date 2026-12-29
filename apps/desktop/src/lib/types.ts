@@ -1,4 +1,5 @@
 // Types matching the serde shapes on the Rust side (plyfold-core / plyfold-store)
+import type { AttachmentWire } from "./attachments";
 import type { ThemeSetting } from "./theme";
 import type { LangSetting } from "@/i18n";
 
@@ -184,6 +185,10 @@ export interface PluginInfo {
   secrets?: PluginSecret[];
   /** Lists it reads to start a session from, such as a tracker's issues (schema 5) */
   sources?: PluginSource[];
+  /** Verification commands whose output it reads into counts and failures (schema 2) */
+  reports?: { id: string; name: string; commands: string[] }[];
+  /** Agents whose context breakdown it reads, with the command sent for it (schema 6) */
+  context?: { agents: string[]; command: string }[];
   /** Color themes it adds (schema 7), with every color filled in: custom property to value */
   themes?: { id: string; name: string; scheme: "dark" | "light"; colors: Record<string, string> }[];
 }
@@ -925,6 +930,8 @@ export interface ProfileSummary {
   daily_limit?: DailyLimit | null;
   /** The plugin provider behind its custom endpoint */
   provider?: string | null;
+  /** Environment variable that gives a profile of this agent its own config directory */
+  config_dir_env?: string | null;
 }
 
 /** An agent Plyfold can start, as the agents screen shows it (crates/plyfold-host/src/registry.rs AgentInfo) */
@@ -1036,6 +1043,10 @@ export interface QueuedTask {
   prompt: string;
   title: string;
   created_at: number;
+  /** Picked on the start screen; absent in tasks queued by an older version */
+  base?: string | null;
+  choices?: Partial<Record<Category, string>>;
+  attachments?: AttachmentWire[];
   /** Why it could not start; it then waits until started again by hand */
   error?: string | null;
 }
@@ -1237,6 +1248,8 @@ export interface QuotaReport {
   status: "ready" | "signed_out" | "unsupported" | "unavailable";
   plan: string | null;
   windows: QuotaWindow[];
+  /** Why a plugin's usage could not be read */
+  error?: string;
 }
 
 /** What a plugin's branch_status hook says about a session's branch */

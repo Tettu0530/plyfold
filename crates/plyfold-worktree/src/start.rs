@@ -233,12 +233,26 @@ impl crate::Worktrees {
             })?),
             None => None,
         };
-        let mut branch = branch_name(&start.name_from, session_id);
-        if crate::branch_exists(&root, &branch) {
-            branch = format!("plyfold/{session_id}");
-        }
-        self.add(&root, session_id, start_ref.as_deref(), branch, base)
+        self.add(&root, session_id, start_ref.as_deref(), free_branch_name(&root, &start.name_from, session_id), base)
     }
+
+    /// A session's worktree from `commit`, without asking the remote for anything. `base_branch` is the branch its work
+    /// is merged into (see [`Worktree::base_branch`])
+    pub fn create_at(&self, repo: &Path, session_id: &str, commit: &str, name_from: &str, base_branch: Option<String>) -> Result<Worktree, WorktreeError> {
+        let root = crate::repo_root(repo)?;
+        self.add(&root, session_id, Some(commit), free_branch_name(&root, name_from, session_id), base_branch)
+    }
+}
+
+/// The readable branch name, or the one by id when a branch has it already
+fn free_branch_name(root: &Path, name_from: &str, session_id: &str) -> String {
+    let branch = branch_name(name_from, session_id);
+    if crate::branch_exists(root, &branch) { format!("plyfold/{session_id}") } else { branch }
+}
+
+/// Whether `commit` is part of the branch `name`
+pub fn holds(repo: &Path, name: &str, commit: &str) -> bool {
+    resolve_branch(repo, name).is_some_and(|full| crate::ops::is_ancestor(repo, commit, &full))
 }
 
 /// Whether the branch has left this machine: it has an upstream, or a remote has a branch of that name

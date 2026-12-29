@@ -11,6 +11,15 @@ fn errors_follow_the_language() {
 }
 
 #[test]
+fn the_missing_gh_hint_fits_the_os() {
+    for (os, how) in [("macos", "brew install gh"), ("windows", "winget install --id GitHub.cli"), ("linux", "https://cli.github.com")] {
+        let hint = crate::ops::gh_missing(os);
+        assert!(hint.contains(how) && hint.contains("gh auth login"), "{hint}");
+        assert_eq!(hint.contains("brew"), os == "macos", "{hint}");
+    }
+}
+
+#[test]
 fn a_worktree_is_added_while_git_is_still_writing_another() {
     let d = tmp("add-race");
     init(&d).unwrap();
@@ -363,6 +372,23 @@ fn commit_history_includes_annotated_and_lightweight_tags_and_tag_only_commits()
     assert!(history.tags.iter().any(|t| t.name == "lightweight" && t.sha == tag_only));
     assert!(history.tags.iter().any(|t| t.name == "annotated" && t.sha == head));
     assert!(history.commits.iter().any(|c| c.sha == tag_only && c.subject == "tag only"));
+}
+
+#[test]
+fn files_that_go_with_a_worktree_are_counted() {
+    let base = tmp("uncommitted");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    init_repo(&repo);
+    let trees = Worktrees::new(base.join("wts"));
+    let wt = trees.create(&repo, "s1", None).unwrap();
+    assert_eq!(uncommitted_files(&wt).unwrap(), 0);
+    std::fs::create_dir_all(wt.path.join("new")).unwrap();
+    std::fs::write(wt.path.join("new/a.txt"), "1").unwrap();
+    std::fs::write(wt.path.join("new/b.txt"), "1").unwrap();
+    assert_eq!(uncommitted_files(&wt).unwrap(), 2, "each file, not their folder");
+    trees.remove_forced(&wt).unwrap();
+    assert_eq!(uncommitted_files(&wt).unwrap(), 0, "nothing is left to lose");
 }
 
 #[test]

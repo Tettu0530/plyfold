@@ -116,12 +116,44 @@ const CLAUDE_MODEL_VARS: [&str; 5] =
     ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"];
 const GEMINI_MODEL_VAR: &str = "GEMINI_MODEL";
 
-/// Codex's config.toml: the custom provider (when there is a base URL) and the model (when one is set)
-fn codex_toml(base_url: Option<&str>, model: Option<&str>) -> String {
-    let mut doc: DocumentMut = match base_url {
-        Some(url) => codex_provider_toml(url).parse().unwrap_or_default(),
-        None => DocumentMut::new(),
-    };
+/// The variable whose JSON an agent merges over its own config: the model goes there, so the profile keeps the usual
+/// config directory and its sign-in
+fn config_var(agent: &str) -> Option<&'static str> {
+    match agent {
+        "codex" => Some("CODEX_CONFIG"),
+        "opencode" => Some("OPENCODE_CONFIG_CONTENT"),
+        _ => None,
+    }
+}
+
+fn env_config(env: &BTreeMap<String, String>, var: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    serde_json::from_str(env.get(var)?).ok()
+}
+
+fn env_model(def: &ProfileDef) -> Option<String> {
+    env_config(&def.env, config_var(&def.agent)?)?.get("model")?.as_str().map(str::to_string)
+}
+
+/// Sets or removes the model in the variable's JSON, keeping what else was written there by hand
+fn set_env_model(env: &mut BTreeMap<String, String>, var: &str, model: Option<&str>) {
+    let mut config = env_config(env, var).unwrap_or_default();
+    match model {
+        Some(m) => {
+            config.insert("model".into(), m.into());
+        }
+        None if config.remove("model").is_none() => return,
+        None => {}
+    }
+    if config.is_empty() {
+        env.remove(var);
+    } else {
+        env.insert(var.into(), serde_json::Value::Object(config).to_string());
+    }
+}
+
+/// Codex's config.toml: the custom provider and the model (when one is set)
+fn codex_toml(base_url: &str, model: Option<&str>) -> String {
+    let mut doc: DocumentMut = codex_provider_toml(base_url).parse().unwrap_or_default();
     if let Some(m) = model {
         doc["model"] = toml_edit::value(m);
     }
@@ -165,39 +197,33 @@ fn anthropic_base(url: &str) -> Option<&str> {
 const OPENCODE_OPENAI_PACKAGE: &str = "@ai-sdk/openai-compatible";
 const OPENCODE_ANTHROPIC_PACKAGE: &str = "@ai-sdk/anthropic";
 
-fn opencode_json(base_url: Option<&str>, model: Option<&str>) -> String {
+fn opencode_json(url: &str, model: Option<&str>) -> String {
     let mut doc = serde_json::Map::new();
-    if let Some(url) = base_url {
-        let mut provider = serde_json::Map::new();
-        // A URL ending in /messages is Anthropic's format; OpenCode would otherwise append /chat/completions to it
-        let (package, url) = match anthropic_base(url) {
-            Some(base) => (OPENCODE_ANTHROPIC_PACKAGE, base),
-            None => (OPENCODE_OPENAI_PACKAGE, url),
-        };
-        provider.insert("npm".into(), serde_json::Value::String(package.into()));
-        provider.insert("name".into(), serde_json::Value::String("Plyfold".into()));
-        let mut options = serde_json::Map::new();
-        options.insert("baseURL".into(), serde_json::Value::String(url.into()));
-        // OpenCode reads `{env:VAR}` in the file, so the key stays out of it (as with Codex's env_key)
-        options.insert("apiKey".into(), serde_json::Value::String(format!("{{env:{OPENCODE_PROVIDER_KEY}}}")));
-        provider.insert("options".into(), serde_json::Value::Object(options));
-        let mut models = serde_json::Map::new();
-        if let Some(m) = model {
-            let mut entry = serde_json::Map::new();
-            entry.insert("name".into(), serde_json::Value::String(m.into()));
-            models.insert(m.into(), serde_json::Value::Object(entry));
-        }
-        provider.insert("models".into(), serde_json::Value::Object(models));
-        let mut providers = serde_json::Map::new();
-        providers.insert("plyfold".into(), serde_json::Value::Object(provider));
-        doc.insert("provider".into(), serde_json::Value::Object(providers));
-        if let Some(m) = model {
-            // Models are chosen as "<provider>/<model>"
-            doc.insert("model".into(), serde_json::Value::String(format!("plyfold/{m}")));
-        }
-    } else if let Some(m) = model {
-        doc.insert("model".into(), serde_json::Value::String(m.into()));
+    let mut provider = serde_json::Map::new();
+    // A URL ending in /messages is Anthropic's format; OpenCode would otherwise append /chat/completions to it
+    let (package, url) = match anthropic_base(url) {
+        Some(base) => (OPENCODE_ANTHROPIC_PACKAGE, base),
+        None => (OPENCODE_OPENAI_PACKAGE, url),
+    };
+    provider.insert("npm".into(), serde_json::Value::String(package.into()));
+    provider.insert("name".into(), serde_json::Value::String("Plyfold".into()));
+    let mut options = serde_json::Map::new();
+    options.insert("baseURL".into(), serde_json::Value::String(url.into()));
+    // OpenCode reads `{env:VAR}` in the file, so the key stays out of it (as with Codex's env_key)
+    options.insert("apiKey".into(), serde_json::Value::String(format!("{{env:{OPENCODE_PROVIDER_KEY}}}")));
+    provider.insert("options".into(), serde_json::Value::Object(options));
+    let mut models = serde_json::Map::new();
+    if let Some(m) = model {
+        let mut entry = serde_json::Map::new();
+        entry.insert("name".into(), serde_json::Value::String(m.into()));
+        models.insert(m.into(), serde_json::Value::Object(entry));
+        // Models are chosen as "<provider>/<model>"
+        doc.insert("model".into(), serde_json::Value::String(format!("plyfold/{m}")));
     }
+    provider.insert("models".into(), serde_json::Value::Object(models));
+    let mut providers = serde_json::Map::new();
+    providers.insert("plyfold".into(), serde_json::Value::Object(provider));
+    doc.insert("provider".into(), serde_json::Value::Object(providers));
     serde_json::to_string_pretty(&serde_json::Value::Object(doc)).unwrap_or_default()
 }
 
@@ -243,8 +269,9 @@ pub fn describe(name: &str, def: &ProfileDef) -> ProfileForm {
         provider: def.provider.clone().filter(|_| auth == AuthKind::Custom),
         model: match def.agent.as_str() {
             "claude" => def.env.get(CLAUDE_MODEL_VARS[0]).cloned(),
-            "codex" => codex_model(&def.files),
-            "opencode" => opencode_parts(&def.files).1,
+            // Profiles saved before 0.33.2 have the model alone in a config file
+            "codex" => env_model(def).or_else(|| codex_model(&def.files)),
+            "opencode" => env_model(def).or_else(|| opencode_parts(&def.files).1),
             _ => None,
         },
     }
@@ -289,6 +316,9 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
     }
     for v in all_base_vars.iter().chain(&CLAUDE_MODEL_VARS).chain(&[GEMINI_MODEL_VAR]) {
         def.env.remove(*v);
+    }
+    for var in ["codex", "opencode"].into_iter().filter_map(config_var) {
+        set_env_model(&mut def.env, var, None);
     }
     let model = form.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
     if let Some(m) = model
@@ -347,9 +377,9 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
                     // Codex and OpenCode keep the provider in a config file, so they need a dedicated directory
                     def.isolate = true;
                     if def.agent == "opencode" {
-                        def.files.insert(OPENCODE_CONFIG_FILE.into(), opencode_json(Some(url), model));
+                        def.files.insert(OPENCODE_CONFIG_FILE.into(), opencode_json(url, model));
                     } else {
-                        def.files.insert("config.toml".into(), codex_toml(Some(url), model));
+                        def.files.insert("config.toml".into(), codex_toml(url, model));
                     }
                 }
                 None => {} // an agent with no way to take a base URL (none today)
@@ -363,22 +393,17 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
                     def.env.insert(v.into(), m.into());
                 }
             }
-            // Already written with the provider; otherwise a config.toml of its own (so a directory of its own)
-            "codex" if !def.files.contains_key("config.toml") => {
-                def.isolate = true;
-                def.files.insert("config.toml".into(), codex_toml(None, Some(m)));
-            }
-            // The model goes in the provider block, so a provider needs one; without it, only the model is written
-            "opencode" => {
-                def.isolate = true;
-                let base = opencode_parts(&def.files).0;
-                def.files.insert(OPENCODE_CONFIG_FILE.into(), opencode_json(base.as_deref(), Some(m)));
+            // A custom provider's config file already has it
+            agent if form.auth != AuthKind::Custom => {
+                if let Some(var) = config_var(agent) {
+                    set_env_model(&mut def.env, var, Some(m));
+                }
             }
             _ => {}
         }
     }
     if config_dir.is_some() && def.isolate {
-        // A custom provider or a model written for Codex or OpenCode lives in a directory of Plyfold's own
+        // A custom provider written for Codex or OpenCode lives in a directory of Plyfold's own
         return Err(ProfileError::Form(plyfold_i18n::tr!(
             "このプロファイルの設定は専用ディレクトリに書き込むため、既存の設定ディレクトリとは併用できません",
             "This profile's settings are written to a directory of its own, so it cannot use an existing config directory",
@@ -421,7 +446,7 @@ pub fn validate_name(name: &str, config: &Config) -> Result<(), ProfileError> {
         return Err(ProfileError::Form(plyfold_i18n::tr!(
             "'{name}' はエージェントの名前なので使えません",
             "'{name}' is an agent name and cannot be used",
-            "'{name}' 是代理的名称，不能使用",
+            "'{name}' 是智能体的名称，不能使用",
             "'{name}' es el nombre de un agente y no se puede usar",
             "'{name}' é o nome de um agente e não pode ser usado",
             "'{name}' est un nom d'agent et ne peut pas être utilisé",
@@ -691,17 +716,52 @@ mod tests {
         assert!(to_def(&f, None).unwrap().isolate);
     }
 
-    /// A model on its own still gets a file, since OpenCode names models "<provider>/<model>"
     #[test]
-    fn opencode_model_alone_is_written() {
-        let mut f = form("opencode", AuthKind::Login, None);
-        f.model = Some("gpt-6-luna".into());
-        let def = to_def(&f, None).unwrap();
-        let text = def.files.get(OPENCODE_CONFIG_FILE).expect("opencode.json is written");
-        let doc: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(doc["model"], "gpt-6-luna");
-        assert!(doc.get("provider").is_none(), "no provider block without a base URL: {text}");
-        assert_eq!(describe("p", &def), f);
+    fn a_model_alone_keeps_the_usual_config_directory() {
+        for (agent, var) in [("codex", "CODEX_CONFIG"), ("opencode", "OPENCODE_CONFIG_CONTENT")] {
+            let mut f = form(agent, AuthKind::Login, None);
+            f.model = Some("gpt-6-luna".into());
+            f.isolate = false;
+            let def = to_def(&f, None).unwrap();
+            assert!(!def.isolate && def.files.is_empty(), "{agent}");
+            assert_eq!(def.env.get(var).map(String::as_str), Some(r#"{"model":"gpt-6-luna"}"#));
+            assert_eq!(describe("p", &def), f);
+
+            // An existing config directory goes with a model too
+            f.config_dir = Some("/x/work".into());
+            assert_eq!(describe("p", &to_def(&f, Some(&def)).unwrap()), f);
+
+            f.model = None;
+            assert!(!to_def(&f, Some(&def)).unwrap().env.contains_key(var), "{agent}");
+        }
+    }
+
+    #[test]
+    fn a_model_keeps_the_rest_of_a_hand_written_config_variable() {
+        let mut old = to_def(&form("codex", AuthKind::Api, None), None).unwrap();
+        old.env.insert("CODEX_CONFIG".into(), r#"{"service_tier":"flex"}"#.into());
+        let mut f = describe("p", &old);
+        f.model = Some("m".into());
+        let set = to_def(&f, Some(&old)).unwrap();
+        let config: serde_json::Value = serde_json::from_str(&set.env["CODEX_CONFIG"]).unwrap();
+        assert_eq!(config, serde_json::json!({"model": "m", "service_tier": "flex"}));
+        f.model = None;
+        assert_eq!(to_def(&f, Some(&set)).unwrap().env, old.env);
+    }
+
+    /// Saved before 0.33.2: the model alone in a config file, in a directory of the profile's own
+    #[test]
+    fn an_older_profile_keeps_its_model_and_can_go_back_to_the_usual_directory() {
+        for (agent, file, text) in [("codex", "config.toml", "model = \"m\"\n"), ("opencode", OPENCODE_CONFIG_FILE, r#"{"model":"m"}"#)] {
+            let old = ProfileDef { agent: agent.into(), isolate: true, files: BTreeMap::from([(file.into(), text.into())]), ..Default::default() };
+            let mut f = describe("p", &old);
+            assert_eq!((f.model.as_deref(), f.isolate), (Some("m"), true), "{agent}");
+            assert!(to_def(&f, Some(&old)).unwrap().isolate, "{agent}: saving again does not move it");
+            f.isolate = false;
+            let def = to_def(&f, Some(&old)).unwrap();
+            assert!(!def.isolate && def.files.is_empty(), "{agent}");
+            assert_eq!(describe("p", &def).model.as_deref(), Some("m"));
+        }
     }
 
     #[test]

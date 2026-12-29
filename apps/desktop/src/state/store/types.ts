@@ -243,7 +243,9 @@ export interface State extends PaneTabs {
   filePages: Record<string, FilePage>;
   /** The session that judged a comparison, by run group (kept on this machine, so the answer is found again) */
   verdicts: Record<string, string>;
-  setVerdict: (group: string, session: string) => void;
+  /** The runs each verdict was asked about, in the order they were numbered for it (by verdict session) */
+  verdictRuns: Record<string, string[]>;
+  setVerdict: (group: string, session: string, runs: string[]) => void;
   comparisonSummaries: Record<string, ComparisonSummary>;
   setComparisonSummary: (group: string, summary: ComparisonSummary) => void;
   /** Open a web page in a pane (a free one, or one more pane) */
@@ -457,6 +459,8 @@ export interface State extends PaneTabs {
   cancel: (id: string) => Promise<void>;
   respondPermission: (id: string, permissionId: string, optionId: string | null) => Promise<void>;
   setCategory: (id: string, category: Category, value: string) => Promise<void>;
+  /** Go to the next mode, as ⇧⇥ in the message box does */
+  switchMode: (id: string) => Promise<void>;
   /** Per-session approval mode for everyday chats and side chats (default "ask") */
   approvalModes: Record<string, ApprovalMode>;
   setApprovalMode: (id: string, mode: ApprovalMode) => Promise<void>;
@@ -498,7 +502,7 @@ export interface State extends PaneTabs {
   /** Prompts waiting to start as sessions, first first */
   tasks: QueuedTask[];
   /** Put the draft's prompt in the queue instead of starting it now */
-  queueTask: (draftId: string, prompt: string) => Promise<void>;
+  queueTask: (draftId: string, prompt: string, attachments?: Attached[]) => Promise<boolean>;
   cancelTask: (id: string) => Promise<void>;
   /** Start a queued task now, whatever is running */
   startTaskNow: (id: string) => Promise<void>;
