@@ -216,10 +216,9 @@ pub fn identity(git_dir: &Path) -> Option<String> {
     let meta = std::fs::metadata(git_dir).ok()?;
     let made = meta.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t| t.as_nanos());
     #[cfg(unix)]
-    let number = Some(std::os::unix::fs::MetadataExt::ino(&meta));
+    return Some(format!("{}:{}", std::os::unix::fs::MetadataExt::ino(&meta), made.unwrap_or_default()));
     #[cfg(not(unix))]
-    let number: Option<u64> = None;
-    (made.is_some() || number.is_some()).then(|| format!("{}:{}", number.unwrap_or_default(), made.unwrap_or_default()))
+    made.map(|made| format!("0:{made}"))
 }
 
 /// Whether the settings of the repository around `dir` are kept where its own files are, or behind a link: they may
