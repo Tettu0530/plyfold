@@ -13,7 +13,7 @@ export const draft: Record<keyof typeof source, string> = {
   title: "Nouvelle session",
   profiles: "Profils",
   last30Days: "30 derniers jours",
-  noProfiles: "Aucun profil pour l'instant. Ajoutez-en un depuis Profils dans la barre latérale.",
+  noProfiles: "Aucun profil pour l'instant. Ajoutez-en un depuis Profils, tout à gauche.",
   searchProfiles: "Rechercher des profils",
   noMatches: "Aucun profil correspondant.",
   starting: "Démarrage de l'agent",

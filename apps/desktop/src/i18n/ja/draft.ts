@@ -11,7 +11,7 @@ export const draft = {
   title: "新しいセッション",
   profiles: "プロファイル",
   last30Days: "直近 30 日",
-  noProfiles: "プロファイルがありません。サイドバーの「プロファイル」から追加してください。",
+  noProfiles: "プロファイルがありません。画面左端の「プロファイル」から追加してください。",
   searchProfiles: "プロファイルを検索",
   noMatches: "一致するプロファイルがありません。",
   starting: "エージェントを起動中",
