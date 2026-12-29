@@ -72,7 +72,7 @@ pub enum ProfileError {
         "未知的密钥来源 '{}'（keychain / keychain:<名称>/<变量名> / env:VAR）",
         "Origen de clave desconocido '{}' (usa keychain / keychain:<nombre>/<variable> / env:VAR)",
         "Origem de chave desconhecida '{}' (use keychain / keychain:<nome>/<variável> / env:VAR)",
-        "Source de clé inconnue '{}' (utilisez keychain / keychain:<nom>/<variable> / env:VAR)", "알 수 없는 키 소스 '{0}'입니다. (키체인 사용 / 키체인:<이름>/<변수> / env:VAR)를 사용하세요.", "Неизвестный ключ источника '{0}' (используйте keychain / keychain:<название>/<переменная> / env:VAR)",
+        "Source de clé inconnue '{}' (utilisez keychain / keychain:<nom>/<variable> / env:VAR)", "알 수 없는 키 소스 '{0}'입니다. (keychain / keychain:<이름>/<변수> / env:VAR)를 사용하세요.", "Неизвестный ключ источника '{0}' (используйте keychain / keychain:<название>/<переменная> / env:VAR)",
         .0
     ))]
     BadKeySource(String),

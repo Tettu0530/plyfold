@@ -277,14 +277,14 @@ pub fn prepare_mcp(servers: &[ResolvedMcp], http: bool, sse: bool) -> (Vec<McpSe
         if !resolved.missing_secrets.is_empty() {
             let keys = resolved.missing_secrets.join(", ");
             skipped.push(plyfold_i18n::tr!(
-                "MCP サーバー「{name}」は渡しません。認証情報（{keys}）がキーチェーンに登録されていません",
-                "MCP server “{name}” was not passed. Credentials ({keys}) are not saved in the keychain",
-                "未传递 MCP 服务器“{name}”。凭据（{keys}）未保存在钥匙串中",
-                "No se pasó el servidor MCP “{name}”. Las credenciales ({keys}) no están guardadas en el Keychain",
-                "O servidor MCP “{name}” não foi passado. As credenciais ({keys}) não estão salvas no Keychain",
-                "Le serveur MCP « {name} » n'a pas été transmis. Les identifiants ({keys}) ne sont pas enregistrés dans le Keychain",
-                "MCP 서버 ‘{name}’은(는) 전달하지 않습니다. 인증 정보({keys})가 키체인에 저장되어 있지 않습니다",
-                "MCP-сервер «{name}» не передан. Учётные данные ({keys}) не сохранены в связке ключей"
+                "MCP サーバー「{name}」は渡しません。認証情報（{keys}）が OS の資格情報ストアに登録されていません",
+                "MCP server “{name}” was not passed. Credentials ({keys}) are not saved in the OS credential store",
+                "未传递 MCP 服务器“{name}”。凭据（{keys}）未保存在系统凭据存储中",
+                "No se pasó el servidor MCP “{name}”. Las credenciales ({keys}) no están guardadas en el almacén de credenciales del sistema",
+                "O servidor MCP “{name}” não foi passado. As credenciais ({keys}) não estão salvas no armazenamento de credenciais do sistema",
+                "Le serveur MCP « {name} » n'a pas été transmis. Les identifiants ({keys}) ne sont pas enregistrés dans le gestionnaire d'identifiants du système",
+                "MCP 서버 ‘{name}’은(는) 전달하지 않습니다. 인증 정보({keys})가 OS 자격 증명 저장소에 저장되어 있지 않습니다",
+                "MCP-сервер «{name}» не передан. Учётные данные ({keys}) не сохранены в хранилище учётных данных ОС"
             ));
             continue;
         }

@@ -101,7 +101,7 @@ export const profiles: Record<keyof typeof source, string> = {
   mcpAuthBearer: "Bearer 토큰",
   mcpAuthHeaders: "사용자 지정 헤더",
   mcpBearerPlaceholder: "토큰 붙여넣기",
-  mcpSecretSaved: "키체인에 저장됨",
+  mcpSecretSaved: "OS 자격 증명 저장소에 저장됨",
   mcpSecretSavedPlaceholder: "저장됨 (바꿀 때만 입력)",
   mcpKeepSaved: "저장된 값 유지",
   mcpKeychainHint: "인증 정보는 OS 자격 증명 저장소에 보관되며 로그에서는 가려집니다.",
