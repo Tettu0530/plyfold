@@ -674,7 +674,12 @@ pub fn pull_request(dir: &Path) -> Result<Option<PullRequest>, WorktreeError> {
 fn pull_request_by(gh: &str, dir: &Path) -> Result<Option<PullRequest>, WorktreeError> {
     let Ok(origin) = git(dir, &["remote", "get-url", "origin"]) else { return Ok(None) };
     let Ok(branch) = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]) else { return Ok(None) };
+    let host = remote_host(&origin).unwrap_or_else(|| "github.com".into());
     if !crate::has_program(gh) {
+        // Without gh nothing tells whether another host is a GitHub one
+        if host != "github.com" {
+            return Ok(None);
+        }
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
             "gh（GitHub CLI）が見つかりません。gh を入れて gh auth login を実行してから、もう一度確認してください",
             "gh (GitHub CLI) was not found. Install gh, run gh auth login, then check again",
@@ -695,12 +700,12 @@ fn pull_request_by(gh: &str, dir: &Path) -> Result<Option<PullRequest>, Worktree
     } else {
         redact(String::from_utf8_lossy(&err).trim())
     };
-    if problem.contains("no pull requests found") {
+    // The second is a repository on another service (GitLab), or on a GitHub Enterprise host gh was never told about
+    if problem.contains("no pull requests found") || problem.contains("known GitHub host") {
         return Ok(None);
     }
     // gh ends with 4 when it has no sign-in, and names the command when the one it has is refused
     if status.code() == Some(4) || problem.contains("gh auth login") {
-        let host = remote_host(&origin).unwrap_or_else(|| "github.com".into());
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
             "gh が {host} にログインしていません。ターミナルで gh auth login --hostname {host} を実行してから、もう一度確認してください",
             "gh is not signed in to {host}. Run gh auth login --hostname {host} in a terminal, then check again",
@@ -833,6 +838,10 @@ mod tests {
         let said = ask("", "error connecting to https://me:secret@ghe.example.com", 1).unwrap_err().to_string();
         assert!(said.contains("error connecting") && !said.contains("secret"), "{said}");
         assert!(ask("not json", "", 0).is_err());
+        let elsewhere = "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`";
+        assert_eq!(ask("", elsewhere, 1).unwrap(), None, "a repository on GitLab has no pull request, and nothing to sign in to");
+        assert_eq!(pull_request_by("plyfold-no-such-program", &work).unwrap(), None);
+        sh(&work, "git remote set-url origin https://github.com/o/r.git");
         assert!(pull_request_by("plyfold-no-such-program", &work).unwrap_err().to_string().contains("gh auth login"));
 
         // Nothing to ask about: no branch, no remote
