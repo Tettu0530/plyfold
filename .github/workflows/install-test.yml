@@ -23,6 +23,8 @@ jobs:
           - { name: Linux deb, os: ubuntu-24.04, format: deb }
           - { name: Linux AppImage, os: ubuntu-24.04, format: appimage }
           - { name: Windows, os: windows-latest }
+          - { name: Server x64, os: ubuntu-24.04, format: server }
+          - { name: Server ARM64, os: ubuntu-24.04-arm, format: server }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -40,7 +42,7 @@ jobs:
           defaults read "$app/Contents/Info.plist" CFBundleShortVersionString
 
       - name: Install (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.format != 'server'
         env:
           PLYFOLD_LINUX_FORMAT: ${{ matrix.format }}
         run: |
@@ -52,6 +54,13 @@ jobs:
             test -x "$HOME/.local/bin/plyfold"
             test -f "$HOME/.local/share/applications/plyfold.desktop"
           fi
+
+      - name: Install (Server)
+        if: matrix.format == 'server'
+        run: |
+          sh install.sh server
+          "$HOME/.local/bin/plyfold" --version
+          "$HOME/.local/bin/plyfold" server --help
 
       - name: Install (Windows)
         if: runner.os == 'Windows'

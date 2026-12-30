@@ -7,6 +7,8 @@ mod key;
 mod page;
 #[cfg(unix)]
 mod server;
+#[cfg(unix)]
+mod service;
 
 use std::io::Write as _;
 use std::path::PathBuf;

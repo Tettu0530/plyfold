@@ -36,6 +36,10 @@ pub enum ServerCmd {
     Approve { id: String },
     /// Remove a device
     Remove { id: String },
+    /// Run the server as a systemd service of this user, which starts with the computer
+    Install,
+    /// Stop that service and remove it. Sessions and settings stay
+    Uninstall,
     /// The folders a phone can start sessions in
     Repo {
         #[command(subcommand)]
@@ -71,6 +75,8 @@ pub fn main(state_dir: &Path, cmd: ServerCmd) -> Result<()> {
                 approve(&state_dir, &device).await
             }
             ServerCmd::Remove { id } => remove(&state_dir, &id).await,
+            ServerCmd::Install => crate::service::install(&state_dir).await,
+            ServerCmd::Uninstall => crate::service::uninstall(),
             ServerCmd::Repo { cmd } => repo(&state_dir, cmd).await,
         }
     })
@@ -83,13 +89,13 @@ pub fn speak_as_the_terminal() {
 }
 
 /// Unlike println!, goes on when the terminal is gone
-fn say(text: impl std::fmt::Display) {
+pub fn say(text: impl std::fmt::Display) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{text}").and_then(|()| out.flush());
 }
 
 /// The command to type for this state directory
-fn command(state_dir: &Path, rest: &str) -> String {
+pub fn command(state_dir: &Path, rest: &str) -> String {
     if state_dir == plyfold_profile::default_state_dir() {
         return format!("plyfold server {rest}");
     }
@@ -257,7 +263,7 @@ async fn watch(host: Arc<Host>, state_dir: PathBuf, changed: Arc<Notify>) {
     }
 }
 
-async fn status(state_dir: &Path) -> Result<()> {
+pub async fn status(state_dir: &Path) -> Result<()> {
     let status: ServerStatus = ask(state_dir, &Ask::Status).await?;
     say(format!("Plyfold Server {} (PID {})", status.server.version, status.pid));
     say(folder_line(&status.state_dir));

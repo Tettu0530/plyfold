@@ -22,6 +22,7 @@ Or download a file below:
 | macOS (Apple silicon and Intel) | `Plyfold_<version>_universal.dmg` |
 | Windows 10/11 (x64) | `Plyfold_<version>_x64-setup.exe` (or the `.msi`) |
 | Linux (x64, WebKitGTK 4.1) | `Plyfold_<version>_amd64.deb` for Debian and Ubuntu, or the `.AppImage` |
+| Plyfold Server, without a window (Linux x64 and ARM64) | `plyfold-server_<version>_linux_x64.tar.gz` or `_arm64`: see [docs/server.md](https://github.com/Tettu0530/plyfold/blob/main/docs/server.md) |
 
 A downloaded file is not signed, so the system warns the first time:
 

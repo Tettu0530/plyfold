@@ -20,7 +20,7 @@ plyfold-worktree = { version = "0.33.2", path = "../plyfold-worktree" }
 plyfold-host = { version = "0.33.2", path = "../plyfold-host" }
 plyfold-i18n = { version = "0.33.2", path = "../plyfold-i18n" }
 qrcode = { version = "0.15", default-features = false }
-rustix = { version = "1.1.6", features = ["termios"] }
+rustix = { version = "1.1.6", features = ["process", "termios"] }
 
 [dev-dependencies]
 tempfile = "3"
@@ -28,6 +28,8 @@ tempfile = "3"
 [features]
 # Put the page that phones open into the program (needs `npm run build` in apps/desktop first)
 page = []
+# Put libdbus into the program, so that the published one runs where it is not installed
+bundled-dbus = ["plyfold-profile/bundled-dbus"]
 
 [[bin]]
 name = "plyfold"

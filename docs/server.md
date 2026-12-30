@@ -1,6 +1,25 @@
-# Plyfold Server (in development)
+# Plyfold Server
 
-`plyfold server` runs Plyfold without a window, on a Linux machine (x64 or ARM64) or a Mac. You use it from Plyfold on another computer or from a phone, through [Plyfold Remote](remote.md). There is no package yet: build it from source.
+`plyfold server` runs Plyfold without a window, on a Linux machine (x64 or ARM64) or a Mac. You use it from Plyfold on another computer or from a phone, through [Plyfold Remote](remote.md). The published program is for Linux; on a Mac, use the app or build it from source.
+
+## Install (Linux)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Tettu0530/plyfold/main/install.sh | sh -s -- server
+plyfold server install
+```
+
+The first line puts the program in `~/.local/share/plyfold-server` with a link in `~/.local/bin`, after checking it against `SHA256SUMS.txt`. It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36), no desktop and no root. You also need `git`, and the agents you want to use, signed in as the same user.
+
+The second line runs the server as a systemd service of your user, which starts again after a crash and starts with the machine. If your user's services may not run while you are logged out, it says which command allows that. Run it in a login of that user (such as SSH), not through `su` or `sudo`.
+
+```sh
+systemctl --user restart plyfold-server     # after an update or a change to config.toml; ends work in progress
+journalctl --user -u plyfold-server -f      # its log
+plyfold server uninstall                    # stops it and removes the service; sessions and settings stay
+```
+
+To update, run the first line again, then restart. The running server stays on the earlier version until then.
 
 ## Build
 
@@ -14,7 +33,7 @@ Without `--features page` it needs no Node and works for linked computers; a pho
 ## Use
 
 ```sh
-plyfold server run            # until Ctrl-C or SIGTERM
+plyfold server run            # without the service: until Ctrl-C or SIGTERM
 plyfold server status         # how it is reached, where keys are kept
 plyfold server pair           # address, QR code and code; then asks before the device gets in
 plyfold server devices
