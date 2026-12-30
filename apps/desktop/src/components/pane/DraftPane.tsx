@@ -100,9 +100,10 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   // A request for the cursor (or prefilled prompt from Open Artifact)
   const insert = useStore((s) => (s.composerInsert?.scope === id ? s.composerInsert : null));
   useEffect(() => {
-    if (!insert) return;
+    if (!insert || useStore.getState().composerInsert !== insert) return;
     if (insert.text) setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${insert.text}` : insert.text));
     textRef.current?.focus({ preventScroll: true });
+    useStore.getState().insertTaken(insert.n);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insert?.n]);
   const [startKind, setStartKind] = useState<StartKind>(draft?.ultraForm ? "ultra" : draft?.chat ? "conversation" : "coding");

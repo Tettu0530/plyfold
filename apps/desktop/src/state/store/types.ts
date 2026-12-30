@@ -424,6 +424,8 @@ export interface State extends PaneTabs {
   /** Text to add to a session's input (an answer from its side chat); `n` makes each request distinct */
   composerInsert: { scope: string; text: string; n: number } | null;
   insertIntoComposer: (scope: string, text: string) => void;
+  /** It is in the box now: one that is shown again does not take it a second time */
+  insertTaken: (n: number) => void;
   /** Open a conversation the CLI already has. The draft pane is replaced by the new session */
   adoptCliSession: (draftId: string, acpSessionId: string, title: string) => Promise<void>;
   sendPrompt: (id: string, text: string, attachments?: Attached[]) => Promise<string | null>;

@@ -100,6 +100,9 @@ function readComparisonSessions<T>(key: string): Record<string, T> {
 /** The views of the last run. The one that was on screen is put back in init, once the sessions are known */
 const savedViews = readViewTabs();
 
+/** Numbers what is put into message boxes, so the same text twice is two of them */
+let inserts = 0;
+
 export const useStore = create<State>((rawSet, get, storeApi) => {
   const set: typeof rawSet = (partial, replace) => {
     const patch = (state: State) => {
@@ -231,7 +234,8 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     },
     ...sideChatActions(set, get),
     composerInsert: null,
-    insertIntoComposer: (scope, text) => set((s) => ({ composerInsert: { scope, text, n: (s.composerInsert?.n ?? 0) + 1 } })),
+    insertIntoComposer: (scope, text) => set({ composerInsert: { scope, text, n: ++inserts } }),
+    insertTaken: (n) => set((s) => (s.composerInsert?.n === n ? { composerInsert: null } : s)),
     refreshProfileOptions: (profile) => {
       if (!inTauri || freshOptions.has(profile)) return;
       freshOptions.add(profile);

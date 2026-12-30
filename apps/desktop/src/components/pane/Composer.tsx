@@ -256,9 +256,10 @@ export const Composer = memo(function Composer({
   // Text sent here from elsewhere (an answer from the side chat), or just a request for focus (empty text)
   const insert = useStore((s) => (s.composerInsert?.scope === scope ? s.composerInsert : null));
   useEffect(() => {
-    if (!insert) return;
+    if (!insert || useStore.getState().composerInsert !== insert) return;
     if (insert.text) setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${insert.text}` : insert.text));
     textRef.current?.focus({ preventScroll: true });
+    useStore.getState().insertTaken(insert.n);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insert?.n]);
   const typed = (range ? text.slice(range.leadEnd) : text).trim();

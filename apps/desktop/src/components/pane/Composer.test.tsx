@@ -77,3 +77,21 @@ it("draws the command and its hint behind the text", () => {
   expect(html).toContain('<span class="text-command">/review</span> now');
   expect(html).toContain(" [path]</span>");
 });
+
+it("takes text put into the box once, also when the box is shown again", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.body.appendChild(document.createElement("div"));
+  const shown = () => {
+    const root = createRoot(host);
+    act(() => root.render(composer({ scope: "taken" })));
+    const text = host.querySelector("textarea")!.value;
+    act(() => root.unmount());
+    return text;
+  };
+  useStore.getState().insertIntoComposer("taken", "From the PR");
+  expect(shown()).toBe("From the PR");
+  expect(shown()).toBe("From the PR");
+  useStore.getState().insertIntoComposer("taken", "More");
+  expect(shown()).toBe("From the PR\n\nMore");
+  host.remove();
+});
