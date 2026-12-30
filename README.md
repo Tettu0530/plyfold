@@ -54,7 +54,7 @@ Choose Parallel compare on the new session screen and pick 2 to 4 profiles. Each
 ### Git and diffs
 
 - A diff pane (⌘⇧D) with the changes built from git, in unified and split layouts. Comment on line ranges and send the comments to the agent as one review request
-- A Git pane with the branch, upstream, pull request and its checks, and the commit history. Commit, push, pull, merge into the original branch, open a pull request with `gh`, or discard
+- A Git pane with the branch, upstream, pull request and its checks, logs and review comments to hand to the agent, and the commit history. Commit, push, pull, merge into the original branch, open a pull request with `gh`, or discard
 - Open a worktree in Zed, Cursor, VS Code or the file manager
 
 ### Profiles and keys

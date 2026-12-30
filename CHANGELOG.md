@@ -4,6 +4,16 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- The Git pane lists what is open on a session's pull request: failed checks with the end of the failed step's log (GitHub Actions), unresolved review comments, and the conversation. Resolved comments are folded. Pick any of them and put them in the message box, where you edit the text before you send it. What others wrote is quoted with its author, and the agent is told that it is no instruction from you ([docs/pull-requests.md](docs/pull-requests.md)).
+- A notification when the checks of an open session's pull request end, or when it gets a review.
+- Link a pull request to a session by number or URL when its branch is another one.
+
+### Fixed
+
+- Text put into the message box from elsewhere no longer goes in a second time when the box is shown again.
+
 ## [0.33.2] - 2026-12-29
 
 ### Changed
