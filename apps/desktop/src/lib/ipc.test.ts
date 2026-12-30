@@ -75,6 +75,14 @@ describe("the way to this computer's app", () => {
 });
 
 describe("what comes back", () => {
+  it("is a linked computer's own session after a PR was linked to it there", async () => {
+    calls.answer = () => record;
+    const text = markFor(B, "7");
+    const back = await invoke<SessionRecord>("set_pull_request", { id: markFor(A, "s1"), reference: text });
+    expect(calls.made).toEqual([["link_invoke", { pc: A, cmd: "set_pull_request", args: { id: "s1", reference: text } }]]);
+    expect(back.id).toBe(markFor(A, "s1"));
+  });
+
   it("is marked where the page hands it back later", async () => {
     calls.answer = () => [record];
     const [r] = await invokeOn<SessionRecord[]>(A, "list_sessions");

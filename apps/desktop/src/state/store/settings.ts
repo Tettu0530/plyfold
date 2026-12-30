@@ -58,6 +58,7 @@ export const settingsActions = (set: SetState, get: GetState) =>
       notify_delegate: true,
       notify_limit: true,
       notify_stalled: true,
+      notify_pr: true,
       keybindings: {},
       ui_scale: 100,
       thoughts_expanded: false,

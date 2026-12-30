@@ -66,7 +66,22 @@ function unmarked(value: unknown, found: Set<string>): unknown {
 }
 
 /** What a person or an agent wrote is passed on as it is, even if it looks like a mark */
-const TEXTS = new Set(["text", "title", "message", "handoff", "instruction", "command", "output", "data", "attachments", "answer", "query", "reason", "body"]);
+const TEXTS = new Set([
+  "text",
+  "title",
+  "message",
+  "handoff",
+  "instruction",
+  "command",
+  "output",
+  "data",
+  "attachments",
+  "answer",
+  "query",
+  "reason",
+  "body",
+  "reference",
+]);
 
 export function route(args: Args): { pc: string | null; args: Args } {
   const found = new Set<string>();
@@ -138,6 +153,7 @@ const RESULTS: Record<string, (m: Marker, r: unknown) => unknown> = {
       "restore_session",
       "arrange_session",
       "set_run_group",
+      "set_pull_request",
       "combine_comparison",
     ].map((cmd) => [cmd, recordResult]),
   ),
