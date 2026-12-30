@@ -820,7 +820,7 @@ fn is_head(json: &str, branch: Option<&str>) -> bool {
 
 pub fn parse_pr(json: &str) -> Option<PullRequest> {
     // Drawn as links, also on a phone
-    let page = |u: &&str| u.starts_with("https://") || u.starts_with("http://");
+    let page = |u: &&str| crate::pr::is_page(u);
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let at = v["url"].as_str().and_then(crate::pr::parse_address);
     let mut checks = Checks::default();

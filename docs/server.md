@@ -61,6 +61,7 @@ When the server stops it ends agents, terminals and commands, as the app does. `
 
 - It listens on 127.0.0.1 only. From outside it is reached through `tailscale serve`, by devices in your own tailnet, and never through `tailscale funnel`.
 - Pairing with a code lets nobody in. Each device waits until you approve it on the server, in a terminal. Full access for a phone is asked about twice.
+- The server makes its state directory for its owner only. If the folder was there already and others can open it, `run` and `status` say so.
 - `status`, `pair` and the others reach the server through a Unix socket in the state directory (`control/server.sock`). The folder is open to its owner only (0700, the socket 0600), and both sides check the user at the other end. If the path is too long for a socket, it is in `$XDG_RUNTIME_DIR`.
 - Keys are kept in the Secret Service if it works when the server starts. Otherwise they are in `keys/keys.json` in the state directory. **That file is not encrypted**: other users cannot read it, but root, backups and anything that runs as you can. The server refuses the file if it is a link, belongs to someone else, or others may read it. Once the file exists it stays in use; delete the keys in it to go back to the Secret Service.
 - Agents run as the same user as the server. As with the app, one that may run any command could also read the key file or use the socket. Run the server as a user of its own if that matters to you.

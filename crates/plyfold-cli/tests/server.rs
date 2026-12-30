@@ -188,3 +188,25 @@ fn a_folder_is_offered_once_added_and_one_that_brings_programs_only_after_a_pers
     assert!(!list().contains(&plain));
     assert!(std::path::Path::new(&plain).is_dir());
 }
+
+#[test]
+fn what_makes_the_folder_makes_it_for_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = tempfile::tempdir().unwrap();
+    let mode = |dir: &std::path::Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+
+    let first = home.path().join("a/state");
+    let mut set = plyfold(&first, port, &["keys", "set", "work/ANTHROPIC_API_KEY"]).stdin(Stdio::piped()).spawn().unwrap();
+    writeln!(set.stdin.take().unwrap(), "{SECRET}").unwrap();
+    assert!(set.wait().unwrap().success());
+    assert_eq!(mode(&first), 0o700);
+
+    let second = home.path().join("b");
+    let mut run = plyfold(&second, port, &["server", "run"]).spawn().unwrap();
+    let mut said = String::new();
+    BufReader::new(run.stdout.take().unwrap()).read_line(&mut said).unwrap();
+    let _ = run.kill();
+    let _ = run.wait();
+    assert_eq!(mode(&second), 0o700, "{said}");
+}

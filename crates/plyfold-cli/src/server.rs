@@ -129,17 +129,43 @@ impl Window for Terminal {
 }
 
 fn run(state_dir: PathBuf) -> Result<()> {
+    // First of all: whatever writes into the folder next would make it, for everyone to read
+    own_folder(&state_dir)?;
     // Before any thread starts
     plyfold_host::adopt_login_path_in(&state_dir);
-    if !state_dir.exists() {
-        std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&state_dir)?;
-    }
     let store = plyfold_profile::key_file::server_store(&state_dir, crate::KEYCHAIN_SERVICE)?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let done = runtime.block_on(serve(&state_dir, store));
     // What still runs on its threads is not waited for
     runtime.shutdown_timeout(Duration::from_secs(2));
     done
+}
+
+/// Make the state directory for this person only. Conversations, attachments and worktrees are in it. One that is there
+/// keeps its permissions, which may be meant so
+pub fn own_folder(state_dir: &Path) -> std::io::Result<()> {
+    if state_dir.exists() {
+        return Ok(());
+    }
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(state_dir)
+}
+
+/// What to do about a folder other users can look into
+fn open_to_others(state_dir: &Path) -> Option<String> {
+    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(state_dir).ok()?.permissions());
+    let path = state_dir.display().to_string().replace('\'', r"'\''");
+    (mode & 0o077 != 0).then(|| {
+        tr!(
+            "このフォルダーの権限では、ほかのユーザーが会話やファイルを読める可能性があります。自分だけにするには: chmod 700 '{path}'",
+            "With this folder's permissions, other users may be able to read conversations and files. To keep them to yourself: chmod 700 '{path}'",
+            "按此文件夹的权限，其他用户可能会读取对话和文件。若只允许自己访问：chmod 700 '{path}'",
+            "Con los permisos de esta carpeta, otros usuarios podrían leer las conversaciones y los archivos. Para que solo tú accedas: chmod 700 '{path}'",
+            "Com as permissões desta pasta, outros usuários podem conseguir ler as conversas e os arquivos. Para que só você tenha acesso: chmod 700 '{path}'",
+            "Avec les droits de ce dossier, d'autres utilisateurs pourraient lire les conversations et les fichiers. Pour vous les réserver : chmod 700 '{path}'",
+            "이 폴더의 권한으로는 다른 사용자가 대화와 파일을 읽을 수 있습니다. 본인만 접근하게 하려면: chmod 700 '{path}'",
+            "С правами этой папки другие пользователи могут прочитать беседы и файлы. Чтобы доступ был только у вас: chmod 700 '{path}'"
+        )
+    })
 }
 
 async fn serve(state_dir: &Path, store: plyfold_profile::key_file::ServerStore) -> Result<()> {
@@ -170,6 +196,7 @@ async fn serve(state_dir: &Path, store: plyfold_profile::key_file::ServerStore) 
     let server = Server { version: env!("CARGO_PKG_VERSION").into(), page: page::BUILT_IN, key_file: store.file };
     say(format!("Plyfold Server {}", server.version));
     say(folder_line(state_dir));
+    open_to_others(state_dir).into_iter().for_each(say);
     say(keys_line(server.key_file.as_deref()));
     if !server.page {
         say(page::missing());
@@ -267,6 +294,7 @@ pub async fn status(state_dir: &Path) -> Result<()> {
     let status: ServerStatus = ask(state_dir, &Ask::Status).await?;
     say(format!("Plyfold Server {} (PID {})", status.server.version, status.pid));
     say(folder_line(&status.state_dir));
+    open_to_others(&status.state_dir).into_iter().for_each(say);
     say(keys_line(status.server.key_file.as_deref()));
     if !status.server.page {
         say(page::missing());

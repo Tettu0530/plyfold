@@ -366,10 +366,15 @@ fn remark(v: &Value) -> Option<Remark> {
         author: one_line(v["author"]["login"].as_str().unwrap_or("ghost")),
         cut: text.len() < body.len(),
         text,
-        url: v["url"].as_str().filter(|u| u.starts_with("https://") || u.starts_with("http://")).map(str::to_string),
+        url: v["url"].as_str().filter(|u| is_page(u)).map(str::to_string),
         at: v["createdAt"].as_str().or_else(|| v["submittedAt"].as_str()).unwrap_or_default().to_string(),
         review: v["state"].as_str().map(str::to_string),
     })
+}
+
+/// A page to link to, which is also written into prompts: nothing in it may end the line or be unseen
+pub(crate) fn is_page(url: &str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://")) && !url.chars().any(|c| c.is_whitespace() || c.is_control() || hidden(c))
 }
 
 // ---- Cleaning
@@ -444,9 +449,9 @@ fn skip_string(chars: &mut std::iter::Peekable<std::str::Chars>) {
 }
 
 /// Characters that are not seen but are read: text in them would reach an agent past the person who looks at it. The
-/// joiners stay, which some scripts and emoji need
+/// joiners stay, which some scripts and emoji need, and the mark that asks for a coloured emoji
 fn hidden(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{200b}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0e}' | '\u{ffa0}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 #[cfg(test)]
@@ -489,7 +494,9 @@ mod tests {
         assert_eq!(clean("\u{1b}]0;no end\nnext", Returns::Break), "\nnext");
         assert_eq!(clean("a\0\u{8}\u{7f}b\tc", Returns::Break), "ab\tc");
         assert_eq!(clean("x\u{202e}y\u{200b}z\u{e0041}\u{e0042}", Returns::Break), "xyz");
-        assert_eq!(clean("👩\u{200d}💻", Returns::Break), "👩\u{200d}💻");
+        assert_eq!(clean("a\u{fe01}\u{200f}\u{3164}\u{180e}b", Returns::Break), "ab");
+        assert_eq!(clean("👩\u{200d}💻 ❤\u{fe0f}", Returns::Break), "👩\u{200d}💻 ❤\u{fe0f}");
+        assert!(is_page("https://ci.example.com/1?a=b#c") && !is_page("https://x/ y") && !is_page("https://x/\ny") && !is_page("https://x/\u{e0041}"));
         assert_eq!(clean("one\r\ntwo\rthree\u{2028}four", Returns::Break), "one\ntwo\nthree\nfour");
         assert_eq!(clean("ok\n10%\r50%\r100%\r\ndone", Returns::Overwrite), "ok\n100%\ndone");
         assert_eq!(one_line("a\n\n  b\u{1b}[2J"), "a b");

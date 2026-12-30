@@ -11,7 +11,7 @@ use plyfold_profile::SecretStore;
 use plyfold_profile::key_file::server_store;
 use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 
-use crate::server::keys_line;
+use crate::server::{keys_line, own_folder};
 
 pub fn set(state_dir: &Path, account: String) -> Result<()> {
     let value = read(&account)?;
@@ -42,6 +42,7 @@ fn change(state_dir: &Path, there: &Ask, here: impl FnOnce(&dyn SecretStore) -> 
     let file = match runtime.block_on(ask(state_dir, there)) {
         Ok(file) => file,
         Err(AskError::NotRunning) => {
+            own_folder(state_dir)?;
             let store = server_store(state_dir, crate::KEYCHAIN_SERVICE)?;
             here(&*store.secrets)?;
             store.file
