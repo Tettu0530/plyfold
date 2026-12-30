@@ -26,7 +26,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 #[derive(Parser)]
 #[command(name = "plyfold", version, about = "Plyfold without its window: a server, and a developer CLI")]
 struct Cli {
-    /// State directory (default: ~/Library/Application Support/plyfold)
+    /// State directory (default: the app's, ~/.local/share/plyfold on Linux and ~/Library/Application Support/plyfold on macOS)
     #[arg(long, global = true)]
     state_dir: Option<PathBuf>,
     /// Mark a turn as stalled if nothing arrives for this many seconds
