@@ -4,6 +4,15 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- `plyfold server` runs Plyfold without a window, on Linux or macOS, for phones and linked computers. Pairing and approving are done in its terminal. For now it is built from source ([docs/server.md](docs/server.md)).
+- A phone and a linked computer show the setup commands of a repository that wait to be allowed. A phone allows them for one time.
+
+### Changed
+
+- Only one Plyfold at a time can use a state directory. A second one says so and quits.
+
 ## [0.33.2] - 2026-12-29
 
 ### Changed

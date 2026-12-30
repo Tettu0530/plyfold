@@ -80,7 +80,7 @@ See [docs/agents.md](docs/agents.md) for the details.
 - Link your computers: each shows the other's sessions beside its own, and `@` hands work to a profile there
 - It runs over your own Tailscale network. No account, and no server run by Plyfold's makers. Off until you turn it on
 
-See [docs/remote.md](docs/remote.md) for the setup, and what a phone and a linked computer may do.
+See [docs/remote.md](docs/remote.md) for the setup, and what a phone and a linked computer may do. Plyfold can also run without a window on another machine: see [docs/server.md](docs/server.md).
 
 The app also has ⌘K search, notifications for finished turns and permission requests, changeable keyboard shortcuts, in-app updates, and an event log of every ACP message with secrets redacted.
 
