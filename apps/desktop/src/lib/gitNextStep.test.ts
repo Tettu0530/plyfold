@@ -51,6 +51,17 @@ describe("nextGitStep", () => {
     expect(step({ worktree: { commits: 0, merged: false } })).toEqual({ kind: "none", reason: "noCommits" });
   });
 
+  it("does not take a linked PR of another branch for this branch's own", () => {
+    const linked = (over: Partial<PullRequest> = {}) => pr({ other_branch: true, ...over });
+    expect(step({ pr: pr({ state: "MERGED" }) })).toEqual({ kind: "cleanUp" });
+    expect(step({ pr: linked({ state: "MERGED" }) })).toEqual({ kind: "none", reason: "merged" });
+    expect(step({ pr: linked({ checks: { passed: 0, failed: 1, pending: 0 } }) })).toEqual({ kind: "fixChecks" });
+    const worktree = { commits: 2, merged: false, dirty: false, target: "main" } as WtStatus;
+    const can = (known: PullRequest) => gitAllows({ info: info as GitInfo, onSessionBranch: true, worktree, pr: known });
+    expect(can(linked({ state: "MERGED" }))).toMatchObject({ createPr: true, merge: true });
+    expect(can(pr({ state: "MERGED" }))).toMatchObject({ createPr: false, merge: false });
+  });
+
   it("syncs a branch that both sides moved on, and pulls one only the remote moved", () => {
     expect(step({ pr: pr() }, { ahead: 2, behind: 1 })).toEqual({ kind: "sync" });
     expect(step({ pr: pr() }, { behind: 3 })).toEqual({ kind: "pull" });

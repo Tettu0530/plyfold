@@ -47,8 +47,8 @@ export function gitAllows({
     pull: settled && info.behind > 0 && info.ahead === 0,
     sync: settled && !!info.upstream && info.behind > 0 && info.changed === 0,
     // Creating a PR pushes the branch first, so one whose remote branch was deleted is pushed again
-    createPr: clean && !!info.remote_url && pr === null && info.behind === 0,
-    merge: clean && !!worktree.target && pr?.state !== "MERGED",
+    createPr: clean && !!info.remote_url && (pr === null || !!pr?.other_branch) && info.behind === 0,
+    merge: clean && !!worktree.target && (pr?.state !== "MERGED" || !!pr.other_branch),
   };
 }
 
@@ -95,8 +95,9 @@ export function nextGitStep({ info, busy, managed, onSessionBranch, worktree, pr
   if (!info.branch) return { kind: "none", reason: "detached" };
   if (!onSessionBranch) return { kind: "none", reason: "otherBranch" };
   if (info.changed > 0) return { kind: "commit" };
-  // Merged locally into the target, or its PR merged on the host: nothing left but to clean up
-  if (managed && (worktree?.merged || pr?.state === "MERGED")) return { kind: "cleanUp" };
+  // Merged locally into the target, or its PR merged on the host: nothing left but to clean up. A linked PR of another
+  // branch says nothing about the work here
+  if (managed && (worktree?.merged || (pr?.state === "MERGED" && !pr.other_branch))) return { kind: "cleanUp" };
   if (!info.remote_url) return { kind: "none", reason: "noRemote" };
   if (info.ahead > 0 && info.behind > 0) return { kind: "sync" };
   if (info.behind > 0) return { kind: "pull" };

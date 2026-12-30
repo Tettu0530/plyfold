@@ -59,11 +59,11 @@ export function SessionGitIcon({ record: r }: { record: SessionRecord }) {
   const busy = isBusyStatus(r.status);
   useEffect(() => {
     if (!tracked || busy) return;
-    const read = () => requestGitStatus(r.id, version);
+    const read = () => requestGitStatus(r.id, version, !!r.linked_pr);
     read();
     window.addEventListener("focus", read);
     return () => window.removeEventListener("focus", read);
-  }, [tracked, busy, r.id, version]);
+  }, [tracked, busy, r.id, version, r.linked_pr]);
   if (!tracked || !entry) return null;
   // A PR looked up for an older name of the branch says nothing about this one
   const pr = entry.prBranch === entry.info.branch ? entry.pr : undefined;
