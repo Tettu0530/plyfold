@@ -26,7 +26,13 @@ All of them take `--state-dir`. [Tailscale](https://tailscale.com) has to be ins
 
 Profiles and agents are in `config.toml` in the state directory. A key is stored with `plyfold keys set <profile>/<VARIABLE>`, which reads it from the terminal without showing it, or from a pipe. A linked computer cannot change profiles or keys, so edit them on the server, and restart it after a change to `config.toml`.
 
-A phone offers the folders that sessions have used before. On a new server, start the first session in a repository from a linked computer.
+A phone offers the folders that sessions have used before, and the ones you add on the server:
+
+```sh
+plyfold server repo add <folder>      # asks first if its Git settings run programs
+plyfold server repo list
+plyfold server repo remove <folder>   # takes back `add`; the folder itself stays
+```
 
 Only one Plyfold, app or server, can use a state directory at a time. The other `plyfold` commands (`start`, `resume` …) are for development and do not check this: do not use them on the state directory of a running server.
 
@@ -46,7 +52,7 @@ Permission requests, questions, and the setup commands of a repository's `.plyfo
 
 These need a linked computer, or the server's files:
 
-- Trusting a repository. A phone is told that it cannot start there; the session does not wait.
+- Trusting a repository, which `plyfold server repo add` also asks about. A phone is told that it cannot start there; the session does not wait.
 - Commands too long to show in full on a phone. It can only refuse them.
 - Unrestricted access for a workflow, side chats and reviewers.
 - The task queue, which the app's window runs: a server does not start queued tasks.

@@ -1063,6 +1063,8 @@ export interface RepoSettings {
   reviewer: string;
   /** Shell commands that check a result; a comparison can run them in each candidate's worktree */
   checks: string[];
+  /** Added by hand on a server: kept as it is when the rest is saved */
+  added?: boolean;
 }
 
 /** Where a session's repository setup (the setup commands of .plyfold.yaml) stands. `pull`: the pull request from a fork

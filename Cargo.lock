@@ -3369,6 +3369,7 @@ dependencies = [
  "plyfold-i18n",
  "plyfold-profile",
  "plyfold-store",
+ "plyfold-worktree",
  "qrcode",
  "rustix",
  "serde_json",

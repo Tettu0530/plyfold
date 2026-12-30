@@ -9,9 +9,11 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use clap::Subcommand;
+use plyfold_core::UntrustedRepo;
 use plyfold_host::control::{self, Ask, Server, ServerStatus, ask};
 use plyfold_host::{Access, Host, HostOptions, InUse, PairingCode, RemoteDevice, RemoteStatus, Window};
 use plyfold_i18n::tr;
+use plyfold_worktree::trust::OwnProgram;
 use serde_json::Value;
 use tokio::sync::Notify;
 
@@ -34,6 +36,21 @@ pub enum ServerCmd {
     Approve { id: String },
     /// Remove a device
     Remove { id: String },
+    /// The folders a phone can start sessions in
+    Repo {
+        #[command(subcommand)]
+        cmd: RepoCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum RepoCmd {
+    /// List them
+    List,
+    /// Offer a folder before any session worked in it. Asks first if its Git settings run programs
+    Add { folder: PathBuf },
+    /// Take back what `add` did. The folder itself stays
+    Remove { folder: PathBuf },
 }
 
 pub fn main(state_dir: &Path, cmd: ServerCmd) -> Result<()> {
@@ -54,6 +71,7 @@ pub fn main(state_dir: &Path, cmd: ServerCmd) -> Result<()> {
                 approve(&state_dir, &device).await
             }
             ServerCmd::Remove { id } => remove(&state_dir, &id).await,
+            ServerCmd::Repo { cmd } => repo(&state_dir, cmd).await,
         }
     })
 }
@@ -573,6 +591,126 @@ async fn remove(state_dir: &Path, id: &str) -> Result<()> {
     }
     say(if sure { removed() } else { unchanged() });
     Ok(())
+}
+
+async fn repo(state_dir: &Path, cmd: RepoCmd) -> Result<()> {
+    match cmd {
+        RepoCmd::List => {
+            let folders: Vec<String> = ask(state_dir, &Ask::Repos).await?;
+            if folders.is_empty() {
+                let add = command(state_dir, "repo add <folder>");
+                say(tr!(
+                    "フォルダーはまだありません。次で追加できます: {add}",
+                    "There are no folders yet. To add one: {add}",
+                    "还没有文件夹。可用以下命令添加：{add}",
+                    "Todavía no hay carpetas. Para añadir una: {add}",
+                    "Ainda não há pastas. Para adicionar uma: {add}",
+                    "Il n'y a pas encore de dossier. Pour en ajouter un : {add}",
+                    "아직 폴더가 없습니다. 추가하려면: {add}",
+                    "Папок пока нет. Чтобы добавить: {add}"
+                ));
+            }
+            folders.iter().for_each(|folder| say(plain(folder)));
+        }
+        RepoCmd::Add { folder } => {
+            let path = std::fs::canonicalize(&folder).map_err(|e| anyhow::anyhow!("{}: {e}", folder.display()))?;
+            let undecided: Option<UntrustedRepo> = ask(state_dir, &Ask::LookAtRepo { path: path.clone() }).await?;
+            if let Some(repo) = &undecided
+                && !trusts(repo)?
+            {
+                say(unchanged());
+                return Ok(());
+            }
+            ask::<Value>(state_dir, &Ask::AddRepo { path: path.clone(), trust: undecided.is_some() }).await?;
+            let path = plain(&path.display().to_string());
+            say(tr!(
+                "追加しました: {path}",
+                "Added: {path}",
+                "已添加：{path}",
+                "Añadida: {path}",
+                "Adicionada: {path}",
+                "Ajouté : {path}",
+                "추가했습니다: {path}",
+                "Добавлено: {path}"
+            ));
+        }
+        RepoCmd::Remove { folder } => {
+            // One that is gone can be removed too
+            let path = std::fs::canonicalize(&folder).or_else(|_| std::path::absolute(&folder))?;
+            let offered: bool = ask(state_dir, &Ask::RemoveRepo { path: path.clone() }).await?;
+            let path = plain(&path.display().to_string());
+            say(if offered {
+                tr!(
+                    "セッションや設定があるため、一覧に残ります: {path}",
+                    "It stays in the list, because it has sessions or settings: {path}",
+                    "因为有会话或设置，它仍会留在列表中：{path}",
+                    "Sigue en la lista porque tiene sesiones o ajustes: {path}",
+                    "Continua na lista porque tem sessões ou configurações: {path}",
+                    "Il reste dans la liste, car il a des sessions ou des réglages : {path}",
+                    "세션이나 설정이 있어 목록에 남습니다: {path}",
+                    "Остаётся в списке, так как есть сеансы или настройки: {path}"
+                )
+            } else {
+                tr!(
+                    "一覧から外しました: {path}",
+                    "Removed from the list: {path}",
+                    "已从列表中移除：{path}",
+                    "Quitada de la lista: {path}",
+                    "Removida da lista: {path}",
+                    "Retiré de la liste : {path}",
+                    "목록에서 제거했습니다: {path}",
+                    "Удалено из списка: {path}"
+                )
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Show what the repository would have git run, as the app does, and ask
+fn trusts(repo: &UntrustedRepo) -> Result<bool> {
+    needs_terminal()?;
+    say(plain(&repo.path));
+    say(if repo.unreadable {
+        tr!(
+            "このリポジトリの Git の設定を読み取れません。このパソコンでプログラムを実行する可能性があります。",
+            "This repository's Git settings could not be read. They may run programs on this computer.",
+            "无法读取此仓库的 Git 设置。它可能会在这台电脑上运行程序。",
+            "No se pudo leer la configuración de Git de este repositorio. Puede ejecutar programas en este equipo.",
+            "Não foi possível ler as configurações do Git deste repositório. Elas podem executar programas neste computador.",
+            "Impossible de lire les réglages Git de ce dépôt. Ils peuvent exécuter des programmes sur cet ordinateur.",
+            "이 저장소의 Git 설정을 읽을 수 없습니다. 이 컴퓨터에서 프로그램을 실행할 수 있습니다.",
+            "Не удалось прочитать настройки Git этого репозитория. Они могут запускать программы на этом компьютере."
+        )
+    } else {
+        tr!(
+            "このリポジトリの Git の設定は、このパソコンでプログラムを実行します。",
+            "This repository's Git settings run programs on this computer.",
+            "此仓库的 Git 设置会在这台电脑上运行程序。",
+            "La configuración de Git de este repositorio ejecuta programas en este equipo.",
+            "As configurações do Git deste repositório executam programas neste computador.",
+            "Les réglages Git de ce dépôt exécutent des programmes sur cet ordinateur.",
+            "이 저장소의 Git 설정은 이 컴퓨터에서 프로그램을 실행합니다.",
+            "Настройки Git этого репозитория запускают программы на этом компьютере."
+        )
+    });
+    for program in &repo.programs {
+        say(match program {
+            OwnProgram::Setting { key, value } => format!("  {} = {}", plain(key), plain(value)),
+            OwnProgram::Hook { name } => format!("  hooks/{}", plain(name)),
+        });
+    }
+    say(tr!(
+        "このリポジトリを信頼しますか？",
+        "Trust this repository?",
+        "信任此仓库？",
+        "¿Confiar en este repositorio?",
+        "Confiar neste repositório?",
+        "Faire confiance à ce dépôt ?",
+        "이 저장소를 신뢰할까요?",
+        "Доверять этому репозиторию?"
+    ));
+    Ok(answer("yes / Enter > ").is_some_and(|a| a.trim().eq_ignore_ascii_case("yes")))
 }
 
 fn answer(question: &str) -> Option<String> {

@@ -28,6 +28,9 @@ pub struct RepoSettings {
     /// Shell commands that check a result (tests, a type check, a build). A comparison can run them in every
     /// candidate's worktree and show how each one went
     pub checks: Vec<String>,
+    /// Added by hand on a server, so that it can be picked before any session worked in it
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub added: bool,
 }
 
 impl RepoSettings {
@@ -39,6 +42,7 @@ impl RepoSettings {
             && self.review.trim().is_empty()
             && self.reviewer.trim().is_empty()
             && self.checks.is_empty()
+            && !self.added
     }
 
     /// Whether a permission request for this tool kind is allowed without asking

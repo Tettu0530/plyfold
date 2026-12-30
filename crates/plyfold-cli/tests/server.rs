@@ -157,3 +157,34 @@ fn a_key_goes_to_the_servers_file_and_is_shown_nowhere() {
     let said: Vec<String> = server.lines.try_iter().collect();
     assert!(!said.join("\n").contains(SECRET));
 }
+
+#[test]
+fn a_folder_is_offered_once_added_and_one_that_brings_programs_only_after_a_person_trusts_it() {
+    let server = Server::start();
+    let home = tempfile::tempdir().unwrap();
+    let git = |dir: &std::path::Path, args: &[&str]| assert!(Command::new("git").arg("-C").arg(dir).args(args).status().unwrap().success());
+    let made = |name: &str| {
+        let dir = std::fs::canonicalize(home.path()).unwrap().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        dir.display().to_string()
+    };
+    let (plain, brings) = (made("plain"), made("brings"));
+    git(brings.as_ref(), &["config", "core.fsmonitor", "./watch.sh"]);
+    let list = || text(&server.ask(&["server", "repo", "list"]));
+    assert!(!list().contains(&plain));
+
+    let added = server.ask(&["server", "repo", "add", &plain]);
+    assert!(added.status.success(), "{}", text(&added));
+    // What is piped in is not a person
+    let mut add = server.command(&["server", "repo", "add", &brings]).stdin(Stdio::piped()).spawn().unwrap();
+    let _ = add.stdin.take().unwrap().write_all(b"yes\n");
+    let refused = add.wait_with_output().unwrap();
+    assert!(!refused.status.success() && text(&refused).contains("Run this in a terminal"), "{}", text(&refused));
+    assert!(list().contains(&plain) && !list().contains(&brings), "{}", list());
+    assert!(!server.ask(&["server", "repo", "add", &format!("{plain}/missing")]).status.success());
+
+    assert!(server.ask(&["server", "repo", "remove", &plain]).status.success());
+    assert!(!list().contains(&plain));
+    assert!(std::path::Path::new(&plain).is_dir());
+}

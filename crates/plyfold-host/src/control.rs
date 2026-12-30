@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use plyfold_core::repos::RepoSettings;
+use plyfold_core::{CoreError, Engine};
 use plyfold_i18n::tr;
 use plyfold_profile::private::{own_uid, private_dir};
 use serde::de::DeserializeOwned;
@@ -56,6 +58,21 @@ pub enum Ask {
     },
     DeleteKey {
         account: String,
+    },
+    /// The folders a session can start in (Vec<String>)
+    Repos,
+    /// What the repository around the folder would have git run, if the person has not decided (Option<UntrustedRepo>)
+    LookAtRepo {
+        path: PathBuf,
+    },
+    /// Offer the folder. `trust`: the person was shown what LookAtRepo said, and trusts it
+    AddRepo {
+        path: PathBuf,
+        trust: bool,
+    },
+    /// No longer offer it. Whether it is offered still, because sessions worked there (bool)
+    RemoveRepo {
+        path: PathBuf,
     },
 }
 
@@ -200,9 +217,39 @@ async fn carry_out(host: &Arc<Host>, server: Server, ask: Ask) -> CmdResult<Valu
             known(&id)?;
             remote::remote_unpair(host, id).await.map(|()| Value::Null)
         }
+        Ask::Repos => with_engine(host, |engine| Ok(remote::folders(engine))).await,
+        Ask::LookAtRepo { path } => with_engine(host, move |engine| engine.untrusted_repo(&path)).await,
+        Ask::AddRepo { path, trust } => with_engine(host, move |engine| add_repo(engine, &path, trust)).await,
+        Ask::RemoveRepo { path } => with_engine(host, move |engine| remove_repo(engine, &path)).await,
         Ask::SetKey { account, value } => keep(host, server, move |secrets| secrets.set(&account, &value)).await,
         Ask::DeleteKey { account } => keep(host, server, move |secrets| secrets.delete(&account)).await,
     }
+}
+
+async fn with_engine<T: Serialize + Send + 'static>(host: &Host, act: impl FnOnce(&Engine) -> Result<T, CoreError> + Send + 'static) -> CmdResult<Value> {
+    let engine = host.engine.clone();
+    value(tokio::task::spawn_blocking(move || act(&engine)).await.map_err(err)?.map_err(err)?)
+}
+
+fn add_repo(engine: &Engine, path: &Path, trust: bool) -> Result<(), CoreError> {
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(CoreError::NoFolder(path.display().to_string()));
+    }
+    if trust {
+        engine.trust_repo(path)?;
+    }
+    engine.check_repo(path)?;
+    let path = path.to_string_lossy();
+    engine.set_repo_settings(&path, RepoSettings { added: true, ..engine.repo_settings(&path) })
+}
+
+fn remove_repo(engine: &Engine, path: &Path) -> Result<bool, CoreError> {
+    let path = path.to_string_lossy();
+    let settings = engine.repo_settings(&path);
+    if settings.added {
+        engine.set_repo_settings(&path, RepoSettings { added: false, ..settings })?;
+    }
+    Ok(engine.known_repos()?.iter().any(|known| *known == path))
 }
 
 type Kept = Result<(), plyfold_profile::ProfileError>;
