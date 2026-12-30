@@ -840,6 +840,7 @@ pub fn parse_pr(json: &str) -> Option<PullRequest> {
                     Some(workflow) => format!("{workflow} / {name}"),
                     None => name.to_string(),
                 };
+                let name = crate::pr::one_line(&name);
                 let url = c["detailsUrl"].as_str().or_else(|| c["targetUrl"].as_str()).filter(page).map(str::to_string);
                 let job = url.as_deref().and_then(|url| at.as_ref()?.job(url));
                 failing.push(FailedCheck { name, url, job });
@@ -849,7 +850,7 @@ pub fn parse_pr(json: &str) -> Option<PullRequest> {
     Some(PullRequest {
         number: v["number"].as_u64()?,
         url: v["url"].as_str().filter(page)?.to_string(),
-        title: v["title"].as_str().unwrap_or_default().to_string(),
+        title: crate::pr::one_line(v["title"].as_str().unwrap_or_default()),
         state: v["state"].as_str().unwrap_or("OPEN").to_string(),
         draft: v["isDraft"].as_bool().unwrap_or(false),
         review: v["reviewDecision"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
