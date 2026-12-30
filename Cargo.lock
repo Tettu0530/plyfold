@@ -3365,9 +3365,14 @@ dependencies = [
  "anyhow",
  "clap",
  "plyfold-core",
+ "plyfold-host",
+ "plyfold-i18n",
  "plyfold-profile",
  "plyfold-store",
+ "qrcode",
+ "rustix",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

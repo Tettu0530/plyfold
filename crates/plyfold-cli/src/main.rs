@@ -1,4 +1,12 @@
-//! plyfold: headless developer CLI (exercises the engine end to end)
+//! plyfold: Plyfold without its window. `plyfold server` runs it for phones and other computers; the other commands are a
+//! developer CLI that exercises the engine end to end
+
+#[cfg(unix)]
+mod key;
+#[cfg(unix)]
+mod page;
+#[cfg(unix)]
+mod server;
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -14,7 +22,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 #[derive(Parser)]
-#[command(name = "plyfold", about = "Plyfold developer CLI")]
+#[command(name = "plyfold", version, about = "Plyfold without its window: a server, and a developer CLI")]
 struct Cli {
     /// State directory (default: ~/Library/Application Support/plyfold)
     #[arg(long, global = true)]
@@ -61,7 +69,13 @@ enum Cmd {
         #[arg(long)]
         worktree: bool,
     },
-    /// Store API keys in the Keychain (value is read interactively; account is <name>/<VAR>)
+    /// Use this computer from a phone or from Plyfold on another computer, through Tailscale
+    #[cfg(unix)]
+    Server {
+        #[command(subcommand)]
+        cmd: server::ServerCmd,
+    },
+    /// Store API keys in the OS credential store, or where the server keeps them (value is read interactively; account is <name>/<VAR>)
     Keys {
         #[command(subcommand)]
         cmd: KeysCmd,
@@ -76,15 +90,23 @@ enum KeysCmd {
 
 const KEYCHAIN_SERVICE: &str = "plyfold";
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // An agent of the server started this program, for its way to the other sessions
+    #[cfg(unix)]
+    if plyfold_host::ran_as_session_mailbox() {
+        return Ok(());
+    }
     let cli = Cli::parse();
     let state_dir = cli.state_dir.clone().unwrap_or_else(default_state_dir);
-
-    if let Cmd::Keys { cmd } = &cli.cmd {
-        return keys(cmd);
+    match cli.cmd {
+        #[cfg(unix)]
+        Cmd::Server { cmd } => server::main(&state_dir, cmd),
+        Cmd::Keys { cmd } => keys(&state_dir, cmd),
+        _ => tokio::runtime::Runtime::new()?.block_on(develop(cli, state_dir)),
     }
+}
 
+async fn develop(cli: Cli, state_dir: PathBuf) -> Result<()> {
     let mut config = Config::load(&state_dir.join("config.toml"))?;
     // The built-in mock uses the mock agent next to this CLI binary (for development)
     if let Some(mock) = config.agents.get_mut("mock")
@@ -184,17 +206,33 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::Profiles | Cmd::Keys { .. } => unreachable!(),
+        #[cfg(unix)]
+        Cmd::Server { .. } => unreachable!(),
     }
     Ok(())
 }
 
-fn keys(cmd: &KeysCmd) -> Result<()> {
+fn keys(state_dir: &std::path::Path, cmd: KeysCmd) -> Result<()> {
     use std::process::Command;
-    match cmd {
+    if let KeysCmd::Set { account } = &cmd
+        && !account.contains('/')
+    {
+        bail!("Account must be in the form <name>/<VAR> (e.g. work/ANTHROPIC_API_KEY)");
+    }
+    // A development build can be told to use the server's file on macOS too (key_file.rs)
+    #[cfg(unix)]
+    if !cfg!(target_os = "macos") || (cfg!(debug_assertions) && std::env::var_os("PLYFOLD_KEY_FILE").is_some()) {
+        server::speak_as_the_terminal();
+        let state_dir = std::path::absolute(state_dir)?;
+        return match cmd {
+            KeysCmd::Set { account } => key::set(&state_dir, account),
+            KeysCmd::Delete { account } => key::delete(&state_dir, account),
+        };
+    }
+    #[cfg(not(unix))]
+    let _ = state_dir;
+    match &cmd {
         KeysCmd::Set { account } => {
-            if !account.contains('/') {
-                bail!("Account must be in the form <name>/<VAR> (e.g. work/ANTHROPIC_API_KEY)");
-            }
             eprintln!("Enter the value for {account} (twice, to confirm)");
             // Never pass the value as an argument; `security` reads it without echoing
             let ok = Command::new("security").args(["add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"]).status()?.success();
