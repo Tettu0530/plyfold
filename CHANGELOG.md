@@ -4,6 +4,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-30
+
 ### Added
 
 - `plyfold server` runs Plyfold without a window, on Linux or macOS, for phones and linked computers. Pairing and approving are done in its terminal, and `plyfold server repo add` offers a folder to phones. `install.sh` installs it on Linux (x64 and ARM64) and `plyfold server install` starts it with the machine ([docs/server.md](docs/server.md)).
@@ -1275,6 +1277,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.34.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.34.0
 [0.33.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.2
 [0.33.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.1
 [0.33.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.0
