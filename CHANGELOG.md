@@ -20,6 +20,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Text put into the message box from elsewhere no longer goes in a second time when the box is shown again.
 
+### Security
+
+- On Linux, the libraries that speak to the desktop (zbus, zvariant) are updated. Other programs on the same computer could cut the app off from it or use up its memory.
+
 ## [0.33.2] - 2026-12-29
 
 ### Changed
