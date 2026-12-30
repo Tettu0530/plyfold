@@ -23,6 +23,8 @@ import { leaves } from "../layout";
 import { changeView } from "./views";
 import { computerOf } from "@/lib/computerMark";
 import { standsForUltra, withRun } from "./ultraRuns";
+import { forgetPr } from "../gitStatus";
+import { watchPrs } from "../prWatch";
 import { followLinks, rememberedSessions } from "./links";
 
 /** Engine event listener (only one per window, even if the store is reloaded during development) */
@@ -86,6 +88,7 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
         // A finished turn can leave one more loaded transcript nobody is looking at. The turn ends before the
         // session turns idle, so its status change is what makes it a candidate
         if (e.type === "turn_ended" || (e.type === "status" && !BUSY.includes(e.status))) scheduleEviction();
+        if (e.type === "workspace_changed" && (get().records[e.session.id]?.linked_pr ?? null) !== (e.session.linked_pr ?? null)) forgetPr(e.session.id);
         if (e.type === "resume_scheduled") {
           set((s) => {
             const resumes = { ...s.resumes };
@@ -297,6 +300,7 @@ export const engineActions = (set: SetState, get: GetState, savedView: SessionLa
       // Only the selected tab of each pane; the others load when first selected (SessionPane, SubagentPane)
       for (const id of visibleSessions(get())) if (id && get().sessions[id] && !computerOf(id)) void loadSession(id).catch(console.error);
       void followLinks();
+      watchPrs();
     },
   } satisfies Partial<State>;
 };

@@ -198,6 +198,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     effort: loadEffort(),
     unread: {},
     backgroundNotices: [],
+    prNotices: [],
+    notePr: (notice) =>
+      set((s) => ({ prNotices: [...s.prNotices.filter((n) => n.sessionId !== notice.sessionId || n.news.about !== notice.news.about), notice] })),
     readAttention: readComparisonSessions<{ status: SessionRecord["status"]; at: number }>(READ_ATTENTION_KEY),
     markNotificationsRead: (targets) =>
       set((s) => {
@@ -205,6 +208,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
         const unread = { ...s.unread };
         const readAttention = { ...s.readAttention };
         let backgroundNotices = s.backgroundNotices;
+        let prNotices = s.prNotices;
         for (const target of targets) {
           const { sessionId, at } = target;
           switch (target.kind) {
@@ -214,6 +218,9 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             case "background":
               backgroundNotices = backgroundNotices.filter((notice) => notice.sessionId !== sessionId || notice.taskId !== target.taskId || notice.at !== at);
               break;
+            case "pr":
+              prNotices = prNotices.filter((n) => n.sessionId !== sessionId || n.news.about !== target.about || n.at !== at);
+              break;
             case "attention": {
               // Read until the session leaves this status: a rename or a restart does not bring it back
               const record = s.sessions[sessionId]?.record;
@@ -222,7 +229,7 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
             }
           }
         }
-        return { unread, backgroundNotices, readAttention };
+        return { unread, backgroundNotices, prNotices, readAttention };
       }),
     ...forkActions(set, get),
     ...manageActions(set, get),

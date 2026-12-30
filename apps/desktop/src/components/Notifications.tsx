@@ -1,10 +1,11 @@
-import { Bell, Check, type LucideIcon, Monitor, Smartphone } from "lucide-react";
+import { Bell, Check, CircleCheck, CircleX, type LucideIcon, MessageSquare, Monitor, Smartphone } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { POPOVER_FIT, Popover, PopoverContent, PopoverList, PopoverTrigger } from "@/components/ui/popover";
 import { useT, type MessageKey } from "@/i18n";
 import { age } from "@/lib/format";
+import { prNewsText } from "@/lib/prNews";
 import type { SessionStatus, WaitingDevice } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useStore, visibleSessions, isAsking, isListedRecord, type NotificationReadTarget } from "@/state/store";
@@ -17,7 +18,8 @@ interface Item {
   title: string;
   status: SessionStatus;
   asking?: boolean;
-  background?: { id: string; Icon: LucideIcon; detail: string };
+  /** What it is about, when that is not the session itself: a background task, its PR */
+  about?: { id: string; Icon: LucideIcon; detail: string };
   reason: string;
   color: string;
   at: number;
@@ -42,6 +44,7 @@ export function Notifications({ bar = false }: { bar?: boolean }) {
   const pending = useStore((s) => s.pending);
   const unread = useStore((s) => s.unread);
   const backgroundNotices = useStore((s) => s.backgroundNotices);
+  const prNotices = useStore((s) => s.prNotices);
   const readAttention = useStore((s) => s.readAttention);
   const markNotificationsRead = useStore((s) => s.markNotificationsRead);
   const waiting = useLinks((l) => l.waiting);
@@ -116,9 +119,26 @@ export function Notifications({ bar = false }: { bar?: boolean }) {
         urgent: false,
         read: false,
         target: { kind: "background", sessionId: notice.sessionId, taskId: notice.taskId, at: notice.at },
-        background: { id: task.id, Icon, detail: task.summary || task.description || task.name || task.id },
+        about: { id: task.id, Icon, detail: task.summary || task.description || task.name || task.id },
       });
     }
+  }
+  for (const { sessionId, news, number, title, at } of prNotices) {
+    const record = records[sessionId];
+    if (!record || !isListedRecord(record)) continue;
+    const Icon = news.about === "review" ? MessageSquare : news.passed ? CircleCheck : CircleX;
+    items.push({
+      id: sessionId,
+      title: record.title,
+      status: record.status,
+      reason: prNewsText(t, number, news),
+      color: news.about === "review" ? "text-muted-foreground" : news.passed ? "text-working" : "text-error",
+      at,
+      urgent: false,
+      read: false,
+      target: { kind: "pr", sessionId, about: news.about, at },
+      about: { id: news.about, Icon, detail: title },
+    });
   }
   items.sort((a, b) => Number(b.urgent) - Number(a.urgent) || b.at - a.at);
   const unreadItems = items.filter((i) => !i.read);
@@ -200,10 +220,10 @@ export function Notifications({ bar = false }: { bar?: boolean }) {
           ))}
           {items.length + devices === 0 && <p className="px-2 pb-2 text-xs text-muted-foreground">{t("notifications.empty")}</p>}
           {items.map((i) => {
-            const Icon = i.background?.Icon;
+            const Icon = i.about?.Icon;
             return (
               <div
-                key={JSON.stringify([i.target.kind, i.id, i.background?.id, i.at])}
+                key={JSON.stringify([i.target.kind, i.id, i.about?.id, i.at])}
                 className="flex items-start rounded-md hover:bg-accent focus-within:bg-accent"
               >
                 <button
@@ -211,7 +231,11 @@ export function Notifications({ bar = false }: { bar?: boolean }) {
                   onClick={() => {
                     if (!i.read) markNotificationsRead([i.target]);
                     setOpen(false);
-                    void useStore.getState().switchToSession(i.id);
+                    // Its failures and comments are listed there
+                    void useStore
+                      .getState()
+                      .switchToSession(i.id)
+                      .then(() => i.target.kind === "pr" && useStore.getState().openDiff(i.id, "git"));
                   }}
                   className="flex min-w-0 grow items-start gap-2.5 rounded-md px-2 py-1.5 text-left"
                 >
@@ -223,9 +247,9 @@ export function Notifications({ bar = false }: { bar?: boolean }) {
                   <span className="flex min-w-0 grow flex-col gap-0.5">
                     <span className="truncate">{i.title}</span>
                     <span className={cn("text-xs", i.color)}>{i.reason}</span>
-                    {i.background && (
-                      <span className="line-clamp-2 text-xs text-muted-foreground" title={i.background.detail}>
-                        {i.background.detail}
+                    {i.about && (
+                      <span className="line-clamp-2 text-xs text-muted-foreground" title={i.about.detail}>
+                        {i.about.detail}
                       </span>
                     )}
                   </span>

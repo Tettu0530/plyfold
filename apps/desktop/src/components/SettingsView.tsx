@@ -52,7 +52,7 @@ const SECTIONS: { id: string; label: MessageKey; Icon: typeof Info }[] = [
 
 /** Notifications come as two choices; the kinds within each are switched together */
 const NEEDS = ["notify_permission", "notify_limit", "notify_stalled"] as const;
-const DONE = ["notify_turn_end", "notify_delegate", "notify_workflow"] as const;
+const DONE = ["notify_turn_end", "notify_delegate", "notify_workflow", "notify_pr"] as const;
 
 /** Settings screen. Expands out of the sidebar's Settings item. Changes are saved immediately */
 export function SettingsView() {
