@@ -137,7 +137,7 @@ pub(crate) struct Devices {
 /// What a device may do. Operating is as good as running commands here: the agent does what it is told
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Access {
+pub enum Access {
     #[default]
     View,
     Operate,
@@ -290,6 +290,10 @@ impl Remote {
         if !on {
             *self.pairing.lock().unwrap() = None;
         }
+    }
+
+    pub(crate) fn listening(&self) -> (u16, Result<bool, String>) {
+        (*PORT, self.listening.lock().unwrap().clone())
     }
 
     /// Let nobody in any more, and leave the address in Tailscale for the next start
@@ -2358,37 +2362,52 @@ fn trim(v: &mut Value, limit: usize) {
     }
 }
 
-#[derive(Serialize)]
-pub(crate) struct RemoteDevice {
-    id: String,
-    name: String,
-    created_at: i64,
-    last_seen: i64,
-    approved: bool,
-    access: Access,
-    computer: bool,
+#[derive(Serialize, Deserialize)]
+pub struct RemoteDevice {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_seen: i64,
+    pub approved: bool,
+    pub access: Access,
+    pub computer: bool,
     /// It gets notifications
-    notifies: bool,
+    pub notifies: bool,
 }
 
-#[derive(Serialize)]
-pub(crate) struct RemoteStatus {
-    listening: bool,
+#[derive(Serialize, Deserialize)]
+pub struct RemoteStatus {
+    pub listening: bool,
     /// Why the server could not start
-    error: Option<String>,
+    pub error: Option<String>,
     /// "missing" / "stopped" / "ready"
-    tailscale: &'static str,
+    pub tailscale: String,
     /// What to open on the phone, once Tailscale passes it on to this server
-    address: Option<String>,
+    pub address: Option<String>,
     /// The address as a QR code (SVG)
-    qr: Option<String>,
+    pub qr: Option<String>,
     /// Its certificate is being made
-    warming: bool,
+    pub warming: bool,
     /// Where the person allows it for their network, which Tailscale asks for once
-    consent: Option<String>,
+    pub consent: Option<String>,
     /// What Tailscale said when it refused
-    refused: Option<String>,
-    devices: Vec<RemoteDevice>,
+    pub refused: Option<String>,
+    pub devices: Vec<RemoteDevice>,
+}
+
+/// The devices on the list, those that wait to be let in included
+pub(crate) fn remote_devices(state: &Host) -> Vec<RemoteDevice> {
+    let shown = state.remote.devices.shown().into_iter().map(|d| RemoteDevice {
+        id: d.id,
+        name: d.name,
+        created_at: d.created_at,
+        last_seen: d.last_seen,
+        approved: d.approved,
+        access: d.access,
+        computer: d.computer,
+        notifies: d.push.is_some(),
+    });
+    shown.collect()
 }
 
 /// For the Plyfold Remote screen
@@ -2423,29 +2442,15 @@ pub(crate) async fn remote_status(state: &Host) -> CmdResult<RemoteStatus> {
         Ok(on) => (on, None),
         Err(e) => (false, Some(e)),
     };
-    let devices = remote
-        .devices
-        .shown()
-        .into_iter()
-        .map(|d| RemoteDevice {
-            id: d.id,
-            name: d.name,
-            created_at: d.created_at,
-            last_seen: d.last_seen,
-            approved: d.approved,
-            access: d.access,
-            computer: d.computer,
-            notifies: d.push.is_some(),
-        })
-        .collect();
+    let devices = remote_devices(state);
     let warming = remote.warming.load(Ordering::Relaxed);
-    Ok(RemoteStatus { listening, error, tailscale, address, qr, warming, consent, refused, devices })
+    Ok(RemoteStatus { listening, error, tailscale: tailscale.into(), address, qr, warming, consent, refused, devices })
 }
 
-#[derive(Serialize)]
-pub(crate) struct PairingCode {
-    code: String,
-    expires_at: i64,
+#[derive(Serialize, Deserialize)]
+pub struct PairingCode {
+    pub code: String,
+    pub expires_at: i64,
 }
 
 /// A new code for one phone. An earlier code stops working

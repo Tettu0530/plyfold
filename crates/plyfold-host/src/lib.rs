@@ -2,6 +2,8 @@
 //! Tauri
 
 mod commands;
+#[cfg(unix)]
+pub mod control;
 mod dirs;
 mod dispatch;
 mod files;
@@ -29,6 +31,7 @@ pub use commands::settings::{AppSettings, SYSTEM_THEME, THEMES};
 pub use dispatch::{COMMANDS, Reply, STREAMS, Sink, dispatch, stream};
 pub use host::{CmdResult, Host, HostOptions, NoWindow, Window, blocking, err, expand_home, install_tls};
 pub use in_use::InUse;
+pub use remote::{Access, PairingCode, RemoteDevice, RemoteStatus};
 pub use shell_path::{adopt_login_path, adopt_login_path_in};
 
 use host::resolve_mock_agent;

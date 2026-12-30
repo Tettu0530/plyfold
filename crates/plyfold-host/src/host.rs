@@ -155,6 +155,21 @@ impl Host {
         self.remote.set_enabled(true);
     }
 
+    /// The devices on Remote's list, those that wait to be let in included
+    pub fn devices(&self) -> Vec<remote::RemoteDevice> {
+        remote::remote_devices(self)
+    }
+
+    /// The port Remote uses on this computer, and whether it has it yet, or why not
+    pub fn listening(&self) -> (u16, Result<bool, String>) {
+        self.remote.listening()
+    }
+
+    /// The language the person chose, if it is not the system's
+    pub fn language(&self) -> Option<String> {
+        Some(self.settings.read().unwrap().language.clone()).filter(|l| l != "auto")
+    }
+
     /// End what runs here before the program does: agents, terminals, commands and clones. As when the app quits, sessions
     /// can be opened again at the next start, and Tailscale keeps the address
     pub async fn stop(&self) {
@@ -220,7 +235,7 @@ pub async fn blocking<T: Send + 'static>(state: &Host, f: impl FnOnce(&Engine) -
 /// Where sessions are kept. A development build (npm run tauri dev) uses its own folder inside the state directory,
 /// so running it beside the installed app never mixes their sessions; profiles and settings stay shared.
 /// PLYFOLD_DATA_DIR overrides both
-fn data_dir(state_dir: &Path) -> PathBuf {
+pub(crate) fn data_dir(state_dir: &Path) -> PathBuf {
     if let Some(d) = std::env::var_os("PLYFOLD_DATA_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(d);
     }
