@@ -133,9 +133,9 @@ fn merge(first: &str, rest: &str) -> String {
 }
 
 #[cfg(not(windows))]
-fn cache_file() -> PathBuf {
+fn cache_file(state_dir: &Path) -> PathBuf {
     // The installed app and a development build look up the same CLIs, so this stays in the shared state directory
-    plyfold_profile::default_state_dir().join("login-path")
+    state_dir.join("login-path")
 }
 
 /// A usable cache for this start. `refresh` means the login shell is read after PATH is published, and the file is
@@ -229,19 +229,18 @@ fn macos_fallback(home: &str) -> String {
 
 /// The PATH to put in front, and whether to refresh the cache in the background after this start.
 #[cfg(not(windows))]
-fn shell_path(home: &str) -> (String, bool) {
-    let dest = cache_file();
+fn shell_path(home: &str, dest: &Path) -> (String, bool) {
     #[cfg(target_os = "linux")]
     let extra = linux_fallback(home);
     #[cfg(not(target_os = "linux"))]
     let extra = macos_fallback(home);
-    if let Some(hit) = cached_start(&dest) {
+    if let Some(hit) = cached_start(dest) {
         return (merge(&hit.path, &extra), hit.refresh);
     }
     // Nothing usable on disk. This first start is the one that waits; the answer is kept for the next one.
     let read = login_shell_path().unwrap_or_default();
     if !read.is_empty() {
-        let _ = write_cache(&dest, &read);
+        let _ = write_cache(dest, &read);
     }
     let path = if read.is_empty() { extra } else { merge(&read, &extra) };
     (path, false)
@@ -250,36 +249,42 @@ fn shell_path(home: &str) -> (String, bool) {
 /// Read the login shell after startup and write the cache for the next start. A shell that does not answer leaves the
 /// file as it is.
 #[cfg(not(windows))]
-fn refresh_cached_path() {
-    let dest = cache_file();
+fn refresh_cached_path(dest: &Path) {
     if let Some(path) = login_shell_path() {
-        let _ = write_cache(&dest, &path);
+        let _ = write_cache(dest, &path);
     }
 }
 
 #[cfg(not(windows))]
-fn schedule_refresh(refresh: bool) {
+fn schedule_refresh(refresh: bool, dest: PathBuf) {
     // set_var is unsound once another thread is running, so this is called only after PATH is published.
     if refresh {
-        let _ = std::thread::spawn(refresh_cached_path);
+        let _ = std::thread::spawn(move || refresh_cached_path(&dest));
     }
 }
 
 /// Call before anything else starts (setting environment variables is only safe while the process is single-threaded).
 /// Windows apps already get the user's PATH, so there is nothing to do there
 #[cfg(windows)]
-pub fn adopt_login_path() {}
+pub fn adopt_login_path_in(_: &std::path::Path) {}
+
+/// The same with the usual state directory
+pub fn adopt_login_path() {
+    adopt_login_path_in(&plyfold_profile::default_state_dir());
+}
 
 #[cfg(not(windows))]
-/// Call before anything else starts (setting environment variables is only safe while the process is single-threaded)
-pub fn adopt_login_path() {
+/// Call before anything else starts (setting environment variables is only safe while the process is single-threaded).
+/// The PATH is kept in this state directory for the next start
+pub fn adopt_login_path_in(state_dir: &Path) {
     let current = std::env::var("PATH").unwrap_or_default();
     let home = std::env::var("HOME").unwrap_or_default();
-    let (front, refresh) = shell_path(&home);
+    let dest = cache_file(state_dir);
+    let (front, refresh) = shell_path(&home, &dest);
     // SAFETY: called first thing in main, before Tauri or any other thread starts. The refresh thread is spawned
     // after this, so it does not race with set_var.
     unsafe { std::env::set_var("PATH", merge(&front, &current)) };
-    schedule_refresh(refresh);
+    schedule_refresh(refresh, dest);
 }
 
 #[cfg(test)]

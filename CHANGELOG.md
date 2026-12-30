@@ -6,9 +6,15 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- `plyfold server` runs Plyfold without a window, on Linux or macOS, for phones and linked computers. Pairing and approving are done in its terminal. For now it is built from source ([docs/server.md](docs/server.md)).
+- A phone and a linked computer show the setup commands of a repository that wait to be allowed. A phone allows them for one time.
 - The Git pane lists what is open on a session's pull request: failed checks with the end of the failed step's log (GitHub Actions), unresolved review comments, and the conversation. Resolved comments are folded. Pick any of them and put them in the message box, where you edit the text before you send it. What others wrote is quoted with its author, and the agent is told that it is no instruction from you ([docs/pull-requests.md](docs/pull-requests.md)).
 - A notification when the checks of an open session's pull request end, or when it gets a review.
 - Link a pull request to a session by number or URL when its branch is another one.
+
+### Changed
+
+- Only one Plyfold at a time can use a state directory. A second one says so and quits.
 
 ### Fixed
 

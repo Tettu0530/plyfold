@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::delegate::DelegateRequest;
 use crate::live::{Live, Policy};
 use crate::subagents::canonical_subagent_id;
-use crate::{ApprovalMode, CoreError, Engine, EngineEvent, Inner, PermissionChoice, artifact_workspace, elicitation, plugins, workflow};
+use crate::{ApprovalMode, CoreError, Engine, EngineEvent, Inner, PermissionChoice, artifact_workspace, elicitation, plugins, setup, workflow};
 
 /// Something a session is waiting for the person to answer
 #[derive(Debug, Clone, serde::Serialize)]
@@ -31,7 +31,7 @@ pub struct Waiting {
 }
 
 impl Engine {
-    /// Every permission request and question waiting for an answer now
+    /// Every permission request and question waiting for an answer now, and the setup commands waiting to be allowed
     pub fn waiting(&self) -> Vec<Waiting> {
         let running: Vec<(String, Arc<Live>)> = self.inner.live.lock().unwrap().iter().map(|(id, live)| (id.clone(), live.clone())).collect();
         let mut out = Vec::new();
@@ -59,12 +59,16 @@ impl Engine {
                 });
             }
         }
+        out.extend(self.waiting_setups());
         out.sort_by(|a, b| (&a.session_id, &a.id).cmp(&(&b.session_id, &b.id)));
         out
     }
 
     /// An option_id of None is treated as a cancel
     pub async fn respond_permission(&self, id: &str, permission_id: &str, option_id: Option<&str>) -> Result<(), CoreError> {
+        if setup::is_question(permission_id) {
+            return self.answer_setup_once(id, permission_id, option_id == Some(setup::ALLOW));
+        }
         let live = self.inner.live(id)?;
         let pending = live.permissions.lock().unwrap().remove(permission_id).ok_or_else(|| CoreError::UnknownPermission(permission_id.into()))?;
         // The person answered: that counts as activity, and the watchdog wakes before the await, so a dropped call
