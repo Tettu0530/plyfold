@@ -59,7 +59,11 @@ pub(crate) fn with_host<R: Runtime>(commands: impl Fn(Invoke<R>) -> bool + Send 
             resolver.reject("No command was named");
             return true;
         };
-        let host = message.webview_ref().state::<AppState>().host.clone();
+        // Not there when another Plyfold has the folder (lib.rs)
+        let Some(host) = message.webview_ref().try_state::<AppState>().map(|state| state.host.clone()) else {
+            resolver.reject("Plyfold is not open");
+            return true;
+        };
         let args = call["args"].clone();
         let output = match call.get("output").map(JavaScriptChannelId::deserialize) {
             Some(Err(error)) => {

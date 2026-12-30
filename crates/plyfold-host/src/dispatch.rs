@@ -304,6 +304,9 @@ commands! {
     async git::git_abort(id);
     async git::commit_message(id);
     async git::pull_request(id);
+    async git::check_log(id, pr, job);
+    async git::pr_feedback(id, pr);
+    async git::set_pull_request(id, reference);
     async git::create_pr(id, title, body);
     async git::gh_status(id);
     async git::discard_session_changes(id);

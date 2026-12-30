@@ -213,6 +213,21 @@ pub(crate) async fn pull_request(state: &Host, id: String) -> CmdResult<Option<p
     blocking(state, move |e| e.pull_request(&id)).await
 }
 
+/// The end of the log of a failed job of GitHub Actions
+pub(crate) async fn check_log(state: &Host, id: String, pr: String, job: u64) -> CmdResult<plyfold_worktree::pr::CheckLog> {
+    blocking(state, move |e| e.check_log(&id, &pr, job)).await
+}
+
+/// The review comments and the conversation of a PR
+pub(crate) async fn pr_feedback(state: &Host, id: String, pr: String) -> CmdResult<plyfold_worktree::pr::Feedback> {
+    blocking(state, move |e| e.pr_feedback(&id, &pr)).await
+}
+
+/// Link a PR to the session by number or URL, or none. Kept with the session; GitHub hears nothing of it
+pub(crate) async fn set_pull_request(state: &Host, id: String, reference: Option<String>) -> CmdResult<plyfold_store::SessionRecord> {
+    blocking(state, move |e| e.link_pull_request(&id, reference.as_deref())).await
+}
+
 /// Push the session's branch and open a PR. Plugins' pr_create hooks may set the title and body; what they leave
 /// unset comes from the given title and body (the comparison view drafts them), then the defaults
 pub(crate) async fn create_pr(state: &Host, id: String, title: Option<String>, body: Option<String>) -> CmdResult<String> {

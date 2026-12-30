@@ -237,6 +237,47 @@ fn run_network_raw(program: &str, dir: &Path, args: &[&str]) -> Result<(std::pro
     run_network_within(program, dir, args, NETWORK_TIMEOUT)
 }
 
+/// How much of a command's output is held in memory. The rest is read and dropped, so the command still ends
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Keep {
+    All,
+    First(usize),
+    Last(usize),
+}
+
+/// As run_network_raw, holding no more of stdout than `keep`
+pub(crate) fn run_network_bounded(program: &str, dir: &Path, args: &[&str], keep: Keep) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), WorktreeError> {
+    run_network_keeping(program, dir, args, NETWORK_TIMEOUT, keep)
+}
+
+fn read_keeping(mut from: impl Read, keep: Keep) -> Vec<u8> {
+    let mut held = Vec::new();
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        let n = match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        match keep {
+            Keep::All => held.extend_from_slice(&buf[..n]),
+            Keep::First(max) => held.extend_from_slice(&buf[..n.min(max - held.len())]),
+            Keep::Last(max) => {
+                held.extend_from_slice(&buf[..n]);
+                // Dropped in large pieces: moving the rest up at every read would be slow
+                if held.len() > max.saturating_mul(2) {
+                    held.drain(..held.len() - max);
+                }
+            }
+        }
+    }
+    if let Keep::Last(max) = keep {
+        held.drain(..held.len().saturating_sub(max));
+    }
+    held
+}
+
 /// Fetch one remote, giving up after `limit`. For a quick look before a session starts, where offline is normal
 pub(crate) fn fetch_within(dir: &Path, remote: &str, limit: Duration) -> Result<(), WorktreeError> {
     let (status, _, err) = run_network_within("git", dir, &["fetch", "--quiet", "--prune", "--", remote], limit)?;
@@ -247,6 +288,16 @@ pub(crate) fn fetch_within(dir: &Path, remote: &str, limit: Duration) -> Result<
 }
 
 fn run_network_within(program: &str, dir: &Path, args: &[&str], limit: Duration) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), WorktreeError> {
+    run_network_keeping(program, dir, args, limit, Keep::All)
+}
+
+fn run_network_keeping(
+    program: &str,
+    dir: &Path,
+    args: &[&str],
+    limit: Duration,
+    keep: Keep,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), WorktreeError> {
     let mut cmd = crate::pinned::command_in(program, dir);
     let mut child = cmd
         .args(args)
@@ -261,13 +312,7 @@ fn run_network_within(program: &str, dir: &Path, args: &[&str], limit: Duration)
     let mut out = Vec::new();
     let mut err = Vec::new();
     let status = std::thread::scope(|s| -> Result<std::process::ExitStatus, WorktreeError> {
-        let out_handle = s.spawn(|| {
-            let mut buf = Vec::new();
-            if let Some(mut o) = stdout {
-                let _ = o.read_to_end(&mut buf);
-            }
-            buf
-        });
+        let out_handle = s.spawn(|| stdout.map(|o| read_keeping(o, keep)).unwrap_or_default());
         let err_handle = s.spawn(|| {
             let mut buf = Vec::new();
             if let Some(mut e) = stderr {
@@ -610,12 +655,35 @@ pub struct PullRequest {
     pub checks: Checks,
     /// The checks that failed, by name, with a link to their details when the host gave one
     pub failing: Vec<FailedCheck>,
+    /// The commit the checks are for
+    #[serde(default)]
+    pub head: Option<String>,
+    /// The latest review by someone other than the author of the pull request
+    #[serde(default)]
+    pub last_review: Option<ReviewMark>,
+    /// Linked to the session by hand, and not the pull request of the branch it works on: that it was merged says nothing
+    /// about the session's own work
+    #[serde(default)]
+    pub other_branch: bool,
+}
+
+/// Enough of a review to tell a new one from the one seen before
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ReviewMark {
+    pub author: String,
+    /// "APPROVED" / "CHANGES_REQUESTED" / "COMMENTED" / "DISMISSED"
+    pub state: String,
+    /// As GitHub writes it ("2026-01-02T03:04:05Z")
+    pub at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct FailedCheck {
     pub name: String,
     pub url: Option<String>,
+    /// The job of GitHub Actions it is, whose log can be read. None for a check of another service
+    #[serde(default)]
+    pub job: Option<u64>,
 }
 
 pub fn has_gh() -> bool {
@@ -660,20 +728,27 @@ pub fn gh_status(dir: &Path) -> GhStatus {
     }
 }
 
-/// The gh arguments that read a branch's pull request. The name comes last, after --, so it is never read as an option
-fn pr_view(branch: &str) -> [&str; 6] {
-    ["pr", "view", "--json", "number,url,title,state,isDraft,reviewDecision,statusCheckRollup", "--", branch]
+/// Bytes read of a pull request's state: a long list of checks and what its reviewers wrote
+const MAX_PR: usize = 8 * 1024 * 1024;
+
+/// The gh arguments that read a pull request by its branch, number or address. That comes last, after --, so it is never
+/// read as an option
+fn pr_view(which: &str) -> [&str; 6] {
+    const FIELDS: &str = "number,url,title,state,isDraft,reviewDecision,statusCheckRollup,headRefName,headRefOid,isCrossRepository,author,latestReviews";
+    ["pr", "view", "--json", FIELDS, "--", which]
 }
 
-/// The pull request for the current branch (via gh). None when there is none; an error when gh could not say, with what
-/// to do about it
-pub fn pull_request(dir: &Path) -> Result<Option<PullRequest>, WorktreeError> {
-    pull_request_by("gh", dir)
+/// The pull request for the current branch (via gh), or the one at the address `linked` when the person linked one. None
+/// when there is none; an error when gh could not say, with what to do about it
+pub fn pull_request(dir: &Path, linked: Option<&str>) -> Result<Option<PullRequest>, WorktreeError> {
+    pull_request_by("gh", dir, linked)
 }
 
-fn pull_request_by(gh: &str, dir: &Path) -> Result<Option<PullRequest>, WorktreeError> {
+pub(crate) fn pull_request_by(gh: &str, dir: &Path, linked: Option<&str>) -> Result<Option<PullRequest>, WorktreeError> {
     let Ok(origin) = git(dir, &["remote", "get-url", "origin"]) else { return Ok(None) };
-    let Ok(branch) = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]) else { return Ok(None) };
+    let branch = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok();
+    let branch = branch.as_deref().map(str::trim);
+    let Some(which) = linked.or(branch) else { return Ok(None) };
     let host = remote_host(&origin).unwrap_or_else(|| "github.com".into());
     if !crate::has_program(gh) {
         // Without gh nothing tells whether another host is a GitHub one
@@ -691,10 +766,11 @@ fn pull_request_by(gh: &str, dir: &Path) -> Result<Option<PullRequest>, Worktree
             "gh (GitHub CLI) не найден. Установите gh, выполните gh auth login и проверьте снова"
         )));
     }
-    let (status, out, err) = run_network_raw(gh, dir, &pr_view(branch.trim()))?;
+    let (status, out, err) = run_network_bounded(gh, dir, &pr_view(which), Keep::First(MAX_PR))?;
     let problem = if status.success() {
-        match parse_pr(&String::from_utf8_lossy(&out)) {
-            Some(pr) => return Ok(Some(pr)),
+        let json = String::from_utf8_lossy(&out);
+        match parse_pr(&json) {
+            Some(pr) => return Ok(Some(PullRequest { other_branch: linked.is_some() && !is_head(&json, branch), ..pr })),
             None => "gh pr view --json".to_string(),
         }
     } else {
@@ -704,18 +780,8 @@ fn pull_request_by(gh: &str, dir: &Path) -> Result<Option<PullRequest>, Worktree
     if problem.contains("no pull requests found") || problem.contains("known GitHub host") {
         return Ok(None);
     }
-    // gh ends with 4 when it has no sign-in, and names the command when the one it has is refused
-    if status.code() == Some(4) || problem.contains("gh auth login") {
-        return Err(WorktreeError::Op(plyfold_i18n::tr!(
-            "gh が {host} にログインしていません。ターミナルで gh auth login --hostname {host} を実行してから、もう一度確認してください",
-            "gh is not signed in to {host}. Run gh auth login --hostname {host} in a terminal, then check again",
-            "gh 未登录 {host}。请在终端运行 gh auth login --hostname {host}，然后重新检查",
-            "gh no ha iniciado sesión en {host}. Ejecuta gh auth login --hostname {host} en una terminal y vuelve a comprobar",
-            "O gh não está conectado a {host}. Execute gh auth login --hostname {host} em um terminal e verifique novamente",
-            "gh n'est pas connecté à {host}. Exécutez gh auth login --hostname {host} dans un terminal, puis vérifiez à nouveau",
-            "gh가 {host}에 로그인되어 있지 않습니다. 터미널에서 gh auth login --hostname {host}를 실행한 뒤 다시 확인하세요",
-            "gh не выполнил вход в {host}. Выполните gh auth login --hostname {host} в терминале и проверьте снова"
-        )));
+    if let Some(signed_out) = signed_out(status, &problem, &host) {
+        return Err(signed_out);
     }
     Err(WorktreeError::Op(plyfold_i18n::tr!(
         "PR を取得できませんでした。もう一度確認してください: {problem}",
@@ -729,10 +795,34 @@ fn pull_request_by(gh: &str, dir: &Path) -> Result<Option<PullRequest>, Worktree
     )))
 }
 
+/// What to do when gh failed for want of a sign-in: it ends with 4 when it has none, and names the command when the one
+/// it has is refused
+pub(crate) fn signed_out(status: std::process::ExitStatus, problem: &str, host: &str) -> Option<WorktreeError> {
+    (status.code() == Some(4) || problem.contains("gh auth login")).then(|| {
+        WorktreeError::Op(plyfold_i18n::tr!(
+            "gh が {host} にログインしていません。ターミナルで gh auth login --hostname {host} を実行してから、もう一度確認してください",
+            "gh is not signed in to {host}. Run gh auth login --hostname {host} in a terminal, then check again",
+            "gh 未登录 {host}。请在终端运行 gh auth login --hostname {host}，然后重新检查",
+            "gh no ha iniciado sesión en {host}. Ejecuta gh auth login --hostname {host} en una terminal y vuelve a comprobar",
+            "O gh não está conectado a {host}. Execute gh auth login --hostname {host} em um terminal e verifique novamente",
+            "gh n'est pas connecté à {host}. Exécutez gh auth login --hostname {host} dans un terminal, puis vérifiez à nouveau",
+            "gh가 {host}에 로그인되어 있지 않습니다. 터미널에서 gh auth login --hostname {host}를 실행한 뒤 다시 확인하세요",
+            "gh не выполнил вход в {host}. Выполните gh auth login --hostname {host} в терминале и проверьте снова"
+        ))
+    })
+}
+
+/// Whether a pull request is the one of this branch. A fork may have a branch of the same name
+fn is_head(json: &str, branch: Option<&str>) -> bool {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    v["isCrossRepository"] != true && branch.is_some() && v["headRefName"].as_str() == branch
+}
+
 pub fn parse_pr(json: &str) -> Option<PullRequest> {
     // Drawn as links, also on a phone
-    let page = |u: &&str| u.starts_with("https://") || u.starts_with("http://");
+    let page = |u: &&str| crate::pr::is_page(u);
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let at = v["url"].as_str().and_then(crate::pr::parse_address);
     let mut checks = Checks::default();
     let mut failing = Vec::new();
     for c in v["statusCheckRollup"].as_array().into_iter().flatten() {
@@ -750,21 +840,40 @@ pub fn parse_pr(json: &str) -> Option<PullRequest> {
                     Some(workflow) => format!("{workflow} / {name}"),
                     None => name.to_string(),
                 };
+                let name = crate::pr::one_line(&name);
                 let url = c["detailsUrl"].as_str().or_else(|| c["targetUrl"].as_str()).filter(page).map(str::to_string);
-                failing.push(FailedCheck { name, url });
+                let job = url.as_deref().and_then(|url| at.as_ref()?.job(url));
+                failing.push(FailedCheck { name, url, job });
             }
         }
     }
     Some(PullRequest {
         number: v["number"].as_u64()?,
         url: v["url"].as_str().filter(page)?.to_string(),
-        title: v["title"].as_str().unwrap_or_default().to_string(),
+        title: crate::pr::one_line(v["title"].as_str().unwrap_or_default()),
         state: v["state"].as_str().unwrap_or("OPEN").to_string(),
         draft: v["isDraft"].as_bool().unwrap_or(false),
         review: v["reviewDecision"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
         checks,
         failing,
+        head: v["headRefOid"].as_str().map(str::to_string),
+        last_review: last_review(&v),
+        other_branch: false,
     })
+}
+
+/// The author's own are left out: answering a comment counts as a review too
+fn last_review(pr: &serde_json::Value) -> Option<ReviewMark> {
+    let mark = |r: &serde_json::Value| {
+        let author = r["author"]["login"].as_str().unwrap_or("ghost");
+        let at = r["submittedAt"].as_str()?;
+        (pr["author"]["login"].as_str() != Some(author)).then(|| ReviewMark {
+            author: crate::pr::one_line(author),
+            state: r["state"].as_str().unwrap_or_default().to_string(),
+            at: at.to_string(),
+        })
+    };
+    pr["latestReviews"].as_array()?.iter().filter_map(mark).max_by(|a, b| a.at.cmp(&b.at))
 }
 
 #[cfg(test)]
@@ -823,7 +932,7 @@ mod tests {
         let root = temp("pr");
         let work = root.join("work");
         sh(&root, "git init -q -b topic work && git -C work remote add origin git@ghe.example.com:o/r.git");
-        let ask = |out: &str, err: &str, code: i32| pull_request_by(&stand_in(&root, out, err, code), &work);
+        let ask = |out: &str, err: &str, code: i32| pull_request_by(&stand_in(&root, out, err, code), &work, None);
 
         let found = ask(r#"{"number":7,"url":"https://ghe.example.com/o/r/pull/7","state":"OPEN"}"#, "", 0).unwrap();
         assert_eq!(found.map(|pr| pr.number), Some(7));
@@ -840,13 +949,13 @@ mod tests {
         assert!(ask("not json", "", 0).is_err());
         let elsewhere = "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`";
         assert_eq!(ask("", elsewhere, 1).unwrap(), None, "a repository on GitLab has no pull request, and nothing to sign in to");
-        assert_eq!(pull_request_by("plyfold-no-such-program", &work).unwrap(), None);
+        assert_eq!(pull_request_by("plyfold-no-such-program", &work, None).unwrap(), None);
         sh(&work, "git remote set-url origin https://github.com/o/r.git");
-        assert!(pull_request_by("plyfold-no-such-program", &work).unwrap_err().to_string().contains("gh auth login"));
+        assert!(pull_request_by("plyfold-no-such-program", &work, None).unwrap_err().to_string().contains("gh auth login"));
 
         // Nothing to ask about: no branch, no remote
         sh(&work, "git remote remove origin");
-        assert_eq!(pull_request_by("plyfold-no-such-program", &work).unwrap(), None);
+        assert_eq!(pull_request_by("plyfold-no-such-program", &work, None).unwrap(), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1019,11 +1128,30 @@ mod tests {
         assert_eq!(pr.number, 12);
         assert_eq!(pr.review, None);
         assert_eq!(pr.checks, Checks { passed: 2, failed: 2, pending: 2 });
-        assert_eq!(pr.failing, [FailedCheck { name: "CI / test".into(), url: Some("https://ci/1".into()) }, FailedCheck { name: "lint".into(), url: None }]);
+        assert_eq!(
+            pr.failing,
+            [FailedCheck { name: "CI / test".into(), url: Some("https://ci/1".into()), job: None }, FailedCheck { name: "lint".into(), ..Default::default() }]
+        );
         assert!(parse_pr("not json").is_none());
         // Only web pages are links
         assert!(parse_pr(r#"{"number":12,"url":"javascript:alert(1)"}"#).is_none());
         let odd = r#"{"number":1,"url":"https://github.com/o/r/pull/1","statusCheckRollup":[{"name":"t","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"file:///x"}]}"#;
         assert_eq!(parse_pr(odd).unwrap().failing[0].url, None);
+    }
+
+    #[test]
+    fn reads_the_latest_review_and_the_jobs_of_failed_checks() {
+        let pr = parse_pr(
+            r#"{"number":7,"url":"https://github.com/acme/shop/pull/7","state":"OPEN","headRefOid":"abc","author":{"login":"al"},
+            "latestReviews":[{"author":{"login":"bo"},"state":"APPROVED","submittedAt":"2026-01-02T00:00:00Z"},
+                {"author":{"login":"cy"},"state":"COMMENTED","submittedAt":"2026-01-01T00:00:00Z"},
+                {"author":{"login":"al"},"state":"COMMENTED","submittedAt":"2026-01-03T00:00:00Z"}],
+            "statusCheckRollup":[{"name":"test","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/acme/shop/actions/runs/5/job/61"},
+                {"context":"deploy","state":"FAILURE","targetUrl":"https://ci.example.com/1"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(pr.head.as_deref(), Some("abc"));
+        assert_eq!(pr.last_review, Some(ReviewMark { author: "bo".into(), state: "APPROVED".into(), at: "2026-01-02T00:00:00Z".into() }));
+        assert_eq!(pr.failing.iter().map(|c| c.job).collect::<Vec<_>>(), [Some(61), None]);
     }
 }

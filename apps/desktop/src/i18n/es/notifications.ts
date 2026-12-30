@@ -34,4 +34,9 @@ export const notifications: Record<keyof typeof source, string> = {
   inboxAllowAllGo: "Permitir {count}",
   inboxTaskFailed: "La tarea «{title}» falló",
   inboxWorkflowFailed: "«{title}» falló",
+  prPassed: "PR #{number}: todas las comprobaciones pasaron",
+  prFailed: "PR #{number}: fallaron comprobaciones",
+  prReview: "PR #{number}: nueva revisión de {author}",
+  prApproved: "PR #{number}: aprobado por {author}",
+  prChanges: "PR #{number}: {author} solicitó cambios",
 };

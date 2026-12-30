@@ -53,6 +53,8 @@ export interface SessionRecord {
   rewound_from?: string | null;
   /** The session this one was forked from at one of its agent's replies: it carries on that conversation from there */
   forked_from?: string | null;
+  /** The address of the PR linked to it by hand, in place of the one of its branch */
+  linked_pr?: string | null;
 }
 
 /** A session branch kept when its worktree was deleted, because it holds commits found nowhere else */
@@ -606,6 +608,8 @@ export interface AppSettings {
   notify_limit: boolean;
   /** Notify when a session stalls */
   notify_stalled: boolean;
+  /** Notify when the checks of a session's PR end, or it gets a review */
+  notify_pr: boolean;
   /** Changed keyboard shortcuts (action → combo; "" unbinds). See lib/keymap.ts */
   keybindings: Record<string, string>;
   /** Color theme; "system" is Light or Dark, as the OS is set */
@@ -801,7 +805,57 @@ export interface PullRequest {
   review: string | null;
   checks: { passed: number; failed: number; pending: number };
   /** The failed checks by name, with a link to their details when the host gave one */
-  failing: { name: string; url: string | null }[];
+  failing: FailedCheck[];
+  /** The commit the checks are for */
+  head?: string | null;
+  /** The latest review by someone other than the PR's author */
+  last_review?: { author: string; state: string; at: string } | null;
+  /** Linked by hand, and not the PR of the branch the session works on */
+  other_branch?: boolean;
+}
+
+export interface FailedCheck {
+  name: string;
+  url: string | null;
+  /** The GitHub Actions job whose log can be read; null for a check of another service */
+  job?: number | null;
+}
+
+/** The end of a failed check's log */
+export interface CheckLog {
+  step: string | null;
+  text: string;
+  cut: boolean;
+}
+
+/** One comment on a PR, or what was written with a review */
+export interface PrRemark {
+  id: string;
+  author: string;
+  text: string;
+  cut: boolean;
+  url: string | null;
+  at: string;
+  /** The verdict of a review ("APPROVED", "CHANGES_REQUESTED"…); null for a comment */
+  review: string | null;
+}
+
+/** Review comments on a place in the changes */
+export interface PrThread {
+  id: string;
+  path: string;
+  line: number | null;
+  resolved: boolean;
+  outdated: boolean;
+  comments: PrRemark[];
+}
+
+export interface PrFeedback {
+  /** The unresolved first */
+  threads: PrThread[];
+  conversation: PrRemark[];
+  /** GitHub has more than is listed */
+  more: boolean;
 }
 
 export interface Diff {
@@ -1009,6 +1063,8 @@ export interface RepoSettings {
   reviewer: string;
   /** Shell commands that check a result; a comparison can run them in each candidate's worktree */
   checks: string[];
+  /** Added by hand on a server: kept as it is when the rest is saved */
+  added?: boolean;
 }
 
 /** Where a session's repository setup (the setup commands of .plyfold.yaml) stands. `pull`: the pull request from a fork

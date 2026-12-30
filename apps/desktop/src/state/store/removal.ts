@@ -81,6 +81,7 @@ function withoutSessions(s: State, ids: readonly string[]): { patch: Partial<Sta
   if (s.backgroundNotices.some((notice) => removed.has(notice.sessionId))) {
     patch.backgroundNotices = s.backgroundNotices.filter((notice) => !removed.has(notice.sessionId));
   }
+  if (s.prNotices.some((notice) => removed.has(notice.sessionId))) patch.prNotices = s.prNotices.filter((notice) => !removed.has(notice.sessionId));
   if (s.find && removed.has(s.find.sessionId)) patch.find = null;
   const effortSessions = withoutKeys(s.effort.sessions, removed);
   if (effortSessions !== s.effort.sessions) patch.effort = { ...s.effort, sessions: effortSessions };

@@ -121,6 +121,9 @@ pub struct SessionRecord {
     /// The session this one was forked from at one of its agent's replies: it carries on that conversation from there
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<String>,
+    /// The address of the pull request the person linked to it, in place of the one of its branch
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_pr: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -150,13 +153,13 @@ fn new_id() -> String {
 /// The columns `row_to_session` reads, in its order
 macro_rules! session_columns {
     () => {
-        "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of, base_branch, rewound_from, forked_from"
+        "id, title, profile, agent, repo_path, worktree_path, branch, base_ref, acp_session_id, status, created_at, updated_at, side_of, chat, trashed_at, port, run_group, reviewer, review, pinned_at, sort_rank, model, effort, delegate_of, base_branch, rewound_from, forked_from, linked_pr"
     };
 }
 const INSERT_SESSION_SQL: &str = concat!(
     "INSERT INTO sessions (",
     session_columns!(),
-    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
+    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)"
 );
 const SELECT_SESSION_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions WHERE id = ?1");
 const LIST_SESSIONS_SQL: &str = concat!("SELECT ", session_columns!(), " FROM sessions ORDER BY updated_at DESC, id DESC");
@@ -191,6 +194,7 @@ fn row_to_session(r: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
         base_branch: r.get(24)?,
         rewound_from: r.get(25)?,
         forked_from: r.get(26)?,
+        linked_pr: r.get(27)?,
     })
 }
 
@@ -225,6 +229,7 @@ impl Store {
             base_branch: s.base_branch,
             rewound_from: None,
             forked_from: None,
+            linked_pr: None,
         };
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare_cached(INSERT_SESSION_SQL)?;
@@ -255,7 +260,8 @@ impl Store {
             rec.delegate_of,
             rec.base_branch,
             rec.rewound_from,
-            rec.forked_from
+            rec.forked_from,
+            rec.linked_pr
         ])?;
         Ok(rec)
     }
@@ -414,6 +420,11 @@ impl Store {
     /// Records the branch a session's worktree started from (see [`SessionRecord::base_branch`])
     pub fn set_base_branch(&self, id: &str, base_branch: Option<&str>) -> Result<(), StoreError> {
         self.update_session(id, "UPDATE sessions SET base_branch = ?1, updated_at = ?2 WHERE id = ?3", params![base_branch, now_ms(), id])
+    }
+
+    /// Link a pull request to the session by its address, or none. Leaves updated_at alone: it is no activity in the session
+    pub fn set_linked_pr(&self, id: &str, url: Option<&str>) -> Result<(), StoreError> {
+        self.update_session(id, "UPDATE sessions SET linked_pr = ?1 WHERE id = ?2", params![url, id])
     }
 
     /// The session's branch was renamed: every session on that worktree and branch (its side chats) follows

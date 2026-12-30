@@ -34,4 +34,9 @@ export const notifications: Record<keyof typeof source, string> = {
   inboxAllowAllGo: "{count}개 허용",
   inboxTaskFailed: '작업 "{title}" 실패',
   inboxWorkflowFailed: '"{title}" 실패',
+  prPassed: "PR #{number}의 모든 체크가 통과했습니다",
+  prFailed: "PR #{number}의 체크가 실패했습니다",
+  prReview: "PR #{number}에 {author}의 리뷰가 도착했습니다",
+  prApproved: "{author}이(가) PR #{number}을(를) 승인했습니다",
+  prChanges: "{author}이(가) PR #{number}에 변경을 요청했습니다",
 };

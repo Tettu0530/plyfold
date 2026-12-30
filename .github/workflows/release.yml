@@ -188,9 +188,65 @@ jobs:
           path: ${{ matrix.files }}
           if-no-files-found: error
 
+  server:
+    name: Server (Linux ${{ matrix.arch }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported Ubuntu, for its older glibc
+          - { arch: x64, os: ubuntu-22.04 }
+          - { arch: arm64, os: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-server-${{ matrix.arch }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Build
+        run: |
+          (cd apps/desktop && npm ci && npm run build)
+          cargo build --release -p plyfold-cli --features page,bundled-dbus
+
+      - name: Pack
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          # Only what every Linux with glibc has: the server also goes on systems without a desktop
+          other=$(ldd target/release/plyfold | awk '{ print $1 }' | grep -vE '^(linux-vdso|libc|libm|libgcc_s|/lib(64)?/ld-linux.*)\.so|^/lib(64)?/ld-linux' || true)
+          if [ -n "$other" ]; then echo "::error::needs other libraries: $other"; exit 1; fi
+          target/release/plyfold --version | grep -Fw "$VERSION"
+          tar -czf "plyfold-server_${VERSION}_linux_${ARCH}.tar.gz" --owner=0 --group=0 -C target/release plyfold -C "$PWD" LICENSE
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: plyfold-server-${{ matrix.arch }}
+          path: plyfold-server_*.tar.gz
+          if-no-files-found: error
+
   publish:
     name: Publish
-    needs: [check, build]
+    needs: [check, build, server]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10

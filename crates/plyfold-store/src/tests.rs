@@ -76,6 +76,19 @@ fn a_forked_session_names_its_source_apart_from_a_rewind_and_carries_its_context
 }
 
 #[test]
+fn a_linked_pull_request_is_kept_with_the_session_without_moving_it_up() {
+    let store = Store::open_in_memory().unwrap();
+    let rec = new(&store, "work");
+    let url = "https://github.com/acme/shop/pull/7";
+    store.set_linked_pr(&rec.id, Some(url)).unwrap();
+    let got = store.get_session(&rec.id).unwrap();
+    assert_eq!((got.linked_pr.as_deref(), got.updated_at), (Some(url), rec.updated_at));
+    store.set_linked_pr(&rec.id, None).unwrap();
+    assert_eq!(store.list_sessions().unwrap()[0].linked_pr, None);
+    assert!(store.set_linked_pr("missing", None).is_err());
+}
+
+#[test]
 fn workflows_are_saved_updated_and_failed_after_a_restart() {
     let store = Store::open_in_memory().unwrap();
     let rec = new(&store, "t");

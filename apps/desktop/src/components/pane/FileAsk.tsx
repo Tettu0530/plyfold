@@ -48,7 +48,7 @@ export function remarksPrompt(t: T, remarks: readonly FileRemark[]): string {
 }
 
 /** Put text into a session's message box, bringing the session forward so the box can be seen */
-function quoteInto(sessionId: string, text: string) {
+export function quoteInto(sessionId: string, text: string) {
   const s = useStore.getState();
   const slot = paneOf(s, sessionId);
   if (slot === undefined) void s.openInPane(sessionId);

@@ -7,6 +7,7 @@ Pushing a version tag builds the installers on GitHub Actions and publishes them
 | macOS (one universal build for Apple silicon and Intel) | `.dmg` |
 | Windows 10/11 (x64) | `-setup.exe` (NSIS) and `.msi` |
 | Linux (x64, built on Ubuntu 22.04) | `.AppImage` and `.deb` |
+| Plyfold Server for Linux (x64 and ARM64, built on Ubuntu 22.04) | `plyfold-server_<version>_linux_<arch>.tar.gz` |
 
 Every release also gets `SHA256SUMS.txt`, which `install.sh` and `install.ps1` (at the repository root, fetched from `main`) check before installing. The notes are that version's section of `CHANGELOG.md`, followed by the install steps in `.github/release-install.md`. Versions below 1.0 are marked as pre-releases.
 
@@ -19,7 +20,7 @@ The signing key is kept out of the repository:
 - `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, empty if the key has none) are repository secrets. Without them the installers are still built, but no update files, and the feed stays as it was
 - Keep a copy of the private key somewhere safe. If it is lost, installed copies can no longer update themselves: a new key means a new public key, which only a manually installed version carries
 
-The `.deb` is not updated from inside the app; `install.sh` updates it.
+The `.deb` and Plyfold Server are not updated from inside the app; `install.sh` updates them.
 
 ## Steps
 
@@ -51,7 +52,7 @@ GitHub sometimes has no macOS machine to give, and the macOS job is cancelled af
 
 ```sh
 scripts/release-macos.sh build 0.3.0          # builds the tag in a folder of its own; needs no key
-scripts/release-macos.sh sign 0.3.0           # fetches the other builds, signs the update file, checks everything
+scripts/release-macos.sh sign 0.3.0           # fetches the other builds (Windows, Linux, Server), signs the update file, checks everything
 scripts/release-macos.sh publish 0.3.0        # shows what would be published
 scripts/release-macos.sh publish 0.3.0 --yes  # cancels the Release run and publishes
 ```

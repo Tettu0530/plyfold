@@ -33,6 +33,7 @@ import type { ViewTab } from "../viewTabs";
 import type { RecentFile } from "../recentFiles";
 import type { Edge, LayoutNode } from "../layout";
 import type { InfoCache } from "../infoCache";
+import type { PrNews } from "@/lib/prNews";
 
 /** An Ultra Workflow being asked for, with the files that go with its goal */
 export type StartingUltra = UltraRequest & { attached?: Attached[] };
@@ -43,7 +44,18 @@ export interface BackgroundNotice {
   at: number;
 }
 
+/** The checks of a session's PR ended, or it got a review (state/prWatch.ts) */
+export interface PrNotice {
+  sessionId: string;
+  number: number;
+  /** The PR's title */
+  title: string;
+  news: PrNews;
+  at: number;
+}
+
 export type NotificationReadTarget =
+  | { kind: "pr"; sessionId: string; about: PrNews["about"]; at: number }
   | { kind: "turn"; sessionId: string; at: number }
   | { kind: "background"; sessionId: string; taskId: string; at: number }
   | { kind: "attention"; sessionId: string; status: SessionRecord["status"]; at: number };
@@ -361,6 +373,9 @@ export interface State extends PaneTabs {
   /** Sessions whose turn finished while unseen (cleared when opened in a pane). Value is the finish time */
   unread: Record<string, { at: number; error: boolean }>;
   backgroundNotices: BackgroundNotice[];
+  prNotices: PrNotice[];
+  /** List one, in place of an older one about the same */
+  notePr: (notice: PrNotice) => void;
   readAttention: Record<string, { status: SessionRecord["status"]; at: number }>;
   markNotificationsRead: (targets: NotificationReadTarget[]) => void;
   openSettings: () => void;
@@ -424,6 +439,8 @@ export interface State extends PaneTabs {
   /** Text to add to a session's input (an answer from its side chat); `n` makes each request distinct */
   composerInsert: { scope: string; text: string; n: number } | null;
   insertIntoComposer: (scope: string, text: string) => void;
+  /** It is in the box now: one that is shown again does not take it a second time */
+  insertTaken: (n: number) => void;
   /** Open a conversation the CLI already has. The draft pane is replaced by the new session */
   adoptCliSession: (draftId: string, acpSessionId: string, title: string) => Promise<void>;
   sendPrompt: (id: string, text: string, attachments?: Attached[]) => Promise<string | null>;

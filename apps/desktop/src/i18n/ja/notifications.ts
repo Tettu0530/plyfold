@@ -32,4 +32,9 @@ export const notifications = {
   inboxAllowAllGo: "{count} 件を許可",
   inboxTaskFailed: "タスク「{title}」が失敗しました",
   inboxWorkflowFailed: "「{title}」が失敗しました",
+  prPassed: "PR #{number} のチェックがすべて成功しました",
+  prFailed: "PR #{number} のチェックが失敗しました",
+  prReview: "PR #{number} に {author} のレビューが届きました",
+  prApproved: "PR #{number} を {author} が承認しました",
+  prChanges: "PR #{number} に {author} が変更をリクエストしました",
 } satisfies Record<string, string>;

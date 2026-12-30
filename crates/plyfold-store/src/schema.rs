@@ -145,6 +145,7 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         ("rewound_from", "ALTER TABLE sessions ADD COLUMN rewound_from TEXT; ALTER TABLE sessions ADD COLUMN rewind_context TEXT"),
         ("forked_from", "ALTER TABLE sessions ADD COLUMN forked_from TEXT"),
         ("context_from", "ALTER TABLE sessions ADD COLUMN context_from INTEGER"),
+        ("linked_pr", "ALTER TABLE sessions ADD COLUMN linked_pr TEXT"),
     ] {
         if !session_cols.contains(col) {
             conn.execute_batch(ddl)?;

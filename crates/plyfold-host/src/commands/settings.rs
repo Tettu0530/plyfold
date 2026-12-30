@@ -39,6 +39,8 @@ pub struct AppSettings {
     pub(crate) notify_limit: bool,
     /// Notify when a session stalls
     pub(crate) notify_stalled: bool,
+    /// Notify when the checks of a session's pull request end, or it gets a review
+    pub(crate) notify_pr: bool,
     /// Changed keyboard shortcuts: action → combo ("cmd+shift+k"; "" unbinds). Defaults live in the UI (lib/keymap.ts)
     pub(crate) keybindings: std::collections::BTreeMap<String, String>,
     /// Color theme: "system" (Light or Dark, as the OS is set), one of THEMES, or a plugin's
@@ -95,6 +97,7 @@ impl Default for AppSettings {
             notify_delegate: true,
             notify_limit: true,
             notify_stalled: true,
+            notify_pr: true,
             keybindings: Default::default(),
             theme: "dark".into(),
             ui_scale: 100,

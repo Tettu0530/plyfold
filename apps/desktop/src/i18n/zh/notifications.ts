@@ -34,4 +34,9 @@ export const notifications: Record<keyof typeof source, string> = {
   inboxAllowAllGo: "允许 {count} 个",
   inboxTaskFailed: "任务「{title}」失败",
   inboxWorkflowFailed: "「{title}」失败",
+  prPassed: "PR #{number} 的检查已全部通过",
+  prFailed: "PR #{number} 的检查失败",
+  prReview: "PR #{number} 收到 {author} 的审阅",
+  prApproved: "{author} 已批准 PR #{number}",
+  prChanges: "{author} 请求修改 PR #{number}",
 };

@@ -1,6 +1,8 @@
 #!/bin/sh
 # Install or update Plyfold from the newest GitHub release (macOS and Linux).
 #   curl -fsSL https://raw.githubusercontent.com/Tettu0530/plyfold/main/install.sh | sh
+# Plyfold Server, which has no window (Linux, x64 and ARM64; docs/server.md):
+#   curl -fsSL https://raw.githubusercontent.com/Tettu0530/plyfold/main/install.sh | sh -s -- server
 #
 # A file fetched by curl is not marked as downloaded from the internet, so macOS does not stop the unsigned app.
 # The file is checked against the release's SHA256SUMS.txt (from 0.3.0 on). If it cannot be fetched,
@@ -10,6 +12,7 @@
 #   PLYFOLD_VERSION      a version to install (e.g. 0.3.0) instead of the newest release
 #   PLYFOLD_INSTALL_DIR  macOS: where Plyfold.app goes (default /Applications, or ~/Applications if that is not writable)
 #                        Linux: where the AppImage goes (default ~/.local/share/plyfold)
+#                        Server: where the program goes (default ~/.local/share/plyfold-server)
 #   PLYFOLD_LINUX_FORMAT Linux: "deb" or "appimage" (default: deb when apt is available, otherwise appimage)
 #   PLYFOLD_SKIP_CHECKSUM set to 1 to install when SHA256SUMS.txt cannot be fetched.
 #                         Releases before 0.3.0 have none; a mismatched checksum still stops the install
@@ -98,8 +101,45 @@ install_macos() {
 	say "Installed Plyfold $TAG in $dir. Open it with: open \"$dir/Plyfold.app\""
 }
 
+install_server() {
+	[ "$(uname -s)" = Linux ] || fail "Plyfold Server is published for Linux. On a Mac, use the app"
+	need tar
+	case "$(uname -m)" in
+	x86_64) arch=x64 ;;
+	aarch64 | arm64) arch=arm64 ;;
+	*) fail "Plyfold Server is not published for $(uname -m)" ;;
+	esac
+	name=$(pick "plyfold-server_${VERSION}_linux_${arch}.tar.gz")
+	[ -n "$name" ] || fail "$TAG has no Plyfold Server for Linux ($arch)"
+	fetch "$name"
+	tar -xzf "$DOWNLOADED" -C "$TMP" plyfold
+	"$TMP/plyfold" --version >/dev/null || fail "this system cannot run it (it needs glibc 2.35 or newer)"
+
+	dir=${PLYFOLD_INSTALL_DIR:-$HOME/.local/share/plyfold-server}
+	mkdir -p "$dir" "$HOME/.local/bin"
+	# Put beside the old one and moved over it: a running server keeps the file it started from
+	install -m 755 "$TMP/plyfold" "$dir/.plyfold.new"
+	mv -f "$dir/.plyfold.new" "$dir/plyfold"
+	link="$HOME/.local/bin/plyfold"
+	run=plyfold
+	if [ -e "$link" ] && [ ! -L "$link" ]; then
+		# The app's own command (the AppImage's) stays
+		run="$dir/plyfold"
+	else
+		ln -sf "$dir/plyfold" "$link"
+		case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) run="$link" ;; esac
+	fi
+
+	say "Installed Plyfold Server $TAG in $dir"
+	if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet plyfold-server 2>/dev/null; then
+		say "The running server is still the earlier version. Restart it when no work is in progress: systemctl --user restart plyfold-server"
+	else
+		say "Start it, now and with the computer: $run server install"
+	fi
+}
+
 install_linux() {
-	[ "$(uname -m)" = x86_64 ] || fail "only x86_64 builds are published for Linux"
+	[ "$(uname -m)" = x86_64 ] || fail "the app is published for x86_64 only. Plyfold Server, without a window, is there for ARM64 too: add 'server' (sh -s -- server)"
 	format=${PLYFOLD_LINUX_FORMAT:-}
 	if [ -z "$format" ]; then
 		if command -v apt-get >/dev/null 2>&1; then format=deb; else format=appimage; fi
@@ -123,6 +163,8 @@ install_linux() {
 		dir=${PLYFOLD_INSTALL_DIR:-$HOME/.local/share/plyfold}
 		mkdir -p "$dir" "$HOME/.local/bin" "$HOME/.local/share/applications"
 		install -m 755 "$DOWNLOADED" "$dir/Plyfold.AppImage"
+		# A link here is Plyfold Server's: writing through it would replace that program
+		if [ -L "$HOME/.local/bin/plyfold" ]; then rm -f "$HOME/.local/bin/plyfold"; fi
 		# Without FUSE 2 (not installed by default on recent Ubuntu) an AppImage can still run by extracting itself
 		cat >"$HOME/.local/bin/plyfold" <<EOF
 #!/bin/sh
@@ -147,6 +189,15 @@ EOF
 	*) fail "PLYFOLD_LINUX_FORMAT must be deb or appimage" ;;
 	esac
 }
+
+case "${1:-}" in
+'') ;;
+server)
+	install_server
+	exit
+	;;
+*) fail "unknown argument: $1 (only 'server')" ;;
+esac
 
 case "$(uname -s)" in
 Darwin) install_macos ;;

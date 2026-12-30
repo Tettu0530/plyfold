@@ -55,6 +55,11 @@ export function notePrFailed(id: string, branch: string, error: string, version:
   });
 }
 
+/** Another PR was linked to the session, or none any more: what was looked up is not its PR */
+export function forgetPr(id: string) {
+  useGitStatus.setState((s) => (s[id] ? { [id]: { ...s[id], pr: undefined, prError: undefined, prBranch: undefined, prAt: undefined } } : {}));
+}
+
 /** Look a PR up again after a lookup that failed, however recent */
 export function retryPullRequest(id: string, version: number) {
   useGitStatus.setState((s) => (s[id] ? { [id]: { ...s[id], prError: undefined, prAt: undefined } } : {}));
@@ -64,7 +69,8 @@ export function retryPullRequest(id: string, version: number) {
 /** The PR of a session's branch: null for none, undefined while that is not known (`error`: why it could not be asked) */
 export function knownPr(entry: GitStatusEntry | undefined, branch: string | null): { pr: PullRequest | null | undefined; error?: string } {
   if (!entry) return { pr: undefined };
-  if (entry.prBranch === branch) return { pr: entry.pr, error: entry.prError };
+  // A linked PR of another branch is not where this one's work goes
+  if (entry.prBranch === branch) return { pr: entry.pr?.other_branch ? null : entry.pr, error: entry.prError };
   // Never pushed, or another branch checked out (creating a PR is refused then)
   return { pr: entry.info.branch !== branch || !pushed(entry.info) ? null : undefined };
 }
@@ -83,24 +89,25 @@ export function isFresh(entry: GitStatusEntry | undefined, version: number, now 
   return !!entry && entry.version === version && now - entry.at < INFO_FRESH_MS;
 }
 
-const pushed = ({ branch, remote_url, upstream, upstream_gone }: GitInfo) => !!branch && !!remote_url && (!!upstream || !!upstream_gone);
+export const pushed = ({ branch, remote_url, upstream, upstream_gone }: GitInfo) => !!branch && !!remote_url && (!!upstream || !!upstream_gone);
 
-/** Whether the branch's PR should be looked up (again): it was pushed, and the last lookup is old or for another branch */
-export function wantsPr(entry: GitStatusEntry, version: number, now = Date.now()): boolean {
-  if (!pushed(entry.info)) return false;
+/** Whether the branch's PR should be looked up (again): it was pushed or has one linked, and the last lookup is old or for
+ * another branch */
+export function wantsPr(entry: GitStatusEntry, version: number, now = Date.now(), linked = false): boolean {
+  if (!pushed(entry.info) && !(linked && entry.info.branch)) return false;
   if (entry.prBranch !== entry.info.branch || entry.prAt === undefined) return true;
   return entry.prVersion !== version || now - entry.prAt >= PR_FRESH_MS;
 }
 
-const queue: { id: string; version: number }[] = [];
+const queue: { id: string; version: number; linked: boolean }[] = [];
 const running = new Set<string>();
 
 /** Read a session's Git state for the sidebar unless a fresh one is at hand (or a read is already on its way) */
-export function requestGitStatus(id: string, version: number) {
+export function requestGitStatus(id: string, version: number, linked = false) {
   if (running.has(id) || queue.some((q) => q.id === id)) return;
   const entry = useGitStatus.getState()[id];
-  if (isFresh(entry, version) && !wantsPr(entry, version)) return;
-  queue.push({ id, version });
+  if (isFresh(entry, version) && !wantsPr(entry, version, Date.now(), linked)) return;
+  queue.push({ id, version, linked });
   pump();
 }
 
@@ -108,14 +115,14 @@ function pump() {
   while (running.size < PARALLEL && queue.length > 0) {
     const next = queue.shift()!;
     running.add(next.id);
-    void read(next.id, next.version).finally(() => {
+    void read(next.id, next.version, next.linked).finally(() => {
       running.delete(next.id);
       pump();
     });
   }
 }
 
-async function read(id: string, version: number) {
+async function read(id: string, version: number, linked: boolean) {
   try {
     let entry = useGitStatus.getState()[id];
     if (!isFresh(entry, version)) {
@@ -123,7 +130,7 @@ async function read(id: string, version: number) {
       noteGitInfo(id, await api.gitInfo(id, false, String(version)), version);
       entry = useGitStatus.getState()[id];
     }
-    if (entry && wantsPr(entry, version)) {
+    if (entry && wantsPr(entry, version, Date.now(), linked)) {
       const branch = entry.info.branch!;
       await api.pullRequest(id).then(
         (pr) => notePullRequest(id, branch, pr, version),

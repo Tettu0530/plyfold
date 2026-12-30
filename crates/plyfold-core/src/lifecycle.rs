@@ -157,6 +157,24 @@ impl Engine {
         Ok(())
     }
 
+    /// Stop every agent, for a program that is about to end. The sessions keep their state: the next start marks them
+    /// closed, as after any other end
+    pub async fn stop_agents(&self) {
+        // One that was starting may join while the others stop
+        for _ in 0..3 {
+            let live: Vec<(String, Arc<Live>)> = self.inner.live.lock().unwrap().drain().collect();
+            if live.is_empty() {
+                return;
+            }
+            let mut stopping = tokio::task::JoinSet::new();
+            for (id, live) in live {
+                let inner = self.inner.clone();
+                stopping.spawn(async move { stop_agent(&inner, &id, &live).await });
+            }
+            while stopping.join_next().await.is_some() {}
+        }
+    }
+
     /// Suspend sessions left idle this long, freeing their agents (None: never). See suspend_idle_sessions
     pub fn set_suspend_after(&self, after: Option<Duration>) {
         self.inner.suspend_after_ms.store(after.map_or(0, |d| d.as_millis() as u64), Ordering::SeqCst);

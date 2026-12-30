@@ -82,7 +82,7 @@ sign() {
   [ -n "$run" ] || fail "no Release run for $TAG: set PLYFOLD_RELEASE_RUN"
   rm -rf "$WORK/dist" "$OUT"
   mkdir "$WORK/dist" "$OUT"
-  gh run download "$run" -n plyfold-Windows -n plyfold-Linux -D "$WORK/dist"
+  gh run download "$run" -n plyfold-Windows -n plyfold-Linux -n plyfold-server-x64 -n plyfold-server-arm64 -D "$WORK/dist"
   find "$WORK/dist" -type f -exec cp {} "$OUT/" \;
   cp "$BUNDLE/dmg/Plyfold_${VERSION}_universal.dmg" "$OUT/"
   COPYFILE_DISABLE=1 tar czf "$OUT/$MAC" --no-xattrs --uid 0 --gid 0 --uname "" --gname "" -C "$BUNDLE/macos" Plyfold.app
@@ -95,11 +95,12 @@ sign() {
   echo "ready in $OUT; next: scripts/release-macos.sh publish $VERSION"
 }
 
-# The nine files of a release, each update file signed for this version, and the packed app the same as the built one
+# The eleven files of a release, each update file signed for this version, and the packed app the same as the built one
 check_files() {
   local want have
   want=$(printf '%s\n' "$MAC" "$MAC.sig" "$WIN" "$WIN.sig" "$LINUX" "$LINUX.sig" "Plyfold_${VERSION}_universal.dmg" \
-    "Plyfold_${VERSION}_x64_en-US.msi" "Plyfold_${VERSION}_amd64.deb" | sort)
+    "Plyfold_${VERSION}_x64_en-US.msi" "Plyfold_${VERSION}_amd64.deb" \
+    "plyfold-server_${VERSION}_linux_x64.tar.gz" "plyfold-server_${VERSION}_linux_arm64.tar.gz" | sort)
   have=$(find "$OUT" -type f ! -name SHA256SUMS.txt -exec basename {} \; | sort)
   [ "$want" = "$have" ] || fail "unexpected files in $OUT:
 $(diff <(echo "$want") <(echo "$have") || true)"

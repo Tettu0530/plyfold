@@ -17,13 +17,13 @@ use plyfold_worktree::WorktreeError;
 use plyfold_worktree::explore::{DirEntry, FileState};
 use plyfold_worktree::start::StartBranches;
 use plyfold_worktree::trust::{self, OwnProgram};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::prompt_file::plain_canonical;
 use crate::{CoreError, Engine, Inner};
 
 /// A repository that is not trusted, for the person to decide
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UntrustedRepo {
     /// The main repository's folder
     pub path: String,

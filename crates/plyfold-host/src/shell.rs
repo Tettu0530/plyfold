@@ -26,6 +26,13 @@ impl Shells {
     fn running_handle(&self) -> Arc<Mutex<HashMap<u32, Arc<Mutex<Child>>>>> {
         Arc::clone(&self.running)
     }
+
+    pub(crate) fn stop_all(&self) {
+        let running: Vec<_> = self.running.lock().unwrap().values().cloned().collect();
+        for child in running {
+            kill_tree(&mut child.lock().unwrap());
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]

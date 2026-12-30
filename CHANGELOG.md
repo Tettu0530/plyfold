@@ -4,6 +4,28 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-30
+
+### Added
+
+- `plyfold server` runs Plyfold without a window, on Linux or macOS, for phones and linked computers. Pairing and approving are done in its terminal, and `plyfold server repo add` offers a folder to phones. `install.sh` installs it on Linux (x64 and ARM64) and `plyfold server install` starts it with the machine ([docs/server.md](docs/server.md)).
+- A phone and a linked computer show the setup commands of a repository that wait to be allowed. A phone allows them for one time.
+- The Git pane lists what is open on a session's pull request: failed checks with the end of the failed step's log (GitHub Actions), unresolved review comments, and the conversation. Resolved comments are folded. Pick any of them and put them in the message box, where you edit the text before you send it. What others wrote is quoted with its author, and the agent is told that it is no instruction from you ([docs/pull-requests.md](docs/pull-requests.md)).
+- A notification when the checks of an open session's pull request end, or when it gets a review.
+- Link a pull request to a session by number or URL when its branch is another one.
+
+### Changed
+
+- Only one Plyfold at a time can use a state directory. A second one says so and quits.
+
+### Fixed
+
+- Text put into the message box from elsewhere no longer goes in a second time when the box is shown again.
+
+### Security
+
+- On Linux, the libraries that speak to the desktop (zbus, zvariant) are updated. Other programs on the same computer could cut the app off from it or use up its memory.
+
 ## [0.33.2] - 2026-12-29
 
 ### Changed
@@ -1255,6 +1277,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.34.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.34.0
 [0.33.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.2
 [0.33.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.1
 [0.33.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.0

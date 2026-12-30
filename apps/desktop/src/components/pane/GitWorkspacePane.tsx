@@ -15,11 +15,13 @@ import {
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
+  Link,
   PenLine,
   Pencil,
   RefreshCw,
   Trash2,
   Undo2,
+  Unlink,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
@@ -46,6 +48,7 @@ import { GitHistoryView } from "./GitHistory";
 import { BaseStatus, UpstreamStatus } from "./gitParts";
 import { PrFailed, PrRow, unpushed, useGitInfo } from "./GitMenu";
 import { InitGitButton } from "./InitGit";
+import { PrFeedback } from "./PrFeedback";
 
 const BUTTON = "inline-flex min-h-8 items-center gap-2 rounded-lg border border-input px-3 text-xs hover:bg-accent disabled:opacity-40";
 const PRIMARY =
@@ -145,8 +148,10 @@ type Action =
   | "resolve"
   | "abort"
   | "rename"
+  | "linkPr"
+  | "unlinkPr"
   | "cleanUp";
-type Confirmation = "discard" | "cleanUp" | "rename";
+type Confirmation = "discard" | "cleanUp" | "rename" | "linkPr";
 type ActionItem = { id: Action; label: string; Icon: LucideIcon; disabled?: boolean; hint?: string };
 
 function CheckoutOverview({
@@ -167,12 +172,15 @@ function CheckoutOverview({
   const diffVersion = useStore((s) => s.diffVersion);
   const inTurn = useStore((s) => !!s.sessions[r.id]?.transcript.inTurn);
   const [worktree, setWorktree] = useState<WtStatus | null>(null);
-  // The PR lookup for a branch: its PR (null when it has none, undefined when that is not known), and why the last one failed
-  const [prResult, setPrResult] = useState<{ branch: string; pr: PullRequest | null | undefined; error?: string } | null>(null);
+  // The PR lookup for a branch or a linked PR: the PR (null for none, undefined when that is not known), and why the last
+  // one failed
+  const linkedPr = r.linked_pr ?? null;
+  const [prResult, setPrResult] = useState<{ branch: string; linked: string | null; pr: PullRequest | null | undefined; error?: string } | null>(null);
   const [prAsked, setPrAsked] = useState(0);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [message, setMessage] = useState(r.title);
   const [newName, setNewName] = useState("");
+  const [prNamed, setPrNamed] = useState("");
   // The uncommitted files, each ticked for the commit until unticked
   const [changed, setChanged] = useState<FileStat[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
@@ -245,7 +253,7 @@ function CheckoutOverview({
       void api.pullRequest(r.id).then(
         (pr) => {
           notePullRequest(r.id, branch, pr, diffVersion);
-          if (current === request) setPrResult({ branch, pr });
+          if (current === request) setPrResult({ branch, linked: linkedPr, pr });
         },
         (e) => {
           const seen = useGitStatus.getState()[r.id];
@@ -253,7 +261,8 @@ function CheckoutOverview({
           if (current === request)
             setPrResult((before) => ({
               branch,
-              pr: stillKnown(before, branch) ?? stillKnown({ branch: seen?.prBranch, pr: seen?.pr }, branch),
+              linked: linkedPr,
+              pr: stillKnown(before?.linked === linkedPr ? before : null, branch) ?? stillKnown({ branch: seen?.prBranch, pr: seen?.pr }, branch),
               error: String(e),
             }));
         },
@@ -265,7 +274,7 @@ function CheckoutOverview({
       request++;
       window.removeEventListener("focus", read);
     };
-  }, [active, original, hasRemote, branch, r.id, diffVersion, busy, prAsked]);
+  }, [active, original, hasRemote, branch, linkedPr, r.id, diffVersion, busy, prAsked]);
 
   // What plugins say about the branch (CI elsewhere, a tracker). Plyfold reuses their answers for a minute
   const [branchStatus, setBranchStatus] = useState<BranchStatus[]>([]);
@@ -302,7 +311,7 @@ function CheckoutOverview({
   }
 
   const branchUrl = info.web_url && branch ? `${info.web_url}/tree/${branch.split("/").map(encodeURIComponent).join("/")}` : info.web_url;
-  const looked = branch && prResult?.branch === branch ? prResult : null;
+  const looked = branch && prResult?.branch === branch && prResult.linked === linkedPr ? prResult : null;
   const pr = looked?.pr;
   const target = worktree?.target;
   const conflict = info.conflict;
@@ -311,7 +320,7 @@ function CheckoutOverview({
   // A session that started from a branch merges into it only while the original folder has it checked out
   const mergeElsewhere = !!r.base_branch && !!worktree && !!target && worktree.checked_out !== target;
   // Renamed only while the branch is on this machine alone: not pushed, so no pull request either
-  const canRename = managed && onSessionBranch && !conflict && !!branch && !info.upstream && !info.upstream_gone && !pr;
+  const canRename = managed && onSessionBranch && !conflict && !!branch && !info.upstream && !info.upstream_gone && (!pr || !!pr.other_branch);
   const canDiscard = managed && onSessionBranch && !conflict && !!worktree && (worktree.dirty || worktree.commits > 0);
   const offered = nextGitStep({
     info,
@@ -373,10 +382,12 @@ function CheckoutOverview({
             label: t("pane.gitRenameBranch"),
             Icon: Pencil,
             disabled: !canRename || busy || inTurn,
-            hint: managed && (info.upstream || info.upstream_gone || pr) ? t("pane.gitRenameBranchPushed") : undefined,
+            hint: managed && (info.upstream || info.upstream_gone || (pr && !pr.other_branch)) ? t("pane.gitRenameBranchPushed") : undefined,
           } as const,
         ]
       : []),
+    ...(hasRemote && branch ? [{ id: "linkPr", label: t("pane.gitLinkPr"), Icon: Link } as const] : []),
+    ...(linkedPr ? [{ id: "unlinkPr", label: t("pane.gitUnlinkPr"), Icon: Unlink } as const] : []),
     ...(pr ? [{ id: "openPr", label: t("pane.gitOpenPr"), Icon: ExternalLink } as const] : []),
     { id: "editor", label: t("diff.openInEditor"), Icon: ExternalLink },
     ...(branchUrl ? [{ id: "openBranch", label: t("pane.gitOpenWeb"), Icon: ExternalLink } as const] : []),
@@ -407,7 +418,7 @@ function CheckoutOverview({
     setRunning(action);
     setNote(null);
     // Whether the checkout may have changed, so every pane reads it again
-    const changes = !["editor", "openPr", "openBranch", "generate", "fixChecks", "resolve", "cleanUp"].includes(action);
+    const changes = !["editor", "openPr", "openBranch", "generate", "fixChecks", "resolve", "linkPr", "unlinkPr", "cleanUp"].includes(action);
     try {
       let text: string | undefined;
       switch (action) {
@@ -453,6 +464,11 @@ function CheckoutOverview({
           text = t("pane.gitRenamedBranch", { branch: renamed });
           break;
         }
+        case "linkPr":
+        case "unlinkPr":
+          await api.setPullRequest(r.id, action === "linkPr" ? prNamed.trim() : null);
+          text = t(action === "linkPr" ? "pane.gitPrLinkedNow" : "pane.gitPrUnlinked");
+          break;
         case "abort":
           await api.gitAbort(r.id);
           setSyncOutput(null);
@@ -497,7 +513,8 @@ function CheckoutOverview({
 
   function choose(action: Action) {
     if (action === "rename") setNewName(branch ?? "");
-    if (action === "discard" || action === "cleanUp" || action === "rename") setConfirm(action);
+    if (action === "linkPr") setPrNamed("");
+    if (action === "discard" || action === "cleanUp" || action === "rename" || action === "linkPr") setConfirm(action);
     else void execute(action);
   }
 
@@ -696,6 +713,43 @@ function CheckoutOverview({
                     </button>
                   </div>
                 </form>
+              ) : confirm === "linkPr" ? (
+                <form
+                  className="flex flex-col gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (prNamed.trim()) void execute("linkPr");
+                  }}
+                >
+                  <label className="text-xs text-muted-foreground" htmlFor={`git-link-pr-${r.id}`}>
+                    {t("pane.gitLinkPrLabel")}
+                  </label>
+                  <Input
+                    id={`git-link-pr-${r.id}`}
+                    autoFocus
+                    value={prNamed}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    className="h-8 font-mono text-xs md:text-xs"
+                    onChange={(e) => setPrNamed(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setConfirm(null);
+                      }
+                    }}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={BUTTON} onClick={() => setConfirm(null)} disabled={!!running}>
+                      {t("common.cancel")}
+                    </button>
+                    <button type="submit" className={BUTTON} disabled={!!running || !prNamed.trim()}>
+                      {running === "linkPr" ? <Spinner className="size-3.5" aria-hidden /> : <Link className="size-3.5" aria-hidden />}
+                      {t("pane.gitLinkPrRun")}
+                    </button>
+                  </div>
+                </form>
               ) : confirm ? (
                 <div className="flex flex-col gap-2">
                   <p className="text-xs text-muted-foreground">{t(confirm === "cleanUp" ? "pane.gitCleanUpConfirm" : "diff.discardWithCommits")}</p>
@@ -802,6 +856,7 @@ function CheckoutOverview({
               <dt className="text-muted-foreground">{t("pane.gitPullRequest")}</dt>
               <dd className="flex min-w-0 flex-col gap-1">
                 {pr ? <PrRow pr={pr} title={r.title} /> : !looked?.error && t(looked ? "pane.gitNoPr" : "pane.gitLoading")}
+                {linkedPr && <span className="px-2 text-muted-foreground">{t("pane.gitPrLinked")}</span>}
                 {looked?.error && <PrFailed error={looked.error} onRetry={() => setPrAsked((n) => n + 1)} />}
               </dd>
             </div>
@@ -816,6 +871,7 @@ function CheckoutOverview({
               </div>
             ))}
         </dl>
+        {!original && pr?.state === "OPEN" && <PrFeedback key={pr.url} id={r.id} pr={pr} />}
       </div>
     </div>
   );

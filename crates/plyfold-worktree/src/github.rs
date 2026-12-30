@@ -71,12 +71,12 @@ fn fail(message: String) -> WorktreeError {
     WorktreeError::Op(message)
 }
 
-fn valid_owner(s: &str) -> bool {
+pub(crate) fn valid_owner(s: &str) -> bool {
     (1..=39).contains(&s.len()) && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
 /// Names become folders, so none that means another folder or ends as Windows would cut off
-fn valid_repo(s: &str) -> bool {
+pub(crate) fn valid_repo(s: &str) -> bool {
     (1..=100).contains(&s.len())
         && !s.starts_with('-')
         && !s.ends_with('.')
@@ -186,7 +186,7 @@ pub fn read_item(link: &Link) -> Result<Option<Item>, WorktreeError> {
     parse_item(link, &json).map(Some).ok_or_else(unreadable)
 }
 
-fn unreadable() -> WorktreeError {
+pub(crate) fn unreadable() -> WorktreeError {
     fail(plyfold_i18n::tr!(
         "GitHub の応答を読めません",
         "Cannot read GitHub's answer",

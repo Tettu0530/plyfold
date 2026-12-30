@@ -12,14 +12,15 @@ mod platform;
 mod quit;
 mod window_theme;
 
-pub use plyfold_host::adopt_login_path;
+pub use plyfold_host::{adopt_login_path, ran_as_session_mailbox};
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plyfold_host::{CmdResult, Host, HostOptions, err};
+use plyfold_host::{CmdResult, Host, HostOptions, InUse, err};
 use plyfold_profile::{KeychainStore, MemoryStore, SecretStore, default_state_dir};
 use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 const KEYCHAIN_SERVICE: &str = "plyfold";
 
@@ -74,7 +75,19 @@ pub fn run() {
                 if test_dir.is_some() { Arc::new(MemoryStore::default()) } else { Arc::new(KeychainStore::new(KEYCHAIN_SERVICE)) };
             let state_dir = test_dir.unwrap_or_else(default_state_dir);
             let window = Arc::new(front::MainWindow(app.handle().clone()));
-            let host = tauri::async_runtime::block_on(Host::open(HostOptions { state_dir, secrets, window, tauri: tauri::VERSION }))?;
+            let host = match tauri::async_runtime::block_on(Host::open(HostOptions { state_dir, secrets, window, tauri: tauri::VERSION })) {
+                Ok(host) => host,
+                // Say so, with nothing behind the message, and end once it was read
+                Err(error) if error.is::<InUse>() => {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
+                    let app = app.handle().clone();
+                    app.dialog().message(error.to_string()).title("Plyfold").kind(MessageDialogKind::Error).show(move |_| std::process::exit(1));
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
             let engine = &host.engine;
             let artifact = open_artifact::Runtime::find(app, &host.data_dir);
             if let Some(runtime) = &artifact {
@@ -138,7 +151,7 @@ pub fn run() {
             }
             // Launched to open a package (Windows and Linux pass it as an argument)
             tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::ThemeChanged(theme), .. } if label == "main" => {
-                let follows = app.state::<AppState>().host.settings.read().unwrap().theme == plyfold_host::SYSTEM_THEME;
+                let follows = app.try_state::<AppState>().is_some_and(|s| s.host.settings.read().unwrap().theme == plyfold_host::SYSTEM_THEME);
                 if let Some(window) = app.get_webview_window("main").filter(|_| follows) {
                     window_theme::system_changed(&window, theme);
                 }

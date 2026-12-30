@@ -27,6 +27,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine as _;
+use plyfold_core::setup::{self, SetupProgress};
 use plyfold_core::{Attachment, Category, ConfigOption, CoreError, Engine, EngineEvent, FormAnswer, SessionInfo, StartSession, Waiting};
 use plyfold_store::{EventKind, EventRecord, SessionStatus, WorkflowRecord, WorkflowStatus};
 use serde::{Deserialize, Serialize};
@@ -136,7 +137,7 @@ pub(crate) struct Devices {
 /// What a device may do. Operating is as good as running commands here: the agent does what it is told
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Access {
+pub enum Access {
     #[default]
     View,
     Operate,
@@ -200,6 +201,8 @@ pub(crate) struct Remote {
     /// Names this computer may be reached by besides localhost (its tailnet name)
     hosts: RwLock<HashSet<String>>,
     wanted: watch::Sender<bool>,
+    /// The program ends, which is not the person turning Remote off
+    quitting: AtomicBool,
     /// Changes when a device is removed or the server stops, so open connections check themselves
     epoch: watch::Sender<u64>,
     listening: Mutex<Result<bool, String>>,
@@ -265,6 +268,7 @@ impl Remote {
             pairing: Mutex::new(None),
             hosts: RwLock::default(),
             wanted: watch::Sender::new(false),
+            quitting: AtomicBool::new(false),
             epoch: watch::Sender::new(0),
             listening: Mutex::new(Ok(false)),
             sent: Mutex::default(),
@@ -288,6 +292,16 @@ impl Remote {
         }
     }
 
+    pub(crate) fn listening(&self) -> (u16, Result<bool, String>) {
+        (*PORT, self.listening.lock().unwrap().clone())
+    }
+
+    /// Let nobody in any more, and leave the address in Tailscale for the next start
+    pub(crate) fn quit(&self) {
+        self.quitting.store(true, Ordering::Relaxed);
+        self.set_enabled(false);
+    }
+
     /// Serve while turned on, for as long as the app runs
     async fn run(self: Arc<Self>) {
         let mut wanted = self.wanted.subscribe();
@@ -308,7 +322,9 @@ impl Remote {
                     // Dropping the server closes the listener; open connections end when the epoch changes
                     tokio::select! {
                         _ = served => {}
-                        () = stopped => remote_serve::withdraw(*PORT).await,
+                        () = stopped => if !self.quitting.load(Ordering::Relaxed) {
+                            remote_serve::withdraw(*PORT).await;
+                        },
                         () = self.keep_reachable() => {}
                     }
                     *self.listening.lock().unwrap() = Ok(false);
@@ -823,12 +839,13 @@ async fn page(Shared(remote): Shared<Arc<Remote>>, request: Request) -> Response
     let Some(file) = (*request.method() == Method::GET).then(|| page_file(request.uri().path())).flatten() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    // A development build has no bundled page: serve the last `npm run build`
-    let bytes = if cfg!(debug_assertions) {
+    // A development build of the app has no bundled page: serve the last `npm run build`
+    let built = if cfg!(debug_assertions) {
         tokio::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/dist").join(file)).await.ok()
     } else {
-        remote.window.page(file)
+        None
     };
+    let bytes = built.or_else(|| remote.window.page(file));
     let Some(bytes) = bytes else { return StatusCode::NOT_FOUND.into_response() };
     let kind = match file.rsplit('.').next() {
         Some("html") => "text/html; charset=utf-8",
@@ -1602,6 +1619,21 @@ fn news(event: &EngineEvent, known: &mut Known, on: &Kinds, is_delegate: impl Fn
             Some(permission_id),
             true,
         ),
+        E::Setup { session_id, progress: Some(SetupProgress::Asking { commands, .. }) } if on.permission => tell(
+            session_id,
+            plyfold_i18n::tr!(
+                "準備コマンドの実行許可",
+                "Setup commands want to run",
+                "准备命令请求运行",
+                "Los comandos de preparación quieren ejecutarse",
+                "Os comandos de preparação querem ser executados",
+                "Des commandes de préparation demandent à s'exécuter",
+                "준비 명령 실행 요청",
+                "Команды подготовки просят запуска"
+            ),
+            Some(&setup::question_id(commands)),
+            true,
+        ),
         E::FormRequested { session_id, form_id, .. } if on.permission => tell(
             session_id,
             plyfold_i18n::tr!(
@@ -2078,6 +2110,7 @@ fn touches(event: &EngineEvent, open: Option<&str>) -> (bool, bool) {
         | E::PermissionResolved { session_id, .. }
         | E::FormRequested { session_id, .. }
         | E::FormResolved { session_id, .. }
+        | E::Setup { session_id, .. }
         | E::TurnEnded { session_id, .. } => (true, is_open(session_id)),
         E::SessionCreated { .. } | E::Renamed { .. } | E::WorkspaceChanged { .. } | E::Workflow { .. } => (true, false),
         _ => (false, false),
@@ -2329,37 +2362,52 @@ fn trim(v: &mut Value, limit: usize) {
     }
 }
 
-#[derive(Serialize)]
-pub(crate) struct RemoteDevice {
-    id: String,
-    name: String,
-    created_at: i64,
-    last_seen: i64,
-    approved: bool,
-    access: Access,
-    computer: bool,
+#[derive(Serialize, Deserialize)]
+pub struct RemoteDevice {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_seen: i64,
+    pub approved: bool,
+    pub access: Access,
+    pub computer: bool,
     /// It gets notifications
-    notifies: bool,
+    pub notifies: bool,
 }
 
-#[derive(Serialize)]
-pub(crate) struct RemoteStatus {
-    listening: bool,
+#[derive(Serialize, Deserialize)]
+pub struct RemoteStatus {
+    pub listening: bool,
     /// Why the server could not start
-    error: Option<String>,
+    pub error: Option<String>,
     /// "missing" / "stopped" / "ready"
-    tailscale: &'static str,
+    pub tailscale: String,
     /// What to open on the phone, once Tailscale passes it on to this server
-    address: Option<String>,
+    pub address: Option<String>,
     /// The address as a QR code (SVG)
-    qr: Option<String>,
+    pub qr: Option<String>,
     /// Its certificate is being made
-    warming: bool,
+    pub warming: bool,
     /// Where the person allows it for their network, which Tailscale asks for once
-    consent: Option<String>,
+    pub consent: Option<String>,
     /// What Tailscale said when it refused
-    refused: Option<String>,
-    devices: Vec<RemoteDevice>,
+    pub refused: Option<String>,
+    pub devices: Vec<RemoteDevice>,
+}
+
+/// The devices on the list, those that wait to be let in included
+pub(crate) fn remote_devices(state: &Host) -> Vec<RemoteDevice> {
+    let shown = state.remote.devices.shown().into_iter().map(|d| RemoteDevice {
+        id: d.id,
+        name: d.name,
+        created_at: d.created_at,
+        last_seen: d.last_seen,
+        approved: d.approved,
+        access: d.access,
+        computer: d.computer,
+        notifies: d.push.is_some(),
+    });
+    shown.collect()
 }
 
 /// For the Plyfold Remote screen
@@ -2394,29 +2442,15 @@ pub(crate) async fn remote_status(state: &Host) -> CmdResult<RemoteStatus> {
         Ok(on) => (on, None),
         Err(e) => (false, Some(e)),
     };
-    let devices = remote
-        .devices
-        .shown()
-        .into_iter()
-        .map(|d| RemoteDevice {
-            id: d.id,
-            name: d.name,
-            created_at: d.created_at,
-            last_seen: d.last_seen,
-            approved: d.approved,
-            access: d.access,
-            computer: d.computer,
-            notifies: d.push.is_some(),
-        })
-        .collect();
+    let devices = remote_devices(state);
     let warming = remote.warming.load(Ordering::Relaxed);
-    Ok(RemoteStatus { listening, error, tailscale, address, qr, warming, consent, refused, devices })
+    Ok(RemoteStatus { listening, error, tailscale: tailscale.into(), address, qr, warming, consent, refused, devices })
 }
 
-#[derive(Serialize)]
-pub(crate) struct PairingCode {
-    code: String,
-    expires_at: i64,
+#[derive(Serialize, Deserialize)]
+pub struct PairingCode {
+    pub code: String,
+    pub expires_at: i64,
 }
 
 /// A new code for one phone. An earlier code stops working
@@ -2852,6 +2886,13 @@ mod tests {
         };
         let n = told(&ask, &on).unwrap();
         assert!(n.urgent && n.ask.as_deref() == Some("p") && !n.body.contains("secret"));
+
+        // The start waits for it, and nobody may be at the computer
+        let commands = vec!["make secret".to_string()];
+        let setup = EngineEvent::Setup { session_id: "s".into(), progress: Some(SetupProgress::Asking { commands: commands.clone(), pull: None }) };
+        let n = told(&setup, &on).unwrap();
+        assert!(n.urgent && n.ask == Some(setup::question_id(&commands)) && !n.body.contains("secret"));
+        assert!(touches(&setup, None).0);
 
         assert!(!told(&ended("s", None, false), &on).unwrap().urgent);
         let failed = told(&ended("s", Some("secret"), false), &on).unwrap();
