@@ -13,6 +13,7 @@ import { StatusBar } from "./components/StatusBar";
 import { setInboxOpen, useInboxUi } from "./state/inbox";
 import { UpdateRestartDialog } from "./components/UpdateRestartDialog";
 import { PluginInstallDialog } from "./components/PluginInstallDialog";
+import { NewProjectDialog } from "./components/NewProjectDialog";
 import { TrustDialog } from "./components/TrustDialog";
 import { watchPackages } from "./state/pluginPackage";
 import { watchPluginThemes } from "./state/plugins";
@@ -327,6 +328,7 @@ export default function App() {
       <UpdateRestartDialog />
       <QuitConfirm />
       <PluginInstallDialog />
+      <NewProjectDialog />
       <TrustDialog />
     </TooltipProvider>
   );

@@ -37,7 +37,7 @@ struct CloneProgress {
 /// The clones under way, by the draft that asked for them
 static CLONES: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(Default::default);
 
-fn home() -> PathBuf {
+pub(super) fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
 }
 

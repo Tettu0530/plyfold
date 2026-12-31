@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Create a new project from the sidebar, the folder picker or the search: give it a name and a location, and Plyfold makes the folder with a git repository in it and opens a new session there.
 - Arrange the projects in the sidebar: right-click one to start a session in it, rename it, move it up or down, or hide it. A hidden project still shows its sessions that are open, at work or unread, and comes back from the list options. Which projects are folded is remembered.
 - `@` also names a skill, from the repository, your home folder or a Claude Code plugin. Its `SKILL.md` goes with the message, so it works with every agent.
 

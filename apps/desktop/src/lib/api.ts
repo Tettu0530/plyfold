@@ -205,6 +205,8 @@ export const api = {
   untrustedRepo: (path: string) => invoke<UntrustedRepo | null>("untrusted_repo", { path }),
   trustRepo: (path: string) => invoke<void>("trust_repo", { path }),
   initGit: (path: string) => invoke<void>("init_git", { path }),
+  /** Makes the folder with a git repository in it. Resolves to its full path */
+  createProject: (name: string, parent: string) => invoke<string>("create_project", { name, parent }),
   listRepos: () => invoke<RepoEntry[]>("list_repos"),
   sharedMcp: () => invoke<McpServerForm[]>("shared_mcp"),
   saveSharedMcp: (servers: McpServerForm[]) => invoke<void>("save_shared_mcp", { servers }),

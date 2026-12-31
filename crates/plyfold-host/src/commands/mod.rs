@@ -7,6 +7,7 @@ pub(crate) mod github;
 pub(crate) mod local_files;
 pub(crate) mod plugins;
 pub(crate) mod profiles;
+pub(crate) mod projects;
 pub(crate) mod repos;
 pub(crate) mod sessions;
 pub(crate) mod settings;

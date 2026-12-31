@@ -18,6 +18,7 @@ import {
   Settings,
   Square,
   Workflow,
+  FolderPlus,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -37,6 +38,7 @@ import { Keys } from "./Keys";
 import { isImeKey } from "@/lib/keys";
 import { keysOf } from "@/lib/keymap";
 import { useBindings } from "@/state/keys";
+import { openNewProject } from "@/state/newProject";
 
 interface Entry {
   key: string;
@@ -216,6 +218,7 @@ function SearchCardContent() {
           }));
     const commands: Entry[] = [
       { key: "new", label: t("search.newSession"), keys: keysOf(bindings.newSession), icon: <Plus className="size-3.5" />, run: () => newDraft() },
+      { key: "newProject", label: t("draft.newProject"), icon: <FolderPlus className="size-3.5" />, run: () => openNewProject() },
       {
         key: "newView",
         label: t("app.newView"),

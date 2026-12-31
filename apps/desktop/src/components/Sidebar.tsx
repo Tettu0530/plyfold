@@ -8,6 +8,7 @@ import {
   CircleArrowUp,
   Eye,
   EyeOff,
+  FolderPlus,
   GitBranch,
   ListFilter,
   ListTodo,
@@ -55,6 +56,7 @@ import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
 import { ultraPaneOf, ultraTargetOf } from "@/state/paneIds";
 import { standsForUltra, ultraRunsOf } from "@/state/store/ultraRuns";
+import { openNewProject, startIn } from "@/state/newProject";
 import { CHAT_GROUP, groupNameOf, groupsOf, hiddenBySuspendFilter, pinnedOf, PINNED_ZONE, stepGroup, withoutHidden, zoneOfGroup } from "@/state/sidebarOrder";
 import { downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 
@@ -226,6 +228,15 @@ export function Sidebar() {
       <SidebarResizer />
       <div className="flex h-9 shrink-0 items-center gap-1 pr-2 pl-4 text-xs text-muted-foreground">
         <span className="min-w-0 grow truncate">{t("sidebar.label")}</span>
+        <button
+          type="button"
+          aria-label={t("draft.newProject")}
+          title={t("draft.newProject")}
+          onClick={() => openNewProject()}
+          className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent hover:text-foreground"
+        >
+          <FolderPlus className="size-4" aria-hidden />
+        </button>
         <ListOptions
           sort={sidebarSort}
           hideSuspended={hideSuspended}
@@ -306,15 +317,6 @@ function useFolded() {
     }
   }, [closed]);
   return [closed, setClosed] as const;
-}
-
-/** A new session with the group's repository chosen (or as a conversation) */
-function startIn(repo: string, pc?: string) {
-  const store = useStore.getState();
-  store.newDraft(undefined, undefined, true, pc);
-  const { panes, focusedPane, drafts, updateDraft } = useStore.getState();
-  const id = panes[focusedPane];
-  if (id && drafts[id]) updateDraft(id, repo === CHAT_GROUP ? { chat: true } : repo ? { repo, base: null } : {});
 }
 
 /** Key of this computer's own part of the list, once others are linked */

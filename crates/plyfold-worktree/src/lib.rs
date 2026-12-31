@@ -188,6 +188,11 @@ pub fn init(dir: &Path) -> Result<(), WorktreeError> {
     if repo_root(dir).is_ok() {
         return Ok(());
     }
+    init_new(dir)
+}
+
+/// `init` for a folder that was just made: it becomes a repository of its own even inside another one
+pub fn init_new(dir: &Path) -> Result<(), WorktreeError> {
     git(dir, &["init"])?;
     let first = ["commit", "--allow-empty", "-q", "-m", "Initial commit"];
     if git(dir, &first).is_err() {

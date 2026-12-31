@@ -24,6 +24,7 @@ import { SourcePicker } from "./SourcePicker";
 import { chosenBase } from "@/lib/startBranchParts";
 import { useStartBranches } from "@/lib/startBranch";
 import { openGithub, pickGithub, useGithubStart } from "@/state/githubStart";
+import { openNewProject } from "@/state/newProject";
 import { askTrust } from "@/state/repoTrust";
 import { withChoices } from "@/state/infoCache";
 import type { Category, SessionDetails, SlashCommand } from "@/lib/types";
@@ -499,6 +500,15 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                           key={pc}
                           value={draft.repo}
                           onPick={(repo) => void askTrust(repo).then((ok) => ok && updateDraft(id, { repo, base: null }))}
+                          onNew={
+                            // A project is made on this computer, and a session that is continued has its folder already
+                            withGithub
+                              ? () => {
+                                  setRepoOpen(false);
+                                  openNewProject(id);
+                                }
+                              : undefined
+                          }
                           onGithub={
                             withGithub
                               ? (link) => {

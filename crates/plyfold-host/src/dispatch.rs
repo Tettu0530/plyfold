@@ -11,7 +11,7 @@ use serde::de::{DeserializeOwned, Deserializer, Error as _, Visitor};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::commands::{comparisons, git, github, local_files, plugins, profiles, repos, sessions, settings, skills, workflows};
+use crate::commands::{comparisons, git, github, local_files, plugins, profiles, projects, repos, sessions, settings, skills, workflows};
 use crate::{Host, link, remote, shell, terminal};
 
 /// What a command answers with, or sends while it runs
@@ -321,6 +321,8 @@ commands! {
     async github::github_clone(id, link);
     sync github::github_cancel_clone(id);
     async github::github_start(path, link, head);
+
+    async projects::create_project(name, parent);
 
     async repos::list_repos();
     sync repos::rename_repo(path, name);
