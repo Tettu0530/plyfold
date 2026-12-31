@@ -732,7 +732,7 @@ function KeptBranches({ items, onDismiss }: { items: KeptBranch[]; onDismiss: ()
 }
 
 /**
- * A group's header: opens and closes the group. Double-click it, or the pencil that shows on hover, to rename the
+ * A group's header: opens and closes the group. The pencil that shows on hover, or the right-click menu, renames the
  * group in place (Enter keeps, Esc cancels, an empty name goes back to the default)
  */
 function GroupHeader({
@@ -836,7 +836,6 @@ function GroupHeader({
             aria-expanded={!closed}
             title={path ?? undefined}
             onClick={onToggle}
-            onDoubleClick={() => setEditing(true)}
             className="flex h-full min-w-0 grow items-center gap-2 rounded-lg pl-2"
           >
             <span style={{ rotate: `${closed ? 0 : 90}deg` }} className={CHEVRON}>
