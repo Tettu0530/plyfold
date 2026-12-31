@@ -102,3 +102,33 @@ it("lists a custom endpoint's models without the CLI and puts the picked one in 
   await act(async () => document.querySelector<HTMLElement>('[role="option"]')!.click());
   expect((field("pf-model") as HTMLInputElement).value).toBe("m-1");
 });
+
+it("keeps the usual directory of a Codex profile that has a custom key and no base URL", async () => {
+  const form: ProfileForm = { name: "mine", agent: "codex", label: null, auth: "custom", base_url: null, isolate: false, mcp: [] };
+  const detail: ProfileDetail = {
+    form,
+    supported: ["login", "api", "custom"],
+    key_var: "PLYFOLD_PROVIDER_KEY",
+    key_account: "mine/PLYFOLD_PROVIDER_KEY",
+    key_set: true,
+    key_tail: null,
+    shared_with: [],
+    config_dir_env: "CODEX_HOME",
+  };
+  vi.spyOn(api, "profileDetail").mockResolvedValue(detail);
+  vi.spyOn(api, "listProfiles").mockResolvedValue([]);
+  const save = vi.spyOn(api, "saveProfile").mockResolvedValue(undefined);
+  await show("codex", "mine");
+  const own = field("pf-iso") as HTMLButtonElement;
+  expect(own.getAttribute("aria-checked")).toBe("false");
+  expect(own.disabled).toBe(false);
+  await act(async () => own.click());
+  await act(async () => own.click());
+  const label = field("pf-label") as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(label, "Renamed");
+    label.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => [...document.querySelectorAll("button")].at(-1)!.click());
+  expect(save.mock.calls[0]?.[0]).toMatchObject({ label: "Renamed", isolate: false });
+});

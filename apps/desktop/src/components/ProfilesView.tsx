@@ -551,8 +551,10 @@ export function Editor({ agent, name, sessions, check, onCheck, onSaved, onDelet
   if (name && !detail) return error ? <p className="p-6 text-xs text-error">{error}</p> : null;
   const supported = detail?.supported ?? (KEY_VAR[agent] ? AUTH_ORDER : ["login"]);
   const needsKey = form.auth !== "login";
+  // Written by hand with a key alone: nothing of Plyfold's goes into a config file, so its directory stays as it is
+  const keyAlone = detail?.form.auth === "custom" && !detail.form.base_url && !form.base_url?.trim();
   // Their custom provider is written to a config file, so it needs a directory of its own
-  const needsOwnDir = (agent === "codex" || agent === "opencode") && form.auth === "custom";
+  const needsOwnDir = (agent === "codex" || agent === "opencode") && form.auth === "custom" && !keyAlone;
   const configDirEnv = detail ? detail.config_dir_env : agentDirEnv;
   const ownDir = !!form.config_dir?.trim();
   const dirty = !detail || JSON.stringify(form) !== JSON.stringify(detail.form) || !!key;
