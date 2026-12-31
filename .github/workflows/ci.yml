@@ -93,7 +93,7 @@ jobs:
         working-directory: apps/desktop
         run: npm run tauri build
 
-      # Open Artifact's Node outlives the app, and a running program cannot be overwritten on Windows
+      # Open Artifacts's Node outlives the app, and a running program cannot be overwritten on Windows
       - name: Update and uninstall while the bundled Node runs
         shell: pwsh
         timeout-minutes: 10
@@ -215,11 +215,11 @@ jobs:
         working-directory: apps/desktop
         run: npm run tauri build -- --bundles appimage,deb
 
-      - name: Check the package architecture and bundled Open Artifact CLI
+      - name: Check the package architecture and bundled Open Artifacts CLI
         run: |
           dpkg-deb --field target/release/bundle/deb/*.deb Architecture | grep -Fx "$(dpkg --print-architecture)"
           artifact=apps/desktop/src-tauri/resources/artifact
-          "$artifact/node/linux-$(node -p process.arch)" "$artifact/cli/scripts/open-artifact.mjs" --version
+          "$artifact/node/linux-$(node -p process.arch)" "$artifact/cli/scripts/open-artifacts.mjs" --version
 
       - name: Upload packages
         uses: actions/upload-artifact@v7
@@ -276,13 +276,13 @@ jobs:
           npm ci
           npm run tauri build -- --no-bundle -- --locked
 
-      - name: Check the linked libraries and bundled Open Artifact CLI
+      - name: Check the linked libraries and bundled Open Artifacts CLI
         run: |
           ldd target/release/plyfold-desktop > linked-libraries.txt
           cat linked-libraries.txt
           if grep -q 'not found' linked-libraries.txt; then exit 1; fi
           artifact=apps/desktop/src-tauri/resources/artifact
-          "$artifact/node/linux-x64" "$artifact/cli/scripts/open-artifact.mjs" --version
+          "$artifact/node/linux-x64" "$artifact/cli/scripts/open-artifacts.mjs" --version
 
       - name: Build the Fedora RPM
         if: matrix.distribution == 'Fedora 44'
@@ -295,7 +295,7 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False target/release/bundle/rpm/*.rpm
           package_name=$(rpm -qp --queryformat '%{NAME}' target/release/bundle/rpm/*.rpm)
           rpm -ql "$package_name" > rpm-files.txt
-          grep -E '/artifact/cli/scripts/open-artifact\.mjs$' rpm-files.txt
+          grep -E '/artifact/cli/scripts/open-artifacts\.mjs$' rpm-files.txt
           grep -E '/artifact/node/linux-x64$' rpm-files.txt
 
       - name: Upload the Fedora RPM

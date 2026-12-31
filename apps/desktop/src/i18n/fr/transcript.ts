@@ -61,7 +61,7 @@ export const transcript: Record<keyof typeof source, string> = {
   tool: "Outil",
   newFile: "Nouveau fichier",
   diffTooLarge: "Cette modification est trop grande pour être affichée ici. Ouvrez-la dans le volet Git.",
-  openArtifact: "Ouvrir Open Artifact dans un volet",
+  openArtifact: "Ouvrir Open Artifacts dans un volet",
   copyCode: "Copier le code",
   image: "Image : {alt}",
   scrollToBottom: "Aller au plus récent",

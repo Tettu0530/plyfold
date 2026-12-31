@@ -72,7 +72,7 @@ Plyfold 没有自己的智能体循环。模型调用、工具执行和文件编
 
 - 浏览器窗格可以打开智能体启动的开发服务器或任意网站。它使用原生 WebView，因此禁止嵌入的网站也能显示，登录状态也会保留
 - 可以在会话的文件夹中打开终端，还有用于 Markdown 和本地文件的查看器
-- 内置 [Open Artifact](https://openartifact.net/)。让支持 stdio MCP 的智能体制作幻灯片或白板，然后在 Artifacts 窗格中浏览和编辑。制品按会话保存，与 worktree 分开
+- 内置 [Open Artifacts](https://open-artifacts.ai/)。让支持 stdio MCP 的智能体制作幻灯片或白板，然后在 Artifacts 窗格中浏览和编辑。制品按会话保存，与 worktree 分开
 
 ![在会话旁的 Artifacts 窗格中打开的幻灯片制品](docs/assets/open-artifact.png)
 

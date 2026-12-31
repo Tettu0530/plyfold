@@ -4,6 +4,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- The built-in Open Artifact is updated from 0.20.0 to 0.23.0, where it was renamed Open Artifacts. Artifacts made before stay where they are, and links to them in older conversations still open.
+- Open Artifacts 0.23 can upload an artifact to a share service on the web. In Plyfold that is off.
+
 ## [0.34.0] - 2026-12-30
 
 ### Added

@@ -176,7 +176,7 @@ function parseShellState(record: Record<string, unknown>): ArtifactShellState | 
 export function parseArtifactMessage(data: unknown): ArtifactMessage | null {
   const record = asObject(data);
   if (!record) return null;
-  switch (record.openArtifact) {
+  switch (record.openArtifacts) {
     case "home_hello":
       return { kind: "home_hello" };
     case "shell_hello":
@@ -209,7 +209,7 @@ export function parseArtifactMessage(data: unknown): ArtifactMessage | null {
 
 export function buildHostHello(unifiedToolbar: boolean, scheme: Scheme) {
   return {
-    openArtifact: "host_hello" as const,
+    openArtifacts: "host_hello" as const,
     harness: "plyfold",
     protocol: 1,
     theme: { scheme },

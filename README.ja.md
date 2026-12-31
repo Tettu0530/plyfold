@@ -72,7 +72,7 @@ Plyfold は独自のエージェントのループを持ちません。モデル
 
 - ブラウザのペインで、エージェントが起動した dev サーバーや任意のサイトを開けます。ネイティブの WebView なので、埋め込みを禁止しているサイトも表示でき、ログインも保たれます
 - セッションのフォルダでターミナルを開けます。Markdown やローカルのファイルを表示するビューアーもあります
-- [Open Artifact](https://openartifact.net/) を内蔵しています。stdio の MCP に対応したエージェントにスライドやホワイトボードを作らせ、Artifacts のペインで一覧と編集ができます。アーティファクトは worktree とは別に、セッションごとに保存されます
+- [Open Artifacts](https://open-artifacts.ai/) を内蔵しています。stdio の MCP に対応したエージェントにスライドやホワイトボードを作らせ、Artifacts のペインで一覧と編集ができます。アーティファクトは worktree とは別に、セッションごとに保存されます
 
 ![セッションの横の Artifacts のペインでスライドのアーティファクトを開いている画面](docs/assets/open-artifact.png)
 

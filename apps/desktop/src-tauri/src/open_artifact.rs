@@ -156,7 +156,7 @@ impl Runtime {
         }
         let runtime = roots.into_iter().find_map(|root| {
             let node = root.join("node").join(&native);
-            let cli = root.join("cli/scripts/open-artifact.mjs");
+            let cli = root.join("cli/scripts/open-artifacts.mjs");
             let launcher = root.join("mcp.mjs");
             (node.is_file() && cli.is_file() && launcher.is_file()).then(|| Self {
                 inner: Arc::new(RuntimeInner {
@@ -179,10 +179,10 @@ impl Runtime {
 
     fn env(&self) -> [(&str, String); 3] {
         [
-            ("OPEN_ARTIFACT_HOME", self.inner.home.to_string_lossy().into_owned()),
-            ("OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY", "1".into()),
+            ("OPEN_ARTIFACTS_HOME", self.inner.home.to_string_lossy().into_owned()),
+            ("OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY", "1".into()),
             // Plyfold ships a patched Shell. Update the runtime with the app so the Shell and its host stay compatible.
-            ("OPEN_ARTIFACT_RUNTIME_UPDATE", "off".into()),
+            ("OPEN_ARTIFACTS_RUNTIME_UPDATE", "off".into()),
         ]
     }
 
@@ -600,7 +600,8 @@ fn resolve_host_open_url(params: &Value) -> Option<Url> {
 }
 
 fn artifact_id(reference: &str) -> Option<&str> {
-    let id = reference.strip_prefix("open-artifact://artifact/")?;
+    // The second is the scheme from before Open Artifact was renamed, which older conversations hold
+    let id = reference.strip_prefix("open-artifacts://artifact/").or_else(|| reference.strip_prefix("open-artifact://artifact/"))?;
     let suffix = id.strip_prefix("art_")?;
     ((10..=40).contains(&suffix.len()) && suffix.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())).then_some(id)
 }
@@ -771,7 +772,7 @@ mod tests {
     #[test]
     fn lists_artifacts_newest_first_and_only_from_the_local_editor() {
         let item = |id: &str, host: &str, at: &str| {
-            json!({ "url": format!("open-artifact://artifact/{id}"), "title": id, "type": "page",
+            json!({ "url": format!("open-artifacts://artifact/{id}"), "title": id, "type": "page",
                     "view_url": format!("http://{host}/a/{id}"), "updatedAt": at })
         };
         let list = json!({ "artifacts": [
@@ -786,9 +787,10 @@ mod tests {
 
     #[test]
     fn accepts_only_artifact_references_and_matching_loopback_views() {
-        let id = artifact_id("open-artifact://artifact/art_0123456789abc").unwrap();
-        assert!(artifact_id("open-artifact://type/slides").is_none());
-        assert!(artifact_id("open-artifact://artifact/art_0123456789abc?x=y").is_none());
+        let id = artifact_id("open-artifacts://artifact/art_0123456789abc").unwrap();
+        assert_eq!(artifact_id("open-artifact://artifact/art_0123456789abc"), Some(id));
+        assert!(artifact_id("open-artifacts://type/slides").is_none());
+        assert!(artifact_id("open-artifacts://artifact/art_0123456789abc?x=y").is_none());
         assert!(local_view("http://127.0.0.1:4800/a/art_0123456789abc", id).is_some());
         assert!(local_view("http://[::1]:4800/a/art_0123456789abc", id).is_some());
         assert!(local_view("http://localhost.example:4800/a/art_0123456789abc", id).is_none());
@@ -824,20 +826,20 @@ mod tests {
     #[test]
     fn resolves_host_open_preferring_embed_url_over_cloud_view_url() {
         let params = json!({
-            "url": "open-artifact://artifact/art_0123456789abc",
+            "url": "open-artifacts://artifact/art_0123456789abc",
             "view_url": "https://openartifact.net/s/art_0123456789abc",
             "embed_url": "http://127.0.0.1:4800/a/art_0123456789abc",
         });
         assert_eq!(resolve_host_open_url(&params).unwrap().as_str(), "http://127.0.0.1:4800/a/art_0123456789abc");
 
         let fallback = json!({
-            "url": "open-artifact://artifact/art_0123456789abc",
+            "url": "open-artifacts://artifact/art_0123456789abc",
             "view_url": "http://127.0.0.1:4800/a/art_0123456789abc",
         });
         assert_eq!(resolve_host_open_url(&fallback).unwrap().as_str(), "http://127.0.0.1:4800/a/art_0123456789abc");
 
         let rejected = json!({
-            "url": "open-artifact://artifact/art_0123456789abc",
+            "url": "open-artifacts://artifact/art_0123456789abc",
             "embed_url": "https://evil.example/a/art_0123456789abc",
         });
         assert!(resolve_host_open_url(&rejected).is_none());

@@ -8,7 +8,8 @@ const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;
 const LOCAL = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{2,5})?(?:\/[^\s"'`<>)\]]*)?/g;
 
 const ARTIFACT_ID = /^art_[0-9a-z]{10,40}$/;
-const ARTIFACT_REFERENCE = /^open-artifact:\/\/artifact\/art_[0-9a-z]{10,40}$/;
+// Conversations from before Open Artifact was renamed hold the old scheme
+const ARTIFACT_REFERENCE = /^open-artifacts?:\/\/artifact\/art_[0-9a-z]{10,40}$/;
 const ARTIFACT_VIEW = /^\/a\/(art_[0-9a-z]{10,40})\/?$/;
 
 export function isArtifactId(id: string | undefined): id is string {

@@ -89,7 +89,7 @@ export function PreviewPane({ index, id, active }: { index: number; id: string; 
     // An artifact's own address opens in the artifact view, once the bundled runtime confirms that it serves it
     const artifact = inTauri ? artifactIdOfUrl(next) : null;
     if (artifact) {
-      void api.openArtifactView(`open-artifact://artifact/${artifact}`).then(
+      void api.openArtifactView(`open-artifacts://artifact/${artifact}`).then(
         (view) => useStore.getState().showArtifactIn(id, view),
         () => setPreviewUrl(id, next),
       );

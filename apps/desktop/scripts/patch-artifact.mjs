@@ -114,16 +114,16 @@ const PLYFOLD_THEME_CSS = String.raw`
 
 :root[data-plyfold="1"]:not([data-theme="light"]),
 :root[data-plyfold="1"][data-theme="dark"] {
-  --open-artifact-canvas: #0a0a0a;
-  --open-artifact-surface: #171717;
-  --open-artifact-surface-2: #262626;
-  --open-artifact-hover: var(--plyfold-hover);
-  --open-artifact-line: rgb(255 255 255 / 0.1);
-  --open-artifact-line-strong: rgb(255 255 255 / 0.18);
-  --open-artifact-fg: #fafafa;
-  --open-artifact-fg-muted: #a1a1a1;
-  --open-artifact-fg-subtle: #737373;
-  --open-artifact-danger: #f87171;
+  --open-artifacts-canvas: #0a0a0a;
+  --open-artifacts-surface: #171717;
+  --open-artifacts-surface-2: #262626;
+  --open-artifacts-hover: var(--plyfold-hover);
+  --open-artifacts-line: rgb(255 255 255 / 0.1);
+  --open-artifacts-line-strong: rgb(255 255 255 / 0.18);
+  --open-artifacts-fg: #fafafa;
+  --open-artifacts-fg-muted: #a1a1a1;
+  --open-artifacts-fg-subtle: #737373;
+  --open-artifacts-danger: #f87171;
 }
 
 /* Match the desktop controls while leaving the rendered artifact document in its own frame. */
@@ -146,7 +146,7 @@ const PLYFOLD_THEME_CSS = String.raw`
 
 :root[data-plyfold="1"] :is([role="menu"], [role="listbox"]) {
   padding: var(--plyfold-menu-inset);
-  border: var(--plyfold-border-width) solid var(--open-artifact-line);
+  border: var(--plyfold-border-width) solid var(--open-artifacts-line);
   border-radius: calc(var(--plyfold-control-radius) + var(--plyfold-menu-inset) + var(--plyfold-border-width));
 }
 
@@ -174,7 +174,7 @@ const PLYFOLD_THEME_CSS = String.raw`
 }
 
 :root[data-plyfold="1"] [role="dialog"].p-5 {
-  border: var(--plyfold-border-width) solid var(--open-artifact-line);
+  border: var(--plyfold-border-width) solid var(--open-artifacts-line);
   border-radius: calc(var(--plyfold-control-radius) + 1.25rem + var(--plyfold-border-width));
 }
 `;
@@ -202,17 +202,17 @@ html[data-plyfold="1"] header[data-plyfold-hidden="1"] {
 const SHELL_BRIDGE_HELPERS = `let __pfLast=null;
 function __pfIsActive(){return document.documentElement.dataset.plyfold==="1"}
 function __pfSnapshot(){
-  const s=$.getState(),b=s.boot;
+  const s=B.getState(),b=s.boot;
   if(!b)return null;
-  const role=ci(b),cloud=b.cloud??null;
+  const role=pr(b),cloud=b.cloud??null;
   const owner=s.artifact?.owner??null,report=s.report;
-  const actions=SI(report).filter(p=>b.type!=="docs"||p.id!=="rename_doc"&&p.id!=="open_page_list").map(p=>({id:p.id,label:YB(p),disabled:!!p.disabled}));
+  const actions=UH(report).filter(p=>b.type!=="docs"||p.id!=="rename_doc"&&p.id!=="open_page_list").map(p=>({id:p.id,label:K9(p),disabled:!!p.disabled}));
   const title=b.type==="docs"&&report.title||s.artifact?.title||b.title||"";
-  const locTypeTitle=(id,fallback)=>uo==="ja"&&__pfTypesJa[id]?__pfTypesJa[id].title:fallback||"";
-  const agentName=U4(s.host,b,S("agent"));
-  const lib=s.library?FC(s.library,owner).list.slice(0,12).map(c=>({id:c.id,title:c.title||c.id,typeTitle:locTypeTitle(c.type,c.typeTitle)})):null;
+  const locTypeTitle=(id,fallback)=>Cn==="ja"&&__pfTypesJa[id]?__pfTypesJa[id].title:fallback||"";
+  const agentName=rH(s.host,b,v("agent"));
+  const lib=s.library?LC(s.library,owner).list.slice(0,12).map(c=>({id:c.id,title:c.title||c.id,typeTitle:locTypeTitle(c.type,c.typeTitle)})):null;
   return{
-    openArtifact:"plyfold_state",
+    openArtifacts:"plyfold_state",
     id:b.id,
     title,
     type:b.type,
@@ -221,22 +221,22 @@ function __pfSnapshot(){
     root:b.root||"",
     bytes:typeof s.artifact?.bytes==="number"?s.artifact.bytes:null,
     pinned:!!s.artifact?.pinned,
-    readOnly:!LC(role),
+    readOnly:!kC(role),
     isTypeServer:!!b.typeServer,
-    canRename:m4(role)&&(b.type!=="docs"||!!mf(report,"rename_doc")),
+    canRename:M4(role)&&(b.type!=="docs"||!!Nf(report,"rename_doc")),
     canPin:!cloud||!!cloud.user,
     canDuplicate:!cloud&&(b.type!=="docs"||!report.leaveLosesWork),
     canDelete:!cloud&&!b.typeServer,
-    canExport:b.typeServer?b.typeServer.role==="owner"&&!!report.formats?.length:Al(report),
-    canManageModels:!cloud&&yf(b),
+    canExport:b.typeServer?b.typeServer.role==="owner"&&!!report.formats?.length:Ll(report),
+    canManageModels:!cloud&&Rf(b),
     shareOpen:!!s.shareOpen,
-    shared:!!X4(s.share.view,report,s.artifact),
+    shared:!!mH(s.share.view,report,s.artifact),
     agentName,
-    working:my(owner,report),
-    saveState:b.type==="docs"&&report.saved==="reconnecting"?"reconnecting":TI(report),
+    working:Vy(owner,report),
+    saveState:b.type==="docs"&&report.saved==="reconnecting"?"reconnecting":FH(report),
     hasHistory:!!(report.history??(!s.pageReady&&s.rememberedChrome.history)),
     historyReady:!!(s.pageReady&&report.history),
-    comments:report.comments&&BC(report)?{on:!!report.comments.on,open:!!report.comments.open,count:Math.max(0,report.comments.count||0),unread:report.comments.unread===!0,ready:!!s.pageReady}:null,
+    comments:report.comments&&DC(report)?{on:!!report.comments.on,open:!!report.comments.open,count:Math.max(0,report.comments.count||0),unread:report.comments.unread===!0,ready:!!s.pageReady}:null,
     actions,
     owner:owner?{session:owner.session,harness:owner.harness,harnessTitle:owner.harnessTitle??owner.harness,live:!!owner.live}:null,
     library:lib,
@@ -245,7 +245,7 @@ function __pfSnapshot(){
 }
 function __pfPublish(force){
   if(!__pfIsActive())return;
-  const h=$.getState().host;
+  const h=B.getState().host;
   if(!h||h.via!=="frame")return;
   const snap=__pfSnapshot();
   if(!snap)return;
@@ -255,29 +255,29 @@ function __pfPublish(force){
   window.parent.postMessage(snap,h.origin);
 }
 function __pfCmd(o){
-  const s=$.getState(),b=s.boot;
+  const s=B.getState(),b=s.boot;
   if(!b)return;
   switch(o.cmd){
     case"open_share":s.shareOpen&&s.shareTab==="share"?s.closeShare():s.openShare("share");break;
     case"open_export":s.openShare("export");break;
-    case"open_models":if(!b.cloud&&yf(b))s.setUsagePanelOpen(!0);break;
-    case"pin":a6();break;
-    case"rename":b.type==="docs"?Ol("rename_doc"):typeof o.title==="string"&&r6(o.title);break;
-    case"duplicate":i6();break;
+    case"open_models":if(!b.cloud&&Rf(b))s.setUsagePanelOpen(!0);break;
+    case"pin":Y6();break;
+    case"rename":b.type==="docs"?Hl("rename_doc"):typeof o.title==="string"&&G6(o.title);break;
+    case"duplicate":K6();break;
     case"delete":s.setConfirmingDelete(!0);break;
-    case"history":Cn({cmd:"history"});break;
+    case"history":Nn({cmd:"history"});break;
     case"comments_toggle":{
       const cm=s.report.comments;
-      if(cm){const ro=!LC(ci(b));Cn(ro?{cmd:"comments_list",open:!cm.open}:{cmd:"comments_mode",on:!cm.on})}
+      if(cm){const ro=!kC(pr(b));Nn(ro?{cmd:"comments_list",open:!cm.open}:{cmd:"comments_mode",on:!cm.on})}
       break;
     }
-    case"editor_action":typeof o.id==="string"&&Ol(o.id);break;
-    case"save_now":Ol("save_now");break;
-    case"copy_link":Gu();break;
-    case"copy_path":f6();break;
-    case"refresh":Rk();break;
-    case"open_session":Lk();break;
-    case"refresh_library":Dk();break;
+    case"editor_action":typeof o.id==="string"&&Hl(o.id);break;
+    case"save_now":Hl("save_now");break;
+    case"copy_link":id();break;
+    case"copy_path":J6();break;
+    case"refresh":NN();break;
+    case"open_session":zN();break;
+    case"refresh_library":LN();break;
   }
 }`;
 
@@ -300,8 +300,8 @@ export async function patchBundledArtifact(cliRoot) {
   );
   shellHtml = replaceExact(
     shellHtml,
-    `var f={en:{message:"This page could not load.",retry:"Try again"},zh:{message:"\\u9875\\u9762\\u6CA1\\u80FD\\u52A0\\u8F7D\\u3002",retry:"\\u91CD\\u8BD5"}};function S(e){let t=e.document,o=t.getElementById(s.skeleton),r=t.getElementById(s.error);if(!r)return;let n=/^zh\\b/i.test(String(e.navigator?.language??""))?f.zh:f.en`,
-    `var f={en:{message:"This page could not load.",retry:"Try again"},ja:{message:"このページを読み込めませんでした。",retry:"再試行"},zh:{message:"\\u9875\\u9762\\u6CA1\\u80FD\\u52A0\\u8F7D\\u3002",retry:"\\u91CD\\u8BD5"}};function S(e){let t=e.document,o=t.getElementById(s.skeleton),r=t.getElementById(s.error);if(!r)return;let L=String(e.navigator?.language??"");try{const u=new URL(e.location.href),q=u.searchParams.get("lang")||(e.parent!==e?sessionStorage.getItem("plyfold_lang"):null);if(q)L=q}catch{}let n=/^ja\\b/i.test(L)?f.ja:/^zh\\b/i.test(L)?f.zh:f.en`,
+    `var f={en:{message:"This page could not load.",retry:"Try again"},zh:{message:"\\u9875\\u9762\\u6CA1\\u80FD\\u52A0\\u8F7D\\u3002",retry:"\\u91CD\\u8BD5"}};function v(e){let t=e.document,o=t.getElementById(s.skeleton),r=t.getElementById(s.error);if(!r)return;let n=/^zh\\b/i.test(String(e.navigator?.language??""))?f.zh:f.en`,
+    `var f={en:{message:"This page could not load.",retry:"Try again"},ja:{message:"このページを読み込めませんでした。",retry:"再試行"},zh:{message:"\\u9875\\u9762\\u6CA1\\u80FD\\u52A0\\u8F7D\\u3002",retry:"\\u91CD\\u8BD5"}};function v(e){let t=e.document,o=t.getElementById(s.skeleton),r=t.getElementById(s.error);if(!r)return;let L=String(e.navigator?.language??"");try{const u=new URL(e.location.href),q=u.searchParams.get("lang")||(e.parent!==e?sessionStorage.getItem("plyfold_lang"):null);if(q)L=q}catch{}let n=/^ja\\b/i.test(L)?f.ja:/^zh\\b/i.test(L)?f.zh:f.en`,
     "shell/index.html preboot i18n",
   );
   shellHtml = replaceExact(
@@ -310,7 +310,7 @@ export async function patchBundledArtifact(cliRoot) {
     `      :root[data-plyfold="1"],\n      :root[data-plyfold="1"]:not([data-theme="light"]),\n      :root[data-plyfold="1"][data-theme="dark"] {\n        --oa-preboot-canvas: #0a0a0a;\n        --oa-preboot-surface: #171717;\n        --oa-preboot-line: rgb(255 255 255 / 0.1);\n        --oa-preboot-fg: #fafafa;\n        --oa-preboot-fg-muted: #a1a1a1;\n        --oa-preboot-fg-subtle: #737373;\n      }\n      html,\n      body {`,
     "shell/index.html preboot theme",
   );
-  shellHtml = shellHtml.replace(/(\/_open-artifact\/shell\/assets\/index-[^"']+\.(?:js|css))(?=["'])/g, `$1?v=${PATCH_REV}`);
+  shellHtml = shellHtml.replace(/(\/_open-artifacts\/shell\/assets\/index-[^"']+\.(?:js|css))(?=["'])/g, `$1?v=${PATCH_REV}`);
   await writeFile(shellHtmlPath, shellHtml, "utf8");
 
   // 2. Patch the Home document's embedded layout before its modules run.
@@ -318,8 +318,8 @@ export async function patchBundledArtifact(cliRoot) {
   let homeHtml = await readFile(homeHtmlPath, "utf8");
   homeHtml = replaceExact(
     homeHtml,
-    `    <script>window.__OPEN_ARTIFACT_HOME__ = /*__OPEN_ARTIFACT_HOME__*/null;</script>`,
-    `    <script>${PLYFOLD_DETECT_SNIPPET};window.__OPEN_ARTIFACT_HOME__ = /*__OPEN_ARTIFACT_HOME__*/null;</script>\n    <style>html[data-plyfold="1"],html[data-plyfold="1"] body{background:#0a0a0a;}</style>`,
+    `    <script>window.__OPEN_ARTIFACTS_HOME__ = /*__OPEN_ARTIFACTS_HOME__*/null;</script>`,
+    `    <script>${PLYFOLD_DETECT_SNIPPET};window.__OPEN_ARTIFACTS_HOME__ = /*__OPEN_ARTIFACTS_HOME__*/null;</script>\n    <style>html[data-plyfold="1"],html[data-plyfold="1"] body{background:#0a0a0a;}</style>`,
     "home/index.html preboot",
   );
 
@@ -336,12 +336,12 @@ export async function patchBundledArtifact(cliRoot) {
   // 4. Home and its runtime updater share a locale module. Keep their imports on the same patched URL.
   const homeLocalePath = await singleAsset(homeAssetsDir, "RuntimeUpdate-", ".js");
   let homeLocale = await readFile(homeLocalePath, "utf8");
-  validateJaDict(readStringDictionary(homeLocale, "Z1"), jaDict);
+  validateJaDict(readStringDictionary(homeLocale, "vM"), jaDict);
   homeLocale = replaceExact(
     homeLocale,
-    String.raw`function hT(n){return n&&/^zh\b/i.test(n)?"zh-CN":"en"}const gT=hT(typeof navigator>"u"?void 0:navigator.language);function J1(n,a){return a?n.replace(/\{(\w+)\}/g,(l,s)=>s in a?String(a[s]):l):n}function mT(n,a,l){return J1((n==="zh-CN"?W1[a]:void 0)??Z1[a],l)}`,
-    `const __pfJa=${jaJson};${makeLocaleResolver("hT")}` +
-      String.raw`const gT=hT(typeof navigator>"u"?void 0:navigator.language);function J1(n,a){return a?n.replace(/\{(\w+)\}/g,(l,s)=>s in a?String(a[s]):l):n}function mT(n,a,l){return J1((n==="ja"?__pfJa[a]:n==="zh-CN"?W1[a]:void 0)??Z1[a],l)}`,
+    String.raw`function Lw(n){return n&&/^zh\b/i.test(n)?"zh-CN":"en"}const Hw=Lw(typeof navigator>"u"?void 0:navigator.language);function wM(n,a){return a?n.replace(/\{(\w+)\}/g,(i,r)=>r in a?String(a[r]):i):n}function Iw(n,a,i){return wM((n==="zh-CN"?SM[a]:void 0)??vM[a],i)}`,
+    `const __pfJa=${jaJson};${makeLocaleResolver("Lw")}` +
+      String.raw`const Hw=Lw(typeof navigator>"u"?void 0:navigator.language);function wM(n,a){return a?n.replace(/\{(\w+)\}/g,(i,r)=>r in a?String(a[r]):i):n}function Iw(n,a,i){return wM((n==="ja"?__pfJa[a]:n==="zh-CN"?SM[a]:void 0)??vM[a],i)}`,
     "home shared Japanese i18n",
   );
   await writeFile(homeLocalePath, homeLocale, "utf8");
@@ -350,25 +350,25 @@ export async function patchBundledArtifact(cliRoot) {
   let homeJs = await readFile(homeJsPath, "utf8");
   homeJs = replaceExact(
     homeJs,
-    `setArtifacts:t=>e({artifacts:t}),setProject:t=>e({project:t}),setTypes:t=>e({types:t})`,
-    `setArtifacts:t=>e({artifacts:__pfLocArt(t)}),setProject:t=>e({project:t}),setTypes:t=>e({types:__pfLocTypes(t)})`,
+    `setArtifacts:t=>e({artifacts:t}),setProject:t=>e({project:t}),setListFilters:t=>e({listFilters:t}),setTypes:t=>e({types:t})`,
+    `setArtifacts:t=>e({artifacts:__pfLocArt(t)}),setProject:t=>e({project:t}),setListFilters:t=>e({listFilters:t}),setTypes:t=>e({types:__pfLocTypes(t)})`,
     "home JS localized built-in type titles",
   );
-  homeJs = replaceExact(homeJs, "rt=e=>`/a/${encodeURIComponent(e)}`", "rt=e=>`/a/${encodeURIComponent(e)}${location.search}`", "home JS artifact URL helper");
+  homeJs = replaceExact(homeJs, "it=e=>`/a/${encodeURIComponent(e)}`", "it=e=>`/a/${encodeURIComponent(e)}${location.search}`", "home JS artifact URL helper");
   homeJs = `const __pfTypesJa=${builtinTypesJaJson};
 function __pfLocArt(artifacts){
-  if(dt!=="ja"||!Array.isArray(artifacts))return artifacts;
+  if(Xe!=="ja"||!Array.isArray(artifacts))return artifacts;
   return artifacts.map(x=>{const type=x&&__pfTypesJa[x.type];return type?{...x,typeTitle:type.title}:x});
 }
 function __pfLocTypes(response){
-  if(dt!=="ja"||!Array.isArray(response?.types))return response;
+  if(Xe!=="ja"||!Array.isArray(response?.types))return response;
   return {...response,types:response.types.map(x=>{const type=x&&x.source==="builtin"&&__pfTypesJa[x.id];return type?{...x,title:type.title,description:type.description}:x})};
 }\n${homeJs}`;
   await writeFile(homeJsPath, homeJs, "utf8");
 
   const homeAssets = new Set(await readdir(homeAssetsDir));
   const versionHomeAssets = (content) =>
-    content.replace(/((?:\/_open-artifact\/home\/assets\/|assets\/|\.\/)([\w.-]+\.(?:js|css)))(?=["'])/g, (url, _, name) =>
+    content.replace(/((?:\/_open-artifacts\/home\/assets\/|assets\/|\.\/)([\w.-]+\.(?:js|css)))(?=["'])/g, (url, _, name) =>
       homeAssets.has(name) ? `${url}?v=${PATCH_REV}` : url,
     );
   await writeFile(homeHtmlPath, versionHomeAssets(homeHtml), "utf8");
@@ -385,65 +385,76 @@ function __pfLocTypes(response){
   // 5. Patch shell JS: Japanese i18n + ?lang= sync + hide header visually when embedded in Plyfold + bridge
   const shellJsPath = await singleAsset(join(shellDir, "assets"), "index-", ".js");
   let shellJs = await readFile(shellJsPath, "utf8");
-  validateJaDict(readStringDictionary(shellJs, "pz"), jaDict);
+  validateJaDict(readStringDictionary(shellJs, "EI"), jaDict);
   shellJs = replaceExact(
     shellJs,
-    String.raw`function xC(e){return e&&/^zh\b/i.test(e)?"zh-CN":"en"}const uo=xC(typeof navigator>"u"?void 0:navigator.language);function mz(e,n){return n?e.replace(/\{(\w+)\}/g,(s,a)=>a in n?String(n[a]):s):e}function uy(e,n,s){return mz((e==="zh-CN"?hz[n]:void 0)??pz[n],s)}`,
-    `const __pfJa=${jaJson},__pfTypesJa=${builtinTypesJaJson};${makeLocaleResolver("xC")}` +
-      String.raw`const uo=xC(typeof navigator>"u"?void 0:navigator.language);function mz(e,n){return n?e.replace(/\{(\w+)\}/g,(s,a)=>a in n?String(n[a]):s):e}function uy(e,n,s){return mz((e==="ja"?__pfJa[n]:e==="zh-CN"?hz[n]:void 0)??pz[n],s)}`,
+    String.raw`function kf(e){return e&&/^zh\b/i.test(e)?"zh-CN":"en"}const Cn=kf(typeof navigator>"u"?void 0:navigator.language);function NI(e,t){return t?e.replace(/\{(\w+)\}/g,(s,a)=>a in t?String(t[a]):s):e}function yc(e,t,s){return NI((e==="zh-CN"?CI[t]:void 0)??EI[t],s)}`,
+    `const __pfJa=${jaJson},__pfTypesJa=${builtinTypesJaJson};${makeLocaleResolver("kf")}` +
+      String.raw`const Cn=kf(typeof navigator>"u"?void 0:navigator.language);function NI(e,t){return t?e.replace(/\{(\w+)\}/g,(s,a)=>a in t?String(t[a]):s):e}function yc(e,t,s){return NI((e==="ja"?__pfJa[t]:e==="zh-CN"?CI[t]:void 0)??EI[t],s)}`,
     "shell JS Japanese i18n",
   );
   shellJs = replaceExact(
     shellJs,
-    `Oy(),ud=null,Nk()}function Nk(){const e=I4($.getState().report),n=JSON.stringify(e);n!==ud&&zo(e)&&(ud=n)}`,
-    `Oy(),ud=null,Nk(),__pfLast=null,__pfPublish(!0)}function Nk(){const e=I4($.getState().report),n=JSON.stringify(e);n!==ud&&zo(e)&&(ud=n)}${SHELL_BRIDGE_HELPERS}`,
+    `nb(),Td=null,RN()}function RN(){const e=oH(B.getState().report),t=JSON.stringify(e);t!==Td&&$s(e)&&(Td=t)}`,
+    `nb(),Td=null,RN(),__pfLast=null,__pfPublish(!0)}function RN(){const e=oH(B.getState().report),t=JSON.stringify(e);t!==Td&&$s(e)&&(Td=t)}${SHELL_BRIDGE_HELPERS}`,
     "shell JS host connection and state bridge",
   );
   shellJs = replaceExact(
     shellJs,
-    `if(n.openArtifact==="goto"){const a=$.getState().host;if(!a||a.via!=="frame"||e.origin!==a.origin)return;Mk(n.hash);return}`,
-    `if(n.openArtifact==="goto"){const a=$.getState().host;if(!a||a.via!=="frame"||e.origin!==a.origin)return;Mk(n.hash);return}if(n.openArtifact==="plyfold_cmd"){const a=$.getState().host;if(!__pfIsActive()||!a||a.via!=="frame"||e.origin!==a.origin)return;__pfCmd(n);return}`,
+    `if(t.openArtifacts==="goto"){const a=B.getState().host;if(!a||a.via!=="frame"||e.origin!==a.origin)return;jN(t.hash);return}`,
+    `if(t.openArtifacts==="goto"){const a=B.getState().host;if(!a||a.via!=="frame"||e.origin!==a.origin)return;jN(t.hash);return}if(t.openArtifacts==="plyfold_cmd"){const a=B.getState().host;if(!__pfIsActive()||!a||a.via!=="frame"||e.origin!==a.origin)return;__pfCmd(t);return}`,
     "shell JS plyfold_cmd handler",
   );
   shellJs = replaceExact(
     shellJs,
-    `s=n?{openArtifact:"shell_hello",version:n.version,protocol:Xz,artifact:n.url,id:n.id,title:n.title,type:n.type}:null`,
-    `s=n?{openArtifact:"shell_hello",version:n.version,protocol:Xz,artifact:n.url,id:n.id,title:n.title,type:n.type,plyfoldChrome:__pfIsActive()}:null`,
+    `s=t?{openArtifacts:"shell_hello",version:t.version,protocol:d3,artifact:t.url,id:t.id,title:t.title,type:t.type}:null`,
+    `s=t?{openArtifacts:"shell_hello",version:t.version,protocol:d3,artifact:t.url,id:t.id,title:t.title,type:t.type,plyfoldChrome:__pfIsActive()}:null`,
     "shell JS shell_hello plyfoldChrome flag",
   );
   shellJs = replaceExact(
     shellJs,
-    `const i=$.subscribe((c,d)=>{(c.report.saved!==d.report.saved||c.report.leaveLosesWork!==d.report.leaveLosesWork)&&Nk()});`,
-    `const i=$.subscribe((c,d)=>{(c.report.saved!==d.report.saved||c.report.leaveLosesWork!==d.report.leaveLosesWork)&&Nk(),__pfPublish(!1)});`,
+    `const i=B.subscribe((l,d)=>{(l.report.saved!==d.report.saved||l.report.leaveLosesWork!==d.report.leaveLosesWork)&&RN()});`,
+    `const i=B.subscribe((l,d)=>{(l.report.saved!==d.report.saved||l.report.leaveLosesWork!==d.report.leaveLosesWork)&&RN(),__pfPublish(!1)});`,
     "shell JS plyfold_state publisher",
   );
   shellJs = replaceExact(
     shellJs,
-    `return u.jsxs("header",{"aria-label":S("artifactOptions"),`,
-    `return u.jsxs("header",{...__pfIsActive()?{"data-plyfold-hidden":"1","aria-hidden":!0,inert:!0}:{},"aria-label":S("artifactOptions"),`,
+    `return u.jsxs("header",{"aria-label":v("artifactOptions"),`,
+    `return u.jsxs("header",{...__pfIsActive()?{"data-plyfold-hidden":"1","aria-hidden":!0,inert:!0}:{},"aria-label":v("artifactOptions"),`,
     "shell JS header hidden attribute",
   );
   await writeFile(shellJsPath, shellJs, "utf8");
 
   // In workspace-only mode, the library's workspace must exist before the daemon resolves paths inside it.
-  const runtimePath = join(cliRoot, "vendor/open-artifact.mjs");
+  const runtimePath = join(cliRoot, "vendor/open-artifacts.mjs");
   const runtime = await readFile(runtimePath, "utf8");
   const libraryCaller = "const caller2 = { harness: HOME_HARNESS, session: null, workspace: this.settings.homeWorkspace };";
-  await writeFile(
-    runtimePath,
-    replaceExact(
-      runtime,
-      libraryCaller,
-      `if (this.store.enforceWorkspaceDirectories) mkdirSync9(this.settings.homeWorkspace, { recursive: true });\n            ${libraryCaller}`,
-      "initialize the library workspace before creating an artifact",
-    ),
-    "utf8",
+  let patchedRuntime = replaceExact(
+    runtime,
+    libraryCaller,
+    `if (this.store.enforceWorkspaceDirectories) mkdirSync9(this.settings.homeWorkspace, { recursive: true });\n            ${libraryCaller}`,
+    "initialize the library workspace before creating an artifact",
   );
+  // Sharing to the web uploads an artifact to an outside service. Here it is off until the person turns it on
+  // (`share.enabled` in Open Artifacts' own settings), and the Share panel leaves it out while it is off.
+  patchedRuntime = replaceExact(
+    patchedRuntime,
+    `return this.o.settings().share?.enabled !== false;`,
+    `return this.o.settings().share?.enabled === true;`,
+    "web sharing off by default",
+  );
+  patchedRuntime = replaceExact(
+    patchedRuntime,
+    `"share.enabled": { value: settings2.share?.enabled !== false,`,
+    `"share.enabled": { value: settings2.share?.enabled === true,`,
+    "web sharing shown as off by default",
+  );
+  await writeFile(runtimePath, patchedRuntime, "utf8");
 
   // Apache-2.0 Section 4(b): record modifications in NOTICE
   const noticePath = join(cliRoot, "NOTICE");
   const notice = await readFile(noticePath, "utf8").catch(() => "");
-  const attribution = `\nModified by Plyfold (${PATCH_REV}): harmonized dark theme tokens, added Japanese localization with ?lang= sync, added optional ?plyfold=1 host chrome bridge for embedded desktop panes, and initialized the library workspace before creating an artifact in workspace-only mode.\n`;
+  const attribution = `\nModified by Plyfold (${PATCH_REV}): harmonized dark theme tokens, added Japanese localization with ?lang= sync, added optional ?plyfold=1 host chrome bridge for embedded desktop panes, initialized the library workspace before creating an artifact in workspace-only mode, and turned sharing to the web off by default.\n`;
   if (!notice.includes(PATCH_REV)) {
     await writeFile(noticePath, notice + attribution, "utf8");
   }
