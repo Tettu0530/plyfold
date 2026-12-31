@@ -33,6 +33,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - The button to the end of a conversation no longer stays, doing nothing, when the whole conversation fits.
 - An OpenCode profile with a custom provider is recognized as one.
+- A session started by an agent or a workflow no longer shows up in the sidebar for a moment, or stays there. It belongs to the session that asked for it from the start.
 
 ## [0.34.0] - 2026-12-30
 

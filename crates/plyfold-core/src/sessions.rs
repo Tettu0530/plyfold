@@ -26,6 +26,9 @@ pub struct StartSession {
     pub base: Option<String>,
     /// What the worktree's branch is named after (the first prompt). None: the title
     pub branch_hint: Option<String>,
+    /// The session whose agent asked for this one (see [`SessionRecord::delegate_of`]). Part of the record from the start,
+    /// so nothing lists the new session as one of its own, not even for a moment
+    pub delegate_of: Option<String>,
 }
 
 /// A commit a worktree starts from instead of a branch: what the asking session has checked out, or another session's work
@@ -62,7 +65,13 @@ impl Engine {
         let name_from = req.branch_hint.clone().unwrap_or_else(|| req.title.clone());
         let start_branch = req.base.clone();
         let set_up = base.as_ref().is_none_or(|from| from.set_up);
-        let rec = inner.store.create_session(NewSession { title: req.title, profile: req.profile.clone(), agent, ..Default::default() })?;
+        let rec = inner.store.create_session(NewSession {
+            title: req.title,
+            profile: req.profile.clone(),
+            agent,
+            delegate_of: req.delegate_of,
+            ..Default::default()
+        })?;
         inner.emit(EngineEvent::SessionCreated { session: rec.clone() });
         created(&rec);
 

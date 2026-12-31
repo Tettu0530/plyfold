@@ -1401,7 +1401,7 @@ async fn start(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(bod
                 });
                 let (repo, worktree, base) = place.await.map_err(|_| CoreError::Io(std::io::ErrorKind::Other.into()))??;
                 let branch_hint = Some(body.text.clone()).filter(|t| worktree && !t.trim().is_empty());
-                let request = StartSession { title, branch_hint, profile: body.profile.clone(), repo: repo.into(), worktree, base };
+                let request = StartSession { title, branch_hint, profile: body.profile.clone(), repo: repo.into(), worktree, base, delegate_of: None };
                 engine.start_session(request).await?.id
             } else {
                 engine.start_chat(&body.profile, &title).await?.id

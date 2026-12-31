@@ -612,15 +612,20 @@ impl Engine {
         if base.is_none() {
             return Err("The repository has no commit yet, so the orchestrator cannot get a worktree of its own.".into());
         }
-        let store = self.store();
         let access_map = &self.inner.workflow_access;
         let session_title: String = format!("Orchestrator: {title}").chars().take(MAX_TITLE).collect();
         let child = self
             .start_session_from(
-                StartSession { profile: profile.clone(), title: session_title, repo: std::path::PathBuf::from(&repo), worktree: true, ..Default::default() },
+                StartSession {
+                    profile: profile.clone(),
+                    title: session_title,
+                    repo: std::path::PathBuf::from(&repo),
+                    worktree: true,
+                    delegate_of: Some(parent.clone()),
+                    ..Default::default()
+                },
                 base,
                 |rec| {
-                    let _ = store.set_delegate_of(&rec.id, &parent);
                     // Before its agent starts: it lists its tools while it does, and gets the orchestrator's only by this
                     if let Some(u) = running.record.lock().unwrap().ultra.as_mut() {
                         u.orchestrator = Some(rec.id.clone());

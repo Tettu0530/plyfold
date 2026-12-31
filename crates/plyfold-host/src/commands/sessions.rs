@@ -131,7 +131,7 @@ pub(crate) async fn start_session(
     let base = base.filter(|b| !b.trim().is_empty());
     state
         .engine
-        .start_session_with_created(StartSession { profile, title, repo, worktree, base, branch_hint }, |record| {
+        .start_session_with_created(StartSession { profile, title, repo, worktree, base, branch_hint, delegate_of: None }, |record| {
             created.json(record);
         })
         .await

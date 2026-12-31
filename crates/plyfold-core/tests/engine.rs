@@ -2813,7 +2813,7 @@ async fn a_session_is_suspended_by_hand_only_when_nothing_would_be_lost() {
     let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
     let s = eng
-        .start_session(StartSession { profile: "mock".into(), title: "hand".into(), repo: base.clone(), worktree: true, base: None, branch_hint: None })
+        .start_session(StartSession { profile: "mock".into(), title: "hand".into(), repo: base.clone(), worktree: true, ..Default::default() })
         .await
         .unwrap();
 
@@ -3819,6 +3819,50 @@ async fn log_holds(eng: &Engine, id: &str, needles: &[&str]) -> bool {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     false
+}
+
+/// The window lists a session as soon as it hears of it: one an agent asked for must say so from its first event
+#[tokio::test]
+async fn sessions_an_agent_asked_for_name_their_parent_from_the_first_event() {
+    let root = tmp("born-delegated");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let eng = engine(&root.join("state"), 60_000);
+    let parent = eng
+        .start_session(StartSession { profile: "mock".into(), title: "lead".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let mut rx = eng.subscribe();
+    let created = Arc::new(std::sync::Mutex::new(Vec::<plyfold_store::SessionRecord>::new()));
+    let seen = created.clone();
+    let listener = tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(EngineEvent::SessionCreated { session }) => seen.lock().unwrap().push(session),
+                Ok(_) => {}
+                Err(e) => panic!("missed events: {e}"),
+            }
+        }
+    });
+
+    let delegated = eng.delegate(&parent.id, delegate_request("mock-keyed", "look around", None)).await.unwrap().session;
+    let w = eng.request_workflow(&parent.id, workflow_request("await plyfold.agent({ prompt: \"x\" }); return 1;")).await.unwrap();
+    eng.approve_workflow(&w.id, None).unwrap();
+    let agent = ultra_finished(&eng, &w.id).await.agents[0].session.clone();
+    let (ultra, orchestrator) = running_ultra(&eng, &parent.id, "hang", serde_json::json!({}), None).await;
+    eng.stop_workflow(&ultra.id).await.unwrap();
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!listener.is_finished(), "the listener missed events");
+    listener.abort();
+    let created = std::mem::take(&mut *created.lock().unwrap());
+    for id in [&delegated, &agent, &orchestrator] {
+        let first = created.iter().find(|s| s.id == *id).expect("no event for a new session");
+        assert_eq!(first.delegate_of.as_deref(), Some(parent.id.as_str()), "{}", first.title);
+    }
+    assert!(created.iter().all(|s| s.delegate_of.is_some()));
+    eng.close_session(&parent.id).await.unwrap();
 }
 
 #[tokio::test]
