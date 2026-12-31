@@ -1,6 +1,5 @@
 // Streamed updates, gathered and applied together every STREAM_FLUSH_MS, and the queued messages that go in between them
 
-import type { Attached } from "@/lib/attachments";
 import { api } from "@/lib/api";
 import { t } from "@/i18n";
 import type { Queued, State } from "./types";
@@ -34,6 +33,8 @@ export function atToolBoundary(transcript: Transcript) {
     const item = transcript.items[index];
     // Things the app adds beside the conversation do not move the boundary
     if (item.kind === "notice" || item.kind === "plan" || item.kind === "shell" || item.kind === "background_result") continue;
+    // Nor does a follow-up that has just gone in: the next one goes right after it
+    if (item.kind === "user" && item.joined) continue;
     return item.kind === "tool" && !item.background && (item.status === "completed" || item.status === "failed");
   }
   return false;
@@ -47,7 +48,7 @@ export function scheduleSteering(id: string) {
   });
 }
 
-export async function deliverSteer(id: string, batch: Queued[], text: string, attachments: Attached[]) {
+export async function deliverSteer(id: string, item: Queued) {
   const request = { sendAfterTurn: false };
   steeringRequests.set(id, request);
   let delivered = false;
@@ -55,8 +56,8 @@ export async function deliverSteer(id: string, batch: Queued[], text: string, at
   try {
     delivered = await api.steerPrompt(
       id,
-      text,
-      attachments.map((attachment) => attachment.wire),
+      item.text,
+      item.attachments.map((attachment) => attachment.wire),
     );
     if (!delivered && storeApi.getState().sessions[id]?.transcript.inTurn) deferredSteering.add(id);
   } catch {
@@ -68,9 +69,9 @@ export async function deliverSteer(id: string, batch: Queued[], text: string, at
     storeApi.setState((s) => {
       const view = s.sessions[id];
       if (!view) return s;
-      const retry = deliveryUncertain ? batch.map((item) => ({ ...item, deliveryUncertain: true })) : batch;
+      const retry = deliveryUncertain ? { ...item, deliveryUncertain: true } : item;
       const [first, ...rest] = s.queues[id] ?? [];
-      const queue = first?.now ? [first, ...retry, ...rest] : [...retry, ...(s.queues[id] ?? [])];
+      const queue = first?.now ? [first, retry, ...rest] : [retry, ...(s.queues[id] ?? [])];
       return {
         queues: { ...s.queues, [id]: queue },
         ...(deliveryUncertain

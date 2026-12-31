@@ -320,6 +320,7 @@ export interface State extends PaneTabs {
   closeTabs: (slot: number, ids: readonly string[]) => void;
   /** Open a new session draft in a free pane, optionally prefilled with a prompt */
   /** `pc`: the linked computer it is for (null or absent: this one) */
+  /** `pc`: the computer it starts on (null: this one); without it, the one the sidebar shows */
   newDraft: (initialPrompt?: string, slot?: number, fresh?: boolean, pc?: string | null) => void;
   /** Start it on another computer, with the folder and profile used there last */
   moveDraft: (id: string, pc: string | null) => void;
@@ -468,7 +469,7 @@ export interface State extends PaneTabs {
    * first, it goes now. The error, if any: the message is still being edited then
    */
   saveQueued: (id: string, key: string, text: string, now?: { attachments: Attached[]; recipients: SessionRecipient[] }) => Promise<string | null>;
-  /** Send the ready prefix of the queue, optionally as an addition to the current turn */
+  /** Send the first message of the queue if it is ready, optionally as an addition to the current turn */
   sendQueued: (id: string, duringTurn?: boolean) => void;
   /** Whether a folder is inside a git repository (checked once per folder; a missing entry is not known yet) */
   gitFolders: Record<string, boolean>;

@@ -95,25 +95,17 @@ export const queueActions = (set: SetState, get: GetState) =>
         if (session.permissions.length || session.forms.length || hasForegroundTools(session.transcript) || !atToolBoundary(session.transcript)) return;
       }
 
-      const boundary = needsOwnTurn(first) ? 1 : queue.findIndex((item, index) => index > 0 && (item.editing || item.deliveryUncertain || needsOwnTurn(item)));
-      const batch = queue.slice(0, boundary === -1 ? queue.length : boundary);
-      const rest = queue.slice(batch.length);
-      const text = batch
-        .map((item) => item.text)
-        .filter(Boolean)
-        .join("\n\n");
-      const attachments = batch.flatMap((item) => item.attachments);
-      set({ queues: { ...s.queues, [id]: rest } });
+      // One at a time: each stays a message of its own, and the next goes when this one is in or its turn has ended
+      set({ queues: { ...s.queues, [id]: queue.slice(1) } });
       if (duringTurn) {
-        void deliverSteer(id, batch, text, attachments);
+        void deliverSteer(id, first);
         return;
       }
       void get()
-        .sendPrompt(id, text, attachments)
+        .sendPrompt(id, first.text, first.attachments)
         .then((error) => {
           if (!error) return;
-          const retry = first.now ? [{ ...first, now: false }] : batch;
-          set((s) => (s.sessions[id] ? { queues: { ...s.queues, [id]: [...retry, ...(s.queues[id] ?? [])] } } : s));
+          set((s) => (s.sessions[id] ? { queues: { ...s.queues, [id]: [first.now ? { ...first, now: false } : first, ...(s.queues[id] ?? [])] } } : s));
         });
     },
 

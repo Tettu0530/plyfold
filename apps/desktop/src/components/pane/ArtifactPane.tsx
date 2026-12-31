@@ -236,7 +236,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
           if (useStore.getState().sessions[message.session]) void openInPane(message.session);
           break;
         case "new_session":
-          useStore.getState().newDraft(message.prompt || undefined);
+          useStore.getState().newDraft(message.prompt || undefined, undefined, undefined, null);
           break;
       }
     };

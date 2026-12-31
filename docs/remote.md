@@ -78,7 +78,7 @@ The phone connects to each computer directly, and none passes on what another on
 
 ## Computer to computer
 
-Link two computers, and each shows the other's sessions in its sidebar, under the computer's name. They open in the same panes as your own, with the conversation, files, Git and terminals.
+Link two computers, and each can show the other's sessions in its sidebar: pick the computer in the menu at the top. New sessions start on the computer shown. They open in the same panes as your own, with the conversation, files, Git and terminals.
 
 1. On both, turn on Remote in Plyfold Remote. Both need the same version of Plyfold, 0.32 or later.
 2. On one, choose **Add a device** → **Computer** and pick the other from the list of computers in your tailnet. If it is not there, enter the address the other one shows.
@@ -87,7 +87,7 @@ Link two computers, and each shows the other's sessions in its sidebar, under th
 
 **Linked computers can do everything on each other**, terminals included. Link only computers that are yours alone. Profiles, keys, plugins, settings, pairing and updates stay with each computer: the other one cannot change them.
 
-To call the other computer something else, right-click its name in the sidebar, or use the pencil on its page in Plyfold Remote. The name is only for this computer, and `@` uses it too.
+To call the other computer something else, choose Rename in the same menu while it is shown, or use the pencil on its page in Plyfold Remote. The name is only for this computer, and `@` uses it too.
 
 To start a session on the other computer, use the **+** beside its name, or choose it in the Computer row of a new session.
 

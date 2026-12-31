@@ -9,6 +9,7 @@ import { computerOf } from "@/lib/computerMark";
 import { computerAddress } from "@/lib/sessionAddress";
 import type { RemoteAccess, RemoteStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { showComputer } from "@/state/shownComputer";
 import { isBusyStatus, isListedRecord, useStore } from "@/state/store";
 import { linkDropped, type LinkStanding, reloadLinks, renameDevice, useDeviceName, useLinks, useLinkStanding } from "@/state/store/links";
 import { RenameField } from "./RenameField";
@@ -237,6 +238,7 @@ function Computer({ device }: { device: Device }) {
   const there = useMemo(() => Object.values(records).filter((r) => !!pc && computerOf(r.id) === pc && isListedRecord(r)), [records, pc]);
   const working = there.filter((r) => isBusyStatus(r.status)).length;
   const start = () => {
+    showComputer(pc ?? null);
     useStore.getState().newDraft(undefined, undefined, true, pc);
   };
   return (

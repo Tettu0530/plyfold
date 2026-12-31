@@ -330,10 +330,11 @@ body.dragging * {
 }
 .tree-root::after {
   top: 25px;
-  bottom: 0;
+  bottom: -4px;
   left: 14px;
 }
 .session-tree {
+  padding-top: 4px;
   padding-left: 24px;
 }
 .session-tree > a::before {

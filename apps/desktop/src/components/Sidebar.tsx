@@ -12,7 +12,6 @@ import {
   GitBranch,
   ListFilter,
   ListTodo,
-  Monitor,
   Pencil,
   Pin,
   Play,
@@ -27,7 +26,9 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
 import { computerOf, plainOf } from "@/lib/computerMark";
-import { renameDevice, useLinks, useLinkStanding } from "@/state/store/links";
+import { useLinks, useLinkStanding } from "@/state/store/links";
+import { showComputer, useShownComputer } from "@/state/shownComputer";
+import { type ComputerNews, ComputerSwitcher } from "./ComputerSwitcher";
 import { cn } from "@/lib/utils";
 import { shownTabs } from "@/state/sessionLayouts";
 import {
@@ -47,7 +48,6 @@ import { agentName, ProviderLogo } from "./icons";
 import type { KeptBranch, SessionRecord } from "@/lib/types";
 import { Fold } from "./Fold";
 import { SESSION_ROW, SessionLines } from "./SessionLines";
-import { RenameField } from "./RenameField";
 import { RowNameInput } from "./RowNameInput";
 import { UltraRow } from "./UltraRow";
 import { MENU_ITEM, pickByKey, SessionMenu, Shortcut } from "./SessionMenu";
@@ -89,7 +89,7 @@ export function Sidebar() {
   const hideSuspended = useStore((s) => !!s.settings.sidebar_hide_suspended);
   // A delegated session is shown under the session that started it (its badge and side panel), not as a row
   const ultraRuns = useStore((s) => s.ultraRuns);
-  const listed = useMemo(
+  const everywhere = useMemo(
     () =>
       Object.values(records)
         .filter((r) => isListedRecord(r) && !isDelegatedUnder(r, records))
@@ -101,6 +101,25 @@ export function Sidebar() {
         }),
     [records, ultraRuns],
   );
+  // One computer's sessions at a time
+  const linked = useLinks((l) => l.computers);
+  const computers = useMemo(() => linked.filter((c) => !c.pending), [linked]);
+  const pc = useShownComputer();
+  const listed = useMemo(() => everywhere.filter((r) => computerOf(r.id) === pc), [everywhere, pc]);
+  const link = useLinkStanding(pc ?? undefined);
+  // The list follows to the computer of a session that is brought to the front
+  const cameFrom = useRef(focusedTab);
+  useEffect(() => {
+    if (cameFrom.current === focusedTab) return;
+    cameFrom.current = focusedTab;
+    const id = focusedTab && (ultraTargetOf(focusedTab)?.sessionId ?? focusedTab);
+    if (id && useStore.getState().records[id]) showComputer(computerOf(id));
+  }, [focusedTab]);
+  const newsOf = (of: string | null): ComputerNews => {
+    const theirs = everywhere.filter((r) => computerOf(r.id) === of);
+    if (theirs.some((r) => r.status === "awaiting_permission")) return "waiting";
+    return theirs.some((r) => unread[r.id]) ? "unread" : null;
+  };
   const viewTabs = useStore((s) => s.viewTabs);
   const open = useMemo(() => new Set(openTabs({ panes, paneTabs, layout })), [panes, paneTabs, layout]);
   // Sessions in a view put away count as open: their rows stay
@@ -111,34 +130,16 @@ export function Sidebar() {
   const hidden = useMemo(() => (hideSuspended ? hiddenBySuspendFilter(listed, inSight) : null), [hideSuspended, listed, inSight]);
   const hiddenGroups = useStore((s) => s.settings.sidebar_hidden_groups) ?? NO_GROUPS;
   const hiddenKey = hidden ? [...hidden].join("\0") : "";
-  const computers = useLinks((l) => l.computers);
-  const { pinned, groups, linked } = useMemo(() => {
+  const { pinned, groups } = useMemo(() => {
     const hiddenSet = hiddenKey ? new Set(hiddenKey.split("\0")) : null;
     const shown = hiddenSet ? listed.filter((r) => !hiddenSet.has(r.id)) : listed;
     // A session of a hidden project comes into sight while it is open, runs, or has something to tell
     const keep = new Set([...inSight, ...listed.filter((r) => isBusyStatus(r.status) || r.status === "stalled" || unread[r.id]).map((r) => r.id)]);
-    const groupsOn = (pc: string | null) =>
-      withoutHidden(
-        groupsOf(
-          shown.filter((r) => computerOf(r.id) === pc),
-          sidebarSort,
-          groupOrder,
-        ),
-        hiddenGroups,
-        keep,
-        pc ?? undefined,
-      );
     return {
       pinned: pinnedOf(shown),
-      groups: groupsOn(null),
-      linked: computers
-        .filter((c) => !c.pending)
-        .map((c) => ({
-          computer: c,
-          groups: groupsOn(c.id),
-        })),
+      groups: withoutHidden(groupsOf(shown, sidebarSort, groupOrder), hiddenGroups, keep, pc ?? undefined),
     };
-  }, [listed, hiddenKey, sidebarSort, groupOrder, computers, inSight, unread, hiddenGroups]);
+  }, [listed, hiddenKey, sidebarSort, groupOrder, pc, inSight, unread, hiddenGroups]);
 
   const repoLabelOf = (r: SessionRecord) => (r.chat ? undefined : repoNames[r.repo_path ?? ""] || repoName(r.repo_path || null));
   // An Ultra Workflow has a row of its own: in place of the session started for it, or below the one that asked for it
@@ -189,8 +190,9 @@ export function Sidebar() {
   const rowsIn = (items: SessionRecord[]) => items.reduce((n, r) => n + ultraRunsOf(ultraRuns, r.id).length + (standsForUltra(ultraRuns, r.id) ? 0 : 1), 0);
   // A linked computer has conversations of its own
   const groupLabel = (repo: string) => (repo.startsWith(CHAT_GROUP) ? chatGroupName || t("sidebar.conversations") : repoNames[repo] || repoName(repo || null));
-  const renderGroup = ([repo, items]: [string, SessionRecord[]], among: string[], pc?: string) => {
-    const key = groupNameOf(repo, pc);
+  const among = groups.map(([repo]) => groupNameOf(repo, pc ?? undefined));
+  const renderGroup = ([repo, items]: [string, SessionRecord[]]) => {
+    const key = groupNameOf(repo, pc ?? undefined);
     const isClosed = !!closed[key];
     const label = groupLabel(repo);
     const at = among.indexOf(key);
@@ -208,7 +210,7 @@ export function Sidebar() {
             repo === CHAT_GROUP ? useStore.getState().saveSettings({ chat_group_name: name.trim() }) : useStore.getState().renameRepoGroup(repo, name)
           }
           onPointerDown={(e) => startDrag(e, () => ({ kind: "group", key, title: label }))}
-          onNewSession={() => startIn(repo, pc)}
+          onNewSession={() => startIn(repo, pc ?? undefined)}
           onUp={at > 0 ? move(-1) : undefined}
           onDown={at < among.length - 1 ? move(1) : undefined}
           hidden={hiddenGroups.includes(key)}
@@ -231,21 +233,40 @@ export function Sidebar() {
   return (
     <nav data-sidebar aria-label={t("sidebar.label")} style={{ width: sidebarWidth }} className="relative flex shrink-0 flex-col border-r bg-sidebar">
       <SidebarResizer />
-      <div className="flex h-9 shrink-0 items-center gap-1 pr-2 pl-4 text-xs text-muted-foreground">
-        <span className="min-w-0 grow truncate">{t("sidebar.label")}</span>
-        <button
-          type="button"
-          aria-label={t("draft.newProject")}
-          title={t("draft.newProject")}
-          onClick={() => openNewProject()}
-          className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent hover:text-foreground"
-        >
-          <FolderPlus className="size-4" aria-hidden />
-        </button>
+      <div className={cn("flex h-9 shrink-0 items-center gap-1 pr-2 text-xs text-muted-foreground", computers.length ? "pl-2" : "pl-4")}>
+        {computers.length ? (
+          <ComputerSwitcher computers={computers} shown={pc} news={newsOf} />
+        ) : (
+          <span className="min-w-0 grow truncate">{t("sidebar.label")}</span>
+        )}
+        {/* Projects are made on this computer only */}
+        {pc ? (
+          <button
+            type="button"
+            aria-label={t("sidebar.newSession")}
+            title={t("sidebar.newSession")}
+            disabled={link.at !== "connected"}
+            onClick={() => useStore.getState().newDraft(undefined, undefined, true, pc)}
+            className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+          >
+            <Plus className="size-4" aria-hidden />
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label={t("draft.newProject")}
+            title={t("draft.newProject")}
+            onClick={() => openNewProject()}
+            className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent hover:text-foreground"
+          >
+            <FolderPlus className="size-4" aria-hidden />
+          </button>
+        )}
         <ListOptions
           sort={sidebarSort}
           hideSuspended={hideSuspended}
-          hiddenGroups={hiddenGroups.map((key) => ({ key, label: groupLabel(key), pc: computers.find((c) => c.id === groupComputer(key))?.name }))}
+          hiddenGroups={hiddenGroups.filter((key) => groupComputer(key) === pc).map((key) => ({ key, label: groupLabel(key) }))}
+          onShowGroup={(key) => void useStore.getState().saveSettings({ sidebar_hidden_groups: hiddenGroups.filter((k) => k !== key) })}
         />
       </div>
 
@@ -272,23 +293,17 @@ export function Sidebar() {
             </Fold>
           </div>
         )}
-        <TaskQueue />
-        {linked.length > 0 && (
-          <ComputerHeader label={t("sidebar.thisComputer")} closed={!!closed[HERE]} onToggle={() => setClosed((c) => ({ ...c, [HERE]: !c[HERE] }))} />
+        {/* The queue is this computer's */}
+        {!pc && <TaskQueue />}
+        {pc && link.at !== "connected" && (
+          <p role="status" className="px-2 py-2 text-xs text-muted-foreground">
+            {link.text}
+          </p>
         )}
-        {groups.length === 0 && pinned.length === 0 && linked.length === 0 && <p className="px-2 py-4 text-xs text-muted-foreground">{t("sidebar.empty")}</p>}
-        {!(linked.length > 0 && closed[HERE]) && groups.map((group) => renderGroup(group, namesOf(groups)))}
-        {linked.map(({ computer, groups: theirs }) => (
-          <div key={computer.id}>
-            <ComputerHeader
-              label={computer.name}
-              pc={computer.id}
-              closed={!!closed[computer.id]}
-              onToggle={() => setClosed((c) => ({ ...c, [computer.id]: !c[computer.id] }))}
-            />
-            {!closed[computer.id] && theirs.map((group) => renderGroup(group, namesOf(theirs, computer.id), computer.id))}
-          </div>
-        ))}
+        {groups.length === 0 && pinned.length === 0 && (!pc || link.at === "connected") && (
+          <p className="px-2 py-4 text-xs text-muted-foreground">{t("sidebar.empty")}</p>
+        )}
+        {groups.map(renderGroup)}
         {hidden && hidden.size > 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{t("sidebar.suspendedHidden", { count: hidden.size })}</p>}
       </div>
 
@@ -306,7 +321,6 @@ const GROUP_HEAD = "group/head relative mt-1 flex h-8 items-center rounded-lg ho
 const CHEVRON = "flex shrink-0 text-muted-foreground transition-[rotate] duration-150 motion-reduce:transition-none";
 
 const NO_GROUPS: string[] = [];
-const namesOf = (groups: [string, SessionRecord[]][], pc?: string) => groups.map(([key]) => groupNameOf(key, pc));
 const groupComputer = (name: string) => (name.startsWith(CHAT_GROUP) ? name.slice(CHAT_GROUP.length) || null : computerOf(name));
 
 const FOLDED_KEY = "plyfold.sidebarFolded";
@@ -330,72 +344,6 @@ function useFolded() {
   return [closed, setClosed] as const;
 }
 
-/** Key of this computer's own part of the list, once others are linked */
-const HERE = "\0here";
-
-/** The top level of the list when other computers are linked */
-function ComputerHeader({ label, pc, closed, onToggle }: { label: string; pc?: string; closed: boolean; onToggle: () => void }) {
-  const t = useT();
-  const link = useLinkStanding(pc);
-  const device = useLinks((l) => l.computers.find((c) => c.id === pc)?.device);
-  const [renaming, setRenaming] = useState(false);
-  const why = pc && link.at !== "connected" ? link.text : null;
-  if (renaming && device)
-    return (
-      <div className="mt-2 pr-1 pl-1">
-        <RenameField name={label} label={t("remote.deviceName")} onSave={(name) => renameDevice(device, name)} onClose={() => setRenaming(false)} />
-      </div>
-    );
-  const header = (
-    <div className="mt-2 flex items-center gap-0.5">
-      <button
-        type="button"
-        aria-expanded={!closed}
-        title={why ?? undefined}
-        onClick={onToggle}
-        className="flex h-7 min-w-0 grow items-center gap-1.5 rounded-md pr-2 pl-1 text-xs font-medium hover:bg-accent"
-      >
-        <span style={{ rotate: `${closed ? 0 : 90}deg` }} className="flex shrink-0 text-muted-foreground">
-          <ChevronRight className="size-3.5" aria-hidden />
-        </span>
-        <Monitor className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="min-w-0 shrink truncate text-left">{label}</span>
-        {why && <span className="ml-auto min-w-0 truncate font-normal text-muted-foreground">{why}</span>}
-      </button>
-      {!why && (
-        <button
-          type="button"
-          aria-label={t("sidebar.newSessionOn", { name: label })}
-          title={t("sidebar.newSessionOn", { name: label })}
-          onClick={() => useStore.getState().newDraft(undefined, undefined, true, pc)}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <Plus className="size-3.5" aria-hidden />
-        </button>
-      )}
-    </div>
-  );
-  if (!device) return header;
-  return (
-    <ContextMenu.Root>
-      <ContextMenu.Trigger asChild>{header}</ContextMenu.Trigger>
-      <ContextMenu.Portal>
-        {/* The field takes the focus, not the header it replaces */}
-        <ContextMenu.Content
-          onKeyDown={pickByKey}
-          className="z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-md"
-          onCloseAutoFocus={(e) => e.preventDefault()}
-        >
-          <ContextMenu.Item className={MENU_ITEM} onSelect={() => setRenaming(true)}>
-            <Pencil className="size-3.5" aria-hidden />
-            {t("sessionMenu.rename")}
-          </ContextMenu.Item>
-        </ContextMenu.Content>
-      </ContextMenu.Portal>
-    </ContextMenu.Root>
-  );
-}
-
 const OPTION = cn(MENU_ITEM, "justify-between");
 
 /** How the list is ordered, and whether suspended sessions are in it */
@@ -403,10 +351,13 @@ function ListOptions({
   sort,
   hideSuspended,
   hiddenGroups,
+  onShowGroup,
 }: {
   sort: "recent" | "manual";
   hideSuspended: boolean;
-  hiddenGroups: { key: string; label: string; pc?: string }[];
+  /** Those of the computer shown */
+  hiddenGroups: { key: string; label: string }[];
+  onShowGroup: (key: string) => void;
 }) {
   const t = useT();
   const save = useStore.getState().saveSettings;
@@ -458,15 +409,14 @@ function ListOptions({
               <DropdownMenu.Separator className="my-0.5 h-px bg-border" />
               <DropdownMenu.Label className="px-2 py-1 text-xs text-muted-foreground">{t("sidebar.hiddenProjects")}</DropdownMenu.Label>
               <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
-                {hiddenGroups.map(({ key, label, pc }) => (
+                {hiddenGroups.map(({ key, label }) => (
                   <DropdownMenu.Item
                     key={key}
                     title={key.startsWith(CHAT_GROUP) ? undefined : plainOf(key)}
-                    onSelect={() => void save({ sidebar_hidden_groups: hiddenGroups.filter((g) => g.key !== key).map((g) => g.key) })}
+                    onSelect={() => onShowGroup(key)}
                     className={cn(MENU_ITEM, "max-w-72 shrink-0")}
                   >
                     <span className="min-w-0 truncate">{label}</span>
-                    {pc && <span className="min-w-0 truncate text-xs text-muted-foreground">{pc}</span>}
                     <span className="ml-auto flex shrink-0 items-center gap-1 pl-4 text-xs text-muted-foreground">
                       <Eye className="size-3.5" aria-hidden />
                       {t("sidebar.showProject")}

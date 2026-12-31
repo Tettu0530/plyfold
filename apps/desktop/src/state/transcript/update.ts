@@ -44,8 +44,12 @@ export function reduceUpdate(t: Transcript, update: AcpUpdate, now: number | nul
   switch (kind) {
     case "plyfold_mailbox_turn":
       return typeof update.text === "string" ? beginTurn(t, update.text, Array.isArray(update.prompt) ? previewsOfPrompt(update.prompt) : [], now) : t;
-    case "plyfold_prompt_injected":
-      return addPromptBlocks(t, update.prompt, now, inPlace);
+    case "plyfold_prompt_injected": {
+      const next = addPromptBlocks(t, update.prompt, now, inPlace);
+      const last = next.items[next.items.length - 1];
+      if (last?.kind === "user") next.items[next.items.length - 1] = { ...last, joined: true };
+      return next;
+    }
     case "plyfold_turn_changes": {
       const changes = parseTurnChanges(update);
       return changes ? attachTurnChanges(t, changes, inPlace) : t;

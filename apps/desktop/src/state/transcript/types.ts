@@ -89,6 +89,8 @@ export type TranscriptItem =
   | {
       kind: "user";
       text: string;
+      /** Went into a turn that was already running */
+      joined?: boolean;
       attachments?: AttachmentPreview[];
       at?: number;
       recipient?: SessionPeer;

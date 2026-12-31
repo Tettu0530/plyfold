@@ -34,7 +34,7 @@ export function projectParent(): string {
 /** A new session with the group's repository chosen (or as a conversation). Returns its id */
 export function startIn(repo: string, pc?: string) {
   const store = useStore.getState();
-  store.newDraft(undefined, undefined, true, pc);
+  store.newDraft(undefined, undefined, true, pc ?? null);
   const { panes, focusedPane, drafts, updateDraft } = useStore.getState();
   const id = panes[focusedPane];
   if (!id || !drafts[id]) return null;
