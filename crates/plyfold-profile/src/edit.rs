@@ -251,9 +251,9 @@ pub fn describe(name: &str, def: &ProfileDef) -> ProfileForm {
         None => codex_base_url(&def.files),
     };
     let (auth, base_url) = match spec(&def.agent) {
-        // A custom key that is not also the official API key is enough: a hand-written profile may omit the base URL.
-        // Antigravity uses GEMINI_API_KEY for both, so there a base URL is what marks a custom provider
-        Some(s) if def.keys.contains_key(s.custom_key) && (s.custom_key != s.api_key || base(s.custom_base).is_some()) => {
+        // Without a base URL, a custom key marks a custom provider only where there is no official API key: a hand-written
+        // profile may set the endpoint elsewhere. (Antigravity has one variable for both keys)
+        Some(s) if def.keys.contains_key(s.custom_key) && (base(s.custom_base).is_some() || !def.keys.contains_key(s.api_key)) => {
             (AuthKind::Custom, base(s.custom_base))
         }
         Some(s) if def.keys.contains_key(s.api_key) => (AuthKind::Api, None),
@@ -311,10 +311,16 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
     // Replace only the variables the UI manages (leave the others alone)
     let all_key_vars = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", CODEX_PROVIDER_KEY, OPENCODE_PROVIDER_KEY];
     let all_base_vars = ["ANTHROPIC_BASE_URL", "GOOGLE_GEMINI_BASE_URL"];
+    let before = existing.filter(|_| !changed_agent).map(|d| describe(&form.name, d));
+    let url = form.base_url.as_deref().map(str::trim).filter(|u| !u.is_empty());
+    // A custom key without a base URL is only kept, never made: a forgotten URL would send the key to the official API
+    let hand_written = url.is_none() && form.auth == AuthKind::Custom && before.as_ref().is_some_and(|b| b.auth == AuthKind::Custom && b.base_url.is_none());
+    let same_auth = before.is_some_and(|b| b.auth == form.auth);
     let old_keys = std::mem::take(&mut def.keys);
     let keep_source = |var: &str| old_keys.get(var).filter(|_| !changed_agent).cloned().unwrap_or_else(|| "keychain".into());
     for (k, v) in &old_keys {
-        if !all_key_vars.contains(&k.as_str()) {
+        // Another key written by hand stays while the way to connect does
+        if same_auth || !all_key_vars.contains(&k.as_str()) {
             def.keys.insert(k.clone(), v.clone());
         }
     }
@@ -339,45 +345,54 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
             "Название модели не должно содержать пробелов или скобок"
         )));
     }
-    if def.agent == "codex" || changed_agent {
+    if (def.agent == "codex" && !hand_written) || changed_agent {
         def.files.remove("config.toml");
     }
-    if def.agent == "opencode" || changed_agent {
+    if (def.agent == "opencode" && !hand_written) || changed_agent {
         def.files.remove(OPENCODE_CONFIG_FILE);
     }
 
     if let (Some(s), Some(var)) = (s, key_var(&form.agent, form.auth)) {
         def.keys.insert(var.into(), keep_source(var));
-        if form.auth == AuthKind::Custom {
-            // A hand-written profile may carry only the custom key. A missing base URL is left as it is
-            if let Some(url) = form.base_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-                if !(url.starts_with("https://") || url.starts_with("http://")) {
-                    return Err(ProfileError::Form(plyfold_i18n::tr!(
-                        "ベース URL は http:// か https:// で始めてください",
-                        "The base URL must start with http:// or https://",
-                        "Base URL 必须以 http:// 或 https:// 开头",
-                        "La URL base debe empezar con http:// o https://",
-                        "A URL base deve começar com http:// ou https://",
-                        "L'URL de base doit commencer par http:// ou https://",
-                        "기본 URL은 http:// 또는 https://로 시작해야 합니다",
-                        "Основная URL должна начинаться с http:// или https://"
-                    )));
+        if form.auth == AuthKind::Custom && !hand_written {
+            let url = url.ok_or_else(|| {
+                ProfileError::Form(plyfold_i18n::tr!(
+                    "ベース URL を入力してください",
+                    "Enter a base URL",
+                    "请输入 Base URL",
+                    "Ingresa una URL base",
+                    "Insira uma URL base",
+                    "Saisissez une URL de base",
+                    "기본 URL을 입력하세요",
+                    "Введите базовый URL-адрес"
+                ))
+            })?;
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err(ProfileError::Form(plyfold_i18n::tr!(
+                    "ベース URL は http:// か https:// で始めてください",
+                    "The base URL must start with http:// or https://",
+                    "Base URL 必须以 http:// 或 https:// 开头",
+                    "La URL base debe empezar con http:// o https://",
+                    "A URL base deve começar com http:// ou https://",
+                    "L'URL de base doit commencer par http:// ou https://",
+                    "기본 URL은 http:// 또는 https://로 시작해야 합니다",
+                    "Основная URL должна начинаться с http:// или https://"
+                )));
+            }
+            match s.custom_base {
+                Some(env) => {
+                    def.env.insert(env.into(), url.into());
                 }
-                match s.custom_base {
-                    Some(env) => {
-                        def.env.insert(env.into(), url.into());
+                None if s.writes_config => {
+                    // Codex and OpenCode keep the provider in a config file, so they need a dedicated directory
+                    def.isolate = true;
+                    if def.agent == "opencode" {
+                        def.files.insert(OPENCODE_CONFIG_FILE.into(), opencode_json(url, model));
+                    } else {
+                        def.files.insert("config.toml".into(), codex_toml(url, model));
                     }
-                    None if s.writes_config => {
-                        // Codex and OpenCode keep the provider in a config file, so they need a dedicated directory
-                        def.isolate = true;
-                        if def.agent == "opencode" {
-                            def.files.insert(OPENCODE_CONFIG_FILE.into(), opencode_json(url, model));
-                        } else {
-                            def.files.insert("config.toml".into(), codex_toml(url, model));
-                        }
-                    }
-                    None => {} // an agent with no way to take a base URL (none today)
                 }
+                None => {} // an agent with no way to take a base URL (none today)
             }
         }
     }
@@ -389,7 +404,7 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
                 }
             }
             // A custom provider's config file already has it
-            agent if form.auth != AuthKind::Custom => {
+            agent if form.auth != AuthKind::Custom || hand_written => {
                 if let Some(var) = config_var(agent) {
                     set_env_model(&mut def.env, var, Some(m));
                 }
@@ -777,6 +792,68 @@ mod tests {
         assert_eq!(to_def(&describe("p", &gemini), Some(&gemini)).unwrap().keys.get("GEMINI_API_KEY").map(String::as_str), Some("keychain"));
     }
 
+    /// Only a profile that already had no base URL may go without one: anything else is a URL someone forgot
+    #[test]
+    fn a_custom_provider_needs_a_base_url_unless_written_by_hand_without() {
+        for agent in ["claude", "codex", "opencode", "antigravity-acp"] {
+            let no_url = form(agent, AuthKind::Custom, None);
+            assert!(to_def(&no_url, None).is_err(), "{agent}: new");
+            let api = to_def(&form(agent, AuthKind::Api, None), None).unwrap();
+            assert!(to_def(&no_url, Some(&api)).is_err(), "{agent}: from an API key");
+            let custom = to_def(&form(agent, AuthKind::Custom, Some("https://gw.example.com")), None).unwrap();
+            assert!(to_def(&no_url, Some(&custom)).is_err(), "{agent}: URL removed");
+        }
+        let by_hand = ProfileDef { agent: "claude".into(), keys: BTreeMap::from([("ANTHROPIC_AUTH_TOKEN".into(), "keychain".into())]), ..Default::default() };
+        assert!(to_def(&form("codex", AuthKind::Custom, None), Some(&by_hand)).is_err(), "another agent");
+    }
+
+    /// Both keys and no base URL is the official API, as before, and neither key is lost
+    #[test]
+    fn both_keys_survive_a_form_save() {
+        for (agent, api, custom) in [
+            ("claude", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
+            ("codex", "OPENAI_API_KEY", CODEX_PROVIDER_KEY),
+            ("opencode", "OPENAI_API_KEY", OPENCODE_PROVIDER_KEY),
+        ] {
+            let keys = BTreeMap::from([(api.into(), "keychain:a".into()), (custom.into(), "keychain:b".into())]);
+            let old = ProfileDef { agent: agent.into(), keys, ..Default::default() };
+            let mut form = describe("p", &old);
+            assert_eq!(form.auth, AuthKind::Api, "{agent}");
+            assert_eq!(to_def(&form, Some(&old)).unwrap().keys, old.keys, "{agent}");
+            // Switched to the CLI's own sign-in: no key is left
+            form.auth = AuthKind::Login;
+            assert!(to_def(&form, Some(&old)).unwrap().keys.is_empty(), "{agent}");
+        }
+    }
+
+    #[test]
+    fn a_model_written_by_hand_survives_a_form_save_without_a_base_url() {
+        for (agent, key, var) in [("codex", CODEX_PROVIDER_KEY, "CODEX_CONFIG"), ("opencode", OPENCODE_PROVIDER_KEY, "OPENCODE_CONFIG_CONTENT")] {
+            let old = ProfileDef {
+                agent: agent.into(),
+                keys: BTreeMap::from([(key.into(), "keychain".into())]),
+                env: BTreeMap::from([(var.into(), r#"{"other":1,"model":"m1"}"#.into())]),
+                ..Default::default()
+            };
+            let mut form = describe("p", &old);
+            form.label = Some("Renamed".into());
+            let saved = to_def(&form, Some(&old)).unwrap();
+            assert_eq!(saved.env, old.env, "{agent}");
+            assert!(!saved.isolate, "{agent}");
+        }
+        // The config file someone wrote stays as well
+        let old = ProfileDef {
+            agent: "codex".into(),
+            isolate: true,
+            keys: BTreeMap::from([(CODEX_PROVIDER_KEY.into(), "keychain".into())]),
+            files: BTreeMap::from([("config.toml".into(), "model = \"m1\"\nmodel_reasoning_effort = \"high\"\n".into())]),
+            ..Default::default()
+        };
+        let saved = to_def(&describe("p", &old), Some(&old)).unwrap();
+        assert_eq!(saved.files, old.files);
+        assert_eq!(describe("p", &saved).model.as_deref(), Some("m1"));
+    }
+
     #[test]
     fn keeps_fields_the_form_does_not_know() {
         let mut old = to_def(&form("claude", AuthKind::Api, None), None).unwrap();
@@ -796,6 +873,7 @@ mod tests {
 
     #[test]
     fn rejects_bad_input() {
+        assert!(to_def(&form("claude", AuthKind::Custom, None), None).is_err());
         assert!(to_def(&form("claude", AuthKind::Custom, Some("gw.example.com")), None).is_err());
         let cfg = Config::from_toml("").unwrap();
         assert!(validate_name("work", &cfg).is_ok());
