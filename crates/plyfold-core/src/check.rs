@@ -2,7 +2,7 @@
 //! and check the response speed and which model answered. Nothing is recorded in the session log.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use plyfold_acp::{AcpClient, AgentMessage};
@@ -39,7 +39,11 @@ pub async fn check_profile(config: &Config, profile: &str, state_dir: &Path, sec
 async fn check_profile_with_timeout(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn SecretStore, timeout: Duration) -> CheckResult {
     let started = Instant::now();
     let mut out = CheckResult { at: now(), ..Default::default() };
-    let result = tokio::time::timeout(timeout, run(config, profile, state_dir, secrets, &mut out)).await;
+    let agent = OnceLock::new();
+    let result = tokio::time::timeout(timeout, run(config, profile, state_dir, secrets, &mut out, &agent)).await;
+    if result.is_err() {
+        stop(&agent).await;
+    }
     match result {
         Ok(Ok(())) => out.ok = true,
         Ok(Err(e)) => out.error = Some(e),
@@ -62,12 +66,27 @@ async fn check_profile_with_timeout(config: &Config, profile: &str, state_dir: &
     out
 }
 
-async fn run(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn SecretStore, out: &mut CheckResult) -> Result<(), String> {
+/// The agent of a check that ran out of time. Dropping it alone leaves what it started behind on Windows
+async fn stop(agent: &OnceLock<Arc<AcpClient>>) {
+    if let Some(client) = agent.get() {
+        client.shutdown().await;
+    }
+}
+
+/// `agent` gets the agent once it is connected, for a caller that stops waiting
+async fn run(
+    config: &Config,
+    profile: &str,
+    state_dir: &Path,
+    secrets: &dyn SecretStore,
+    out: &mut CheckResult,
+    agent: &OnceLock<Arc<AcpClient>>,
+) -> Result<(), String> {
     let cwd = state_dir.join("check");
     std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
     let resolved = config.resolve(profile, state_dir, &cwd, secrets).map_err(|e| e.to_string())?;
     let (client, mut rx) = AcpClient::connect(&resolved.spawn, None).await.map_err(|e| e.to_string())?;
-    let client = Arc::new(client);
+    let client = agent.get_or_init(|| Arc::new(client)).clone();
 
     let result = async {
         let (mcp, _) = plyfold_profile::prepare_mcp(&resolved.mcp, client.supports_mcp_http(), client.supports_mcp_sse());
@@ -146,7 +165,12 @@ async fn run(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn Sec
 /// closing it again without sending anything. The window keeps these per profile to show before a session starts;
 /// this refreshes them when the CLI or the provider has added a model since
 pub async fn profile_options(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn SecretStore) -> Result<SessionInfo, String> {
-    match tokio::time::timeout(TIMEOUT, read_options(config, profile, state_dir, secrets)).await {
+    let agent = OnceLock::new();
+    let read = tokio::time::timeout(TIMEOUT, read_options(config, profile, state_dir, secrets, &agent)).await;
+    if read.is_err() {
+        stop(&agent).await;
+    }
+    match read {
         Ok(result) => result,
         Err(_) => Err(plyfold_i18n::tr!(
             "{} 秒たってもエージェントが応答しません",
@@ -162,11 +186,18 @@ pub async fn profile_options(config: &Config, profile: &str, state_dir: &Path, s
     }
 }
 
-async fn read_options(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn SecretStore) -> Result<SessionInfo, String> {
+async fn read_options(
+    config: &Config,
+    profile: &str,
+    state_dir: &Path,
+    secrets: &dyn SecretStore,
+    agent: &OnceLock<Arc<AcpClient>>,
+) -> Result<SessionInfo, String> {
     let cwd = state_dir.join("check");
     std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
     let resolved = config.resolve(profile, state_dir, &cwd, secrets).map_err(|e| e.to_string())?;
     let (client, mut rx) = AcpClient::connect(&resolved.spawn, None).await.map_err(|e| e.to_string())?;
+    let client = agent.get_or_init(|| Arc::new(client));
     let result = async {
         let (mcp, _) = plyfold_profile::prepare_mcp(&resolved.mcp, client.supports_mcp_http(), client.supports_mcp_sse());
         let r = client.new_session(&cwd, mcp).await.map_err(|e| e.to_string())?;
@@ -267,9 +298,15 @@ agent = "mock"
         );
         let config = Config::from_toml(&toml).unwrap();
         let secrets = MemoryStore::default();
-        let result = check_profile_with_timeout(&config, "mock", state.path(), &secrets, Duration::from_secs(5)).await;
-        assert!(!result.ok, "the hung agent should not pass the check");
-        assert!(result.error.is_some(), "a timed-out check reports an error");
+        // On a busy computer the agent may not have started within the first time given
+        for seconds in [5, 15, 40] {
+            let result = check_profile_with_timeout(&config, "mock", state.path(), &secrets, Duration::from_secs(seconds)).await;
+            assert!(!result.ok, "the hung agent should not pass the check");
+            assert!(result.error.is_some(), "a timed-out check reports an error");
+            if pidfile.exists() {
+                break;
+            }
+        }
 
         let pid: u32 = std::fs::read_to_string(&pidfile).expect("the mock agent wrote its pid").trim().parse().unwrap();
         let mut gone = false;

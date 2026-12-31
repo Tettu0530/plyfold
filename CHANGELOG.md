@@ -34,6 +34,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - The button to the end of a conversation no longer stays, doing nothing, when the whole conversation fits.
 - An OpenCode profile with a custom provider is recognized as one.
 - A session started by an agent or a workflow no longer shows up in the sidebar for a moment, or stays there. It belongs to the session that asked for it from the start.
+- Merging a session while a merge or rebase is unfinished in the original repository is refused, and what you started there stays as it is. It could be discarded before.
+- A connection test that ran out of time no longer leaves its agent running.
 
 ## [0.34.0] - 2026-12-30
 
