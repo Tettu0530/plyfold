@@ -1,9 +1,13 @@
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import {
+  ArrowDown,
+  ArrowUp,
   Bot,
   Check,
   ChevronRight,
   CircleArrowUp,
+  Eye,
+  EyeOff,
   GitBranch,
   ListFilter,
   ListTodo,
@@ -17,7 +21,7 @@ import {
   Plus,
 } from "lucide-react";
 import { Spinner, profileOf } from "./icons";
-import { Fragment, memo, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { age, repoName } from "@/lib/format";
 import { useT } from "@/i18n";
@@ -44,14 +48,14 @@ import { SESSION_ROW, SessionLines } from "./SessionLines";
 import { RenameField } from "./RenameField";
 import { RowNameInput } from "./RowNameInput";
 import { UltraRow } from "./UltraRow";
-import { MENU_ITEM, pickByKey, SessionMenu } from "./SessionMenu";
+import { MENU_ITEM, pickByKey, SessionMenu, Shortcut } from "./SessionMenu";
 import { SessionGitIcon } from "./SessionGitIcon";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
 import { ultraPaneOf, ultraTargetOf } from "@/state/paneIds";
 import { standsForUltra, ultraRunsOf } from "@/state/store/ultraRuns";
-import { CHAT_GROUP, groupsOf, hiddenBySuspendFilter, pinnedOf, PINNED_ZONE, zoneOfGroup } from "@/state/sidebarOrder";
+import { CHAT_GROUP, groupNameOf, groupsOf, hiddenBySuspendFilter, pinnedOf, PINNED_ZONE, stepGroup, withoutHidden, zoneOfGroup } from "@/state/sidebarOrder";
 import { downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 
 export function Sidebar() {
@@ -67,7 +71,7 @@ export function Sidebar() {
   // Compact: one line per session; profile and age move to the row's tooltip
   const compact = useStore((s) => s.settings.sidebar_density === "compact");
   const sidebarWidth = useStore((s) => s.sidebarWidth);
-  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const [closed, setClosed] = useFolded();
   // Row being renamed
   const [renaming, setRenaming] = useState<string | null>(null);
   const repoNames = useStore((s) => s.repoNames);
@@ -95,38 +99,41 @@ export function Sidebar() {
   const viewTabs = useStore((s) => s.viewTabs);
   const open = useMemo(() => new Set(openTabs({ panes, paneTabs, layout })), [panes, paneTabs, layout]);
   // Sessions in a view put away count as open: their rows stay
-  const hidden = useMemo(() => {
-    if (!hideSuspended) return null;
+  const inSight = useMemo(() => {
     const busyUltra = listed.flatMap((r) => (ultraRunsOf(ultraRuns, r.id).some((u) => u.status === "running" || u.status === "pending") ? [r.id] : []));
-    return hiddenBySuspendFilter(
-      listed,
-      new Set([...[...open, ...viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : []))].map((id) => ultraTargetOf(id)?.sessionId ?? id), ...busyUltra]),
-    );
-  }, [hideSuspended, listed, ultraRuns, open, viewTabs]);
+    return new Set([...[...open, ...viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : []))].map((id) => ultraTargetOf(id)?.sessionId ?? id), ...busyUltra]);
+  }, [listed, ultraRuns, open, viewTabs]);
+  const hidden = useMemo(() => (hideSuspended ? hiddenBySuspendFilter(listed, inSight) : null), [hideSuspended, listed, inSight]);
+  const hiddenGroups = useStore((s) => s.settings.sidebar_hidden_groups) ?? NO_GROUPS;
   const hiddenKey = hidden ? [...hidden].join("\0") : "";
   const computers = useLinks((l) => l.computers);
   const { pinned, groups, linked } = useMemo(() => {
     const hiddenSet = hiddenKey ? new Set(hiddenKey.split("\0")) : null;
     const shown = hiddenSet ? listed.filter((r) => !hiddenSet.has(r.id)) : listed;
+    // A session of a hidden project comes into sight while it is open, runs, or has something to tell
+    const keep = new Set([...inSight, ...listed.filter((r) => isBusyStatus(r.status) || r.status === "stalled" || unread[r.id]).map((r) => r.id)]);
+    const groupsOn = (pc: string | null) =>
+      withoutHidden(
+        groupsOf(
+          shown.filter((r) => computerOf(r.id) === pc),
+          sidebarSort,
+          groupOrder,
+        ),
+        hiddenGroups,
+        keep,
+        pc ?? undefined,
+      );
     return {
       pinned: pinnedOf(shown),
-      groups: groupsOf(
-        shown.filter((r) => !computerOf(r.id)),
-        sidebarSort,
-        groupOrder,
-      ),
+      groups: groupsOn(null),
       linked: computers
         .filter((c) => !c.pending)
         .map((c) => ({
           computer: c,
-          groups: groupsOf(
-            shown.filter((r) => computerOf(r.id) === c.id),
-            sidebarSort,
-            groupOrder,
-          ),
+          groups: groupsOn(c.id),
         })),
     };
-  }, [listed, hiddenKey, sidebarSort, groupOrder, computers]);
+  }, [listed, hiddenKey, sidebarSort, groupOrder, computers, inSight, unread, hiddenGroups]);
 
   const repoLabelOf = (r: SessionRecord) => (r.chat ? undefined : repoNames[r.repo_path ?? ""] || repoName(r.repo_path || null));
   // An Ultra Workflow has a row of its own: in place of the session started for it, or below the one that asked for it
@@ -176,10 +183,14 @@ export function Sidebar() {
   );
   const rowsIn = (items: SessionRecord[]) => items.reduce((n, r) => n + ultraRunsOf(ultraRuns, r.id).length + (standsForUltra(ultraRuns, r.id) ? 0 : 1), 0);
   // A linked computer has conversations of its own
-  const renderGroup = ([repo, items]: [string, SessionRecord[]], pc?: string) => {
-    const key = pc && repo === CHAT_GROUP ? `${CHAT_GROUP}${pc}` : repo;
+  const groupLabel = (repo: string) => (repo.startsWith(CHAT_GROUP) ? chatGroupName || t("sidebar.conversations") : repoNames[repo] || repoName(repo || null));
+  const renderGroup = ([repo, items]: [string, SessionRecord[]], among: string[], pc?: string) => {
+    const key = groupNameOf(repo, pc);
     const isClosed = !!closed[key];
-    const label = repo === CHAT_GROUP ? chatGroupName || t("sidebar.conversations") : repoNames[repo] || repoName(repo || null);
+    const label = groupLabel(repo);
+    const at = among.indexOf(key);
+    const { saveSettings } = useStore.getState();
+    const move = (by: -1 | 1) => () => void saveSettings({ sidebar_group_order: stepGroup(among, key, by, groupOrder) });
     return (
       <div key={key} data-group-key={key} data-reorder-zone={zoneOfGroup(key)}>
         <GroupHeader
@@ -192,6 +203,14 @@ export function Sidebar() {
             repo === CHAT_GROUP ? useStore.getState().saveSettings({ chat_group_name: name.trim() }) : useStore.getState().renameRepoGroup(repo, name)
           }
           onPointerDown={(e) => startDrag(e, () => ({ kind: "group", key, title: label }))}
+          onNewSession={() => startIn(repo, pc)}
+          onUp={at > 0 ? move(-1) : undefined}
+          onDown={at < among.length - 1 ? move(1) : undefined}
+          hidden={hiddenGroups.includes(key)}
+          onHide={() =>
+            void saveSettings({ sidebar_hidden_groups: hiddenGroups.includes(key) ? hiddenGroups.filter((k) => k !== key) : [...hiddenGroups, key] })
+          }
+          onSettings={repo === CHAT_GROUP || !repo || pc ? undefined : () => useStore.getState().openRepos(repo)}
         />
         {!isClosed && items.map((r) => renderRow(r))}
       </div>
@@ -207,7 +226,11 @@ export function Sidebar() {
       <SidebarResizer />
       <div className="flex h-9 shrink-0 items-center gap-1 pr-2 pl-4 text-xs text-muted-foreground">
         <span className="min-w-0 grow truncate">{t("sidebar.label")}</span>
-        <ListOptions sort={sidebarSort} hideSuspended={hideSuspended} />
+        <ListOptions
+          sort={sidebarSort}
+          hideSuspended={hideSuspended}
+          hiddenGroups={hiddenGroups.map((key) => ({ key, label: groupLabel(key), pc: computers.find((c) => c.id === groupComputer(key))?.name }))}
+        />
       </div>
 
       <div data-sidebar-list className="flex min-h-0 grow flex-col overflow-y-auto px-2">
@@ -236,7 +259,7 @@ export function Sidebar() {
           <ComputerHeader label={t("sidebar.thisComputer")} closed={!!closed[HERE]} onToggle={() => setClosed((c) => ({ ...c, [HERE]: !c[HERE] }))} />
         )}
         {groups.length === 0 && pinned.length === 0 && linked.length === 0 && <p className="px-2 py-4 text-xs text-muted-foreground">{t("sidebar.empty")}</p>}
-        {!(linked.length > 0 && closed[HERE]) && groups.map((group) => renderGroup(group))}
+        {!(linked.length > 0 && closed[HERE]) && groups.map((group) => renderGroup(group, namesOf(groups)))}
         {linked.map(({ computer, groups: theirs }) => (
           <div key={computer.id}>
             <ComputerHeader
@@ -245,7 +268,7 @@ export function Sidebar() {
               closed={!!closed[computer.id]}
               onToggle={() => setClosed((c) => ({ ...c, [computer.id]: !c[computer.id] }))}
             />
-            {!closed[computer.id] && theirs.map((group) => renderGroup(group, computer.id))}
+            {!closed[computer.id] && theirs.map((group) => renderGroup(group, namesOf(theirs, computer.id), computer.id))}
           </div>
         ))}
         {hidden && hidden.size > 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{t("sidebar.suspendedHidden", { count: hidden.size })}</p>}
@@ -258,6 +281,40 @@ export function Sidebar() {
       </div>
     </nav>
   );
+}
+
+const NO_GROUPS: string[] = [];
+const namesOf = (groups: [string, SessionRecord[]][], pc?: string) => groups.map(([key]) => groupNameOf(key, pc));
+const groupComputer = (name: string) => (name.startsWith(CHAT_GROUP) ? name.slice(CHAT_GROUP.length) || null : computerOf(name));
+
+const FOLDED_KEY = "plyfold.sidebarFolded";
+/** The folded parts of the list, remembered across restarts */
+function useFolded() {
+  const [closed, setClosed] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? "[]");
+      return Array.isArray(saved) ? Object.fromEntries(saved.filter((k) => typeof k === "string").map((k) => [k, true])) : {};
+    } catch {
+      return {};
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(FOLDED_KEY, JSON.stringify(Object.keys(closed).filter((k) => closed[k])));
+    } catch {
+      // Folding still works, only not after a restart
+    }
+  }, [closed]);
+  return [closed, setClosed] as const;
+}
+
+/** A new session with the group's repository chosen (or as a conversation) */
+function startIn(repo: string, pc?: string) {
+  const store = useStore.getState();
+  store.newDraft(undefined, undefined, true, pc);
+  const { panes, focusedPane, drafts, updateDraft } = useStore.getState();
+  const id = panes[focusedPane];
+  if (id && drafts[id]) updateDraft(id, repo === CHAT_GROUP ? { chat: true } : repo ? { repo, base: null } : {});
 }
 
 /** Key of this computer's own part of the list, once others are linked */
@@ -329,7 +386,15 @@ function ComputerHeader({ label, pc, closed, onToggle }: { label: string; pc?: s
 const OPTION = cn(MENU_ITEM, "justify-between");
 
 /** How the list is ordered, and whether suspended sessions are in it */
-function ListOptions({ sort, hideSuspended }: { sort: "recent" | "manual"; hideSuspended: boolean }) {
+function ListOptions({
+  sort,
+  hideSuspended,
+  hiddenGroups,
+}: {
+  sort: "recent" | "manual";
+  hideSuspended: boolean;
+  hiddenGroups: { key: string; label: string; pc?: string }[];
+}) {
   const t = useT();
   const save = useStore.getState().saveSettings;
   const check = (
@@ -347,7 +412,7 @@ function ListOptions({ sort, hideSuspended }: { sort: "recent" | "manual"; hideS
           className={cn(
             "flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
             // Something is out of sight
-            hideSuspended && "bg-accent text-foreground",
+            (hideSuspended || hiddenGroups.length > 0) && "bg-accent text-foreground",
           )}
         >
           <ListFilter className="size-4" aria-hidden />
@@ -375,6 +440,29 @@ function ListOptions({ sort, hideSuspended }: { sort: "recent" | "manual"; hideS
             {t("sidebar.hideSuspended")}
             {check}
           </DropdownMenu.CheckboxItem>
+          {hiddenGroups.length > 0 && (
+            <>
+              <DropdownMenu.Separator className="my-0.5 h-px bg-border" />
+              <DropdownMenu.Label className="px-2 py-1 text-xs text-muted-foreground">{t("sidebar.hiddenProjects")}</DropdownMenu.Label>
+              <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
+                {hiddenGroups.map(({ key, label, pc }) => (
+                  <DropdownMenu.Item
+                    key={key}
+                    title={key.startsWith(CHAT_GROUP) ? undefined : plainOf(key)}
+                    onSelect={() => void save({ sidebar_hidden_groups: hiddenGroups.filter((g) => g.key !== key).map((g) => g.key) })}
+                    className={cn(MENU_ITEM, "max-w-72 shrink-0")}
+                  >
+                    <span className="min-w-0 truncate">{label}</span>
+                    {pc && <span className="min-w-0 truncate text-xs text-muted-foreground">{pc}</span>}
+                    <span className="ml-auto flex shrink-0 items-center gap-1 pl-4 text-xs text-muted-foreground">
+                      <Eye className="size-3.5" aria-hidden />
+                      {t("sidebar.showProject")}
+                    </span>
+                  </DropdownMenu.Item>
+                ))}
+              </div>
+            </>
+          )}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
@@ -487,30 +575,26 @@ const SessionRow = memo(function SessionRow({
   );
 });
 
-const EMPTY_SUBAGENT_SUMMARY = { count: 0, active: 0, needsApproval: false };
+const EMPTY_SUBAGENT_SUMMARY = { active: false, needsApproval: false };
 
-/**
- * A subagent count on the parent's row: the number still working (or waiting for an answer), or all of them once they
- * have finished. The list itself is in the pane's subagent button and in the side panel, so many subagents never grow
- * the sidebar
- */
+/** On the parent's row while subagents work or wait for an answer. The list of them is in the side panel */
 function SubagentBadge({ parentId }: { parentId: string }) {
   const t = useT();
   const delegated = useStore((s) => delegatedChildren(s.records, parentId));
   const children = useMemo(() => {
-    let active = 0;
+    let active = false;
     let needsApproval = false;
     for (const child of delegated) {
       if (child.status === "awaiting_permission") needsApproval = true;
-      if (isBusyStatus(child.status)) active++;
+      if (isBusyStatus(child.status)) active = true;
     }
-    return { count: delegated.length, active, needsApproval };
+    return { active, needsApproval };
   }, [delegated]);
   const selectSubagents = useMemo(() => {
     type Store = ReturnType<typeof useStore.getState>;
     let previousIds: string[] | undefined;
     let previousSubagents: Store["subagents"] | undefined;
-    let summary = { count: 0, active: 0, needsApproval: false };
+    let summary = EMPTY_SUBAGENT_SUMMARY;
     return (s: Store) => {
       const ids = s.subagentsByParent[parentId];
       if (!ids?.length) {
@@ -519,45 +603,28 @@ function SubagentBadge({ parentId }: { parentId: string }) {
         return EMPTY_SUBAGENT_SUMMARY;
       }
       if (ids === previousIds && s.subagents === previousSubagents) return summary;
-      let count = 0;
-      let active = 0;
+      let active = false;
       let needsApproval = false;
       for (const paneId of ids) {
         const sub = s.subagents[paneId];
         if (!sub) continue;
-        count++;
         const approval = sub.permissions.length > 0 || sub.info.state === "requires_action";
         if (approval) needsApproval = true;
-        if (approval || sub.info.state === "running" || sub.info.state === "waiting") active++;
+        if (approval || sub.info.state === "running" || sub.info.state === "waiting") active = true;
       }
       previousIds = ids;
       previousSubagents = s.subagents;
-      if (count !== summary.count || active !== summary.active || needsApproval !== summary.needsApproval) {
-        summary = { count, active, needsApproval };
-      }
+      if (active !== summary.active || needsApproval !== summary.needsApproval) summary = { active, needsApproval };
       return summary;
     };
   }, [parentId]);
   const subagents = useStore(selectSubagents);
-  const summary = {
-    count: children.count + subagents.count,
-    active: children.active + subagents.active,
-    needsApproval: children.needsApproval || subagents.needsApproval,
-  };
-  if (summary.count === 0) return null;
-  const label = t("subagent.count", { count: summary.count });
+  const needsApproval = children.needsApproval || subagents.needsApproval;
+  if (!needsApproval && !children.active && !subagents.active) return null;
+  const label = t(needsApproval ? "subagent.anyWaiting" : "subagent.anyRunning");
   return (
-    <span
-      role="img"
-      aria-label={label}
-      title={label}
-      className={cn(
-        "flex shrink-0 items-center gap-0.5 font-mono text-xs tabular",
-        summary.needsApproval ? "text-permission" : summary.active > 0 ? "text-working" : "text-muted-foreground",
-      )}
-    >
+    <span role="img" aria-label={label} title={label} className={cn("flex shrink-0 items-center", needsApproval ? "text-permission" : "text-working")}>
       <Bot className="size-3" aria-hidden />
-      {summary.active > 0 ? summary.active : summary.count}
     </span>
   );
 }
@@ -713,6 +780,12 @@ function GroupHeader({
   onToggle,
   onRename,
   onPointerDown,
+  onNewSession,
+  onUp,
+  onDown,
+  hidden,
+  onHide,
+  onSettings,
 }: {
   label: string;
   count: number;
@@ -723,6 +796,14 @@ function GroupHeader({
   onRename: (name: string) => Promise<void>;
   /** Press on the header: the sidebar starts dragging the group from here */
   onPointerDown?: (e: React.PointerEvent) => void;
+  onNewSession: () => void;
+  /** Absent at that end of the list */
+  onUp?: () => void;
+  onDown?: () => void;
+  /** Whether the project is hidden, and only its sessions that need a look are here */
+  hidden: boolean;
+  onHide: () => void;
+  onSettings?: () => void;
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
@@ -753,51 +834,82 @@ function GroupHeader({
       </div>
     );
   }
+  const item = (key: string, icon: React.ReactNode, text: string, act: (() => void) | undefined) => (
+    <ContextMenu.Item data-key={key} className={cn(MENU_ITEM, "[&>svg]:size-3.5 [&>svg]:text-muted-foreground")} disabled={!act} onSelect={act}>
+      {icon}
+      {text}
+      <Shortcut k={key} />
+    </ContextMenu.Item>
+  );
+  const separator = <ContextMenu.Separator className="my-0.5 h-px bg-border" />;
   return (
-    <>
-      <div
-        data-reorder-head
-        onPointerDown={onPointerDown}
-        className="group/head mt-1 flex h-7 items-center rounded-md text-xs text-muted-foreground hover:text-foreground"
-      >
-        <button
-          type="button"
-          data-drag-ok
-          aria-expanded={!closed}
-          title={path ?? undefined}
-          onClick={onToggle}
-          onDoubleClick={() => setEditing(true)}
-          className="flex h-7 min-w-0 grow items-center gap-1 rounded-md pl-1"
+    <ContextMenu.Root>
+      <ContextMenu.Portal>
+        <ContextMenu.Content
+          onKeyDown={pickByKey}
+          className="z-[80] flex min-w-52 flex-col gap-0.5 nested-surface-1 border bg-popover text-popover-foreground shadow-md"
+          // The name field takes the focus, not the header it replaces
+          onCloseAutoFocus={(e) => e.preventDefault()}
         >
-          <span style={{ rotate: `${closed ? 0 : 90}deg` }} className="flex shrink-0">
-            <ChevronRight className="size-3.5" aria-hidden />
-          </span>
-          <span className="min-w-0 grow truncate text-left">{label}</span>
-        </button>
-        <button
-          type="button"
-          aria-label={t("sidebar.renameGroup", { name: label })}
-          title={t("sidebar.renameGroup", { name: label })}
-          onClick={() => setEditing(true)}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover/head:opacity-100 hover:bg-accent focus-visible:opacity-100"
+          {item("n", <Plus aria-hidden />, t("sidebar.newSessionHere"), onNewSession)}
+          {separator}
+          {item("r", <Pencil aria-hidden />, t("sessionMenu.rename"), () => setEditing(true))}
+          {item("u", <ArrowUp aria-hidden />, t("sidebar.moveUp"), onUp)}
+          {item("d", <ArrowDown aria-hidden />, t("sidebar.moveDown"), onDown)}
+          {item("h", hidden ? <Eye aria-hidden /> : <EyeOff aria-hidden />, t(hidden ? "sidebar.showProject" : "sidebar.hideProject"), onHide)}
+          {onSettings && (
+            <>
+              {separator}
+              {item("s", <Settings2 aria-hidden />, t("sidebar.repoSettings"), onSettings)}
+            </>
+          )}
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+      <ContextMenu.Trigger asChild>
+        <div
+          data-reorder-head
+          onPointerDown={onPointerDown}
+          className="group/head mt-1 flex h-7 items-center rounded-md text-xs text-muted-foreground hover:text-foreground"
         >
-          <Pencil className="size-3" aria-hidden />
-        </button>
-        {path && (
           <button
             type="button"
-            aria-label={t("sidebar.groupSettings", { name: label })}
-            title={t("sidebar.groupSettings", { name: label })}
-            onClick={() => useStore.getState().openRepos(path)}
+            data-drag-ok
+            aria-expanded={!closed}
+            title={path ?? undefined}
+            onClick={onToggle}
+            onDoubleClick={() => setEditing(true)}
+            className="flex h-7 min-w-0 grow items-center gap-1 rounded-md pl-1"
+          >
+            <span style={{ rotate: `${closed ? 0 : 90}deg` }} className="flex shrink-0">
+              <ChevronRight className="size-3.5" aria-hidden />
+            </span>
+            <span className="min-w-0 grow truncate text-left">{label}</span>
+          </button>
+          <button
+            type="button"
+            aria-label={t("sidebar.renameGroup", { name: label })}
+            title={t("sidebar.renameGroup", { name: label })}
+            onClick={() => setEditing(true)}
             className="flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover/head:opacity-100 hover:bg-accent focus-visible:opacity-100"
           >
-            <Settings2 className="size-3" aria-hidden />
+            <Pencil className="size-3" aria-hidden />
           </button>
-        )}
-        <span className="shrink-0 pr-2 pl-1 font-mono tabular">{count}</span>
-      </div>
+          {path && (
+            <button
+              type="button"
+              aria-label={t("sidebar.groupSettings", { name: label })}
+              title={t("sidebar.groupSettings", { name: label })}
+              onClick={() => useStore.getState().openRepos(path)}
+              className="flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover/head:opacity-100 hover:bg-accent focus-visible:opacity-100"
+            >
+              <Settings2 className="size-3" aria-hidden />
+            </button>
+          )}
+          <span className="shrink-0 pr-2 pl-1 font-mono tabular">{count}</span>
+        </div>
+      </ContextMenu.Trigger>
       {error && <p className="px-2 text-xs text-error">{error}</p>}
-    </>
+    </ContextMenu.Root>
   );
 }
 

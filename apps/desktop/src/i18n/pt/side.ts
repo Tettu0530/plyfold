@@ -30,4 +30,5 @@ export const side: Record<keyof typeof source, string> = {
   closePanel: "Fechar painel lateral",
   backToList: "Voltar para a lista",
   selectReviewer: "Escolher um revisor",
+  openAsPane: "Abrir em um painel",
 };

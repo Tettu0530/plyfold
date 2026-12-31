@@ -3,7 +3,7 @@
 // section, or `group:<key>`) with [data-reorder-head] and [data-reorder-row] (a session id) inside, and
 // [data-group-key] around each repository group.
 import { useStore } from "@/state/store";
-import { groupKeyOf, PINNED_ZONE, placeGroup, placeIn, zoneOfGroup } from "@/state/sidebarOrder";
+import { groupKeyOf, keepingRest, PINNED_ZONE, placeGroup, placeIn, zoneOfGroup } from "@/state/sidebarOrder";
 import type { DragItem } from "./pane/dnd";
 
 export interface ReorderTarget {
@@ -79,10 +79,13 @@ function groupTarget(_x: number, y: number, key: string): ReorderTarget | null {
     rect: line(container, lineY),
     apply: () =>
       void state.saveSettings({
-        sidebar_group_order: placeGroup(
-          all.map((el) => el.dataset.groupKey ?? ""),
-          key,
-          at,
+        sidebar_group_order: keepingRest(
+          placeGroup(
+            all.map((el) => el.dataset.groupKey ?? ""),
+            key,
+            at,
+          ),
+          state.settings.sidebar_group_order,
         ),
       }),
   };

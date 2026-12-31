@@ -1,7 +1,7 @@
 // @-mentions in the composer search the workspace or resolve a path directly. Picking a result
 // inserts the mention and attaches the file as an ACP resource_link.
 //   ↑↓ to choose, ⏎ or ⇥ to pick, esc to close.
-import { FileText, Folder, Monitor } from "lucide-react";
+import { BookOpen, FileText, Folder, Monitor } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -9,12 +9,12 @@ import { useT } from "@/i18n";
 import { api, inTauri } from "@/lib/api";
 import { computerOf, plainOf } from "@/lib/computerMark";
 import { isImeKey } from "@/lib/keys";
-import type { FileHit, ProfileSummary, SessionRecord } from "@/lib/types";
+import type { FileHit, ProfileSummary, SessionRecord, Skill } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useLinks } from "@/state/store/links";
 import { computerAddress, profileAddresses, profileRecipientId, profileThere, sessionAddress, type SessionRecipient } from "@/lib/sessionAddress";
 import { agentName, ProviderLogo, profileTitle } from "../icons";
-import { activeMention, explicitPath, insertMention, mentionToken, placeRecipient, queryPath } from "@/lib/mention";
+import { activeMention, explicitPath, insertMention, matchSkills, mentionToken, placeRecipient, queryPath } from "@/lib/mention";
 
 interface Options {
   /** Directory to search (the session's worktree, or the repository for a new session) */
@@ -22,7 +22,9 @@ interface Options {
   text: string;
   setText: (t: string) => void;
   textRef: React.RefObject<HTMLTextAreaElement | null>;
-  /** Element the list rises from (the composer box) */
+  /** The agent the message is for: its own skills come first */
+  agent?: string;
+  /** A file, or a skill's SKILL.md with the skill's name as its path */
   onPick: (hit: FileHit, leading: boolean) => void;
   sessions?: readonly SessionRecord[];
   /** Profiles that can be given work, each in a session of its own */
@@ -41,6 +43,7 @@ type MentionHit =
   /** A computer, and the profile there that does the work */
   | { kind: "computer"; computer: string; profile: ProfileSummary; address: string }
   | { kind: "session"; session: SessionRecord; address: string }
+  | { kind: "skill"; skill: Skill }
   | { kind: "file"; file: FileHit };
 
 const MENTION_DEBOUNCE_MS = 150;
@@ -71,7 +74,7 @@ export function resolveFileHits(result: FileSearchResult | null, root: string | 
   return { hits: [], fresh: false };
 }
 
-export function useMention({ root, text, setText, textRef, onPick, sessions, profiles, own, recipients, onPickRecipient, picked }: Options) {
+export function useMention({ root, agent, text, setText, textRef, onPick, sessions, profiles, own, recipients, onPickRecipient, picked }: Options) {
   const computers = useLinks((l) => l.computers);
   const [caret, setCaret] = useState(0);
   const [result, setResult] = useState<FileSearchResult | null>(null);
@@ -99,6 +102,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
   const searchFiles = !!root || explicitPath(query);
   const enabled = !!token && (searchFiles || searchSessions) && token.start !== dismissed && !hidden;
   const fileHits = searchFiles && token ? resolveFileHits(result, root, tokenStart, query) : { hits: [], fresh: true };
+  const skills = useSkills(root, agent, enabled ? tokenStart : null);
   const hits: MentionHit[] = [];
   if (searchSessions) {
     const needle = query.toLowerCase();
@@ -134,7 +138,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
       const profile = profileThere(there, mine);
       const address = computerAddress(name);
       const taken = recipients?.some((r) => r.id === profileRecipientId(profile.name) || r.address === address);
-      if (!taken && !hits.some((h) => h.kind !== "file" && h.address === address)) hits.push({ kind: "computer", computer: name, profile, address });
+      if (!taken && !hits.some((h) => "address" in h && h.address === address)) hits.push({ kind: "computer", computer: name, profile, address });
     }
     // One of their profiles once the computer is written out: "@mac-studio-"
     for (const { id, name } of computers) if (id !== here && needle.startsWith(`${computerAddress(name).toLowerCase()}-`)) add(name);
@@ -147,6 +151,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
       }
     }
   }
+  if (!explicitPath(query)) for (const skill of matchSkills(skills, query)) if (!picked?.includes(skill.name)) hits.push({ kind: "skill", skill });
   if (searchFiles) hits.push(...fileHits.hits.map((file): MentionHit => ({ kind: "file", file })));
   const loaded = !searchFiles || !inTauri || fileHits.fresh;
   const stale = searchFiles && inTauri && !fileHits.fresh && fileHits.hits.length > 0;
@@ -184,11 +189,11 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
   const pick = (hit: MentionHit) => {
     if (!token) return;
     const directory = hit.kind === "file" && hit.file.directory;
-    const address = hit.kind === "file" ? hit.file.path : hit.address;
+    const address = hit.kind === "file" ? hit.file.path : hit.kind === "skill" ? hit.skill.name : hit.address;
     const path = directory ? `${address}/` : address;
     const prefix = mentionToken(path);
     const next =
-      hit.kind !== "file"
+      "address" in hit
         ? placeRecipient(text, token, caret, address)
         : directory
           ? { text: text.slice(0, token.start) + prefix + text.slice(caret), caret: token.start + prefix.length - (prefix.startsWith('@"') ? 1 : 0) }
@@ -196,7 +201,7 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
     setText(next.text);
     if (hit.kind === "session") onPickRecipient?.({ id: hit.session.id, address: hit.address });
     else if (hit.kind === "profile" || hit.kind === "computer") onPickRecipient?.({ id: profileRecipientId(hit.profile.name), address: hit.address });
-    else if (!directory) onPick(hit.file, !text.slice(0, token.start).trim());
+    else if (!directory) onPick(hit.kind === "skill" ? { path: hit.skill.name, abs: hit.skill.path } : hit.file, !text.slice(0, token.start).trim());
     // Put the caret after the inserted path once React has applied the new text
     requestAnimationFrame(() => {
       const el = textRef.current;
@@ -264,6 +269,25 @@ export function useMention({ root, text, setText, textRef, onPick, sessions, pro
   };
 }
 
+const NO_SKILLS: Skill[] = [];
+
+/** The skills that can be named in `root`, read again for each `@` (`token`; null while none is being typed) */
+function useSkills(root: string | null, agent: string | undefined, token: number | null): Skill[] {
+  const [found, setFound] = useState<{ root: string; agent?: string; skills: Skill[] } | null>(null);
+  useEffect(() => {
+    if (!root || token === null || !inTauri) return;
+    let alive = true;
+    api.listSkills(root, agent ?? null).then(
+      (skills) => alive && setFound({ root, agent, skills }),
+      () => alive && setFound(null),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [root, agent, token]);
+  return found && found.root === root && found.agent === agent ? found.skills : NO_SKILLS;
+}
+
 type MentionState = ReturnType<typeof useMention>;
 
 const separatorAt = (p: string) => Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
@@ -274,8 +298,18 @@ const HEADINGS = {
   profile: "composer.mentionProfiles",
   computer: "composer.mentionComputers",
   session: "composer.mentionSessions",
+  skill: "composer.mentionSkills",
   file: "composer.mentionLabel",
 } as const;
+
+const keyOfHit = (h: MentionHit) =>
+  h.kind === "file"
+    ? `file:${h.file.path}`
+    : h.kind === "skill"
+      ? `skill:${h.skill.path}`
+      : h.kind === "session"
+        ? `session:${h.session.id}`
+        : `${h.kind}:${h.profile.name}`;
 
 /** The list itself. Rendered next to the composer; anchored to the composer box */
 export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefObject<HTMLElement | null> }) {
@@ -305,10 +339,7 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
             const computer = h.kind === "profile" ? h.computer : undefined;
             const heading = before?.kind !== h.kind || (before.kind === "profile" && before.computer !== computer);
             return (
-              <div
-                key={h.kind === "file" ? `file:${h.file.path}` : h.kind === "session" ? `session:${h.session.id}` : `${h.kind}:${h.profile.name}`}
-                role="presentation"
-              >
+              <div key={keyOfHit(h)} role="presentation">
                 {heading && (
                   <div aria-hidden className="px-1.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">
                     {computer ? t("composer.mentionProfilesOn", { computer }) : t(HEADINGS[h.kind])}
@@ -324,7 +355,9 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
                         ? t("composer.mentionProfile", { name: [computer, profileTitle(h.profile)].filter(Boolean).join(" ") })
                         : h.kind === "computer"
                           ? t("composer.mentionComputer", { name: h.computer })
-                          : undefined
+                          : h.kind === "skill"
+                            ? t("composer.mentionSkill", { name: h.skill.name })
+                            : undefined
                   }
                   aria-selected={i === m.active}
                   data-row={i}
@@ -356,6 +389,12 @@ export function MentionMenu({ m, boxRef }: { m: MentionState; boxRef: React.RefO
                       {plainOf(h.profile.name) !== h.profile.agent && (
                         <span className="shrink-0 truncate text-xs text-muted-foreground">{agentName(h.profile.agent)}</span>
                       )}
+                    </>
+                  ) : h.kind === "skill" ? (
+                    <>
+                      <BookOpen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="max-w-[60%] shrink-0 truncate text-xs font-medium">{h.skill.name}</span>
+                      <span className="min-w-0 truncate text-xs text-muted-foreground">{h.skill.description}</span>
                     </>
                   ) : (
                     <>

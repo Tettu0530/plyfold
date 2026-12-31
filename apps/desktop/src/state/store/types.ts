@@ -182,6 +182,8 @@ export interface Queued {
 }
 
 export type SessionSidePanel =
+  | { tab: "diff" }
+  | { tab: "git" }
   | { tab: "subagent"; subagentId: string | null }
   | { tab: "files" }
   | { tab: "plan" }
@@ -329,8 +331,8 @@ export interface State extends PaneTabs {
   /** Start the draft's session without a prompt and ask it for an Ultra Workflow, whose tab takes the draft's place */
   startUltraDraft: (id: string, request: UltraRequest, form: UltraForm, attachments?: Attached[]) => Promise<void>;
   closePane: (pane: number) => void;
-  /** Diff screen. With `file`, that file's diff is shown in it */
-  openDiff: (id: string, scope?: "working" | "session" | "git", file?: string) => void;
+  /** The changes or Git of a session: in its side panel where it is on screen, else (or `asPane`) in a pane. With `file`, that file's diff is shown */
+  openDiff: (id: string, scope?: "working" | "session" | "git", file?: string, asPane?: boolean) => void;
   /** The file a diff pane was asked to show (by openDiff), until it has shown it */
   diffFile: { pane: string; path: string; seq: number } | null;
   /** Branches kept when their worktree was deleted, because they hold unmerged commits (shown until dismissed) */

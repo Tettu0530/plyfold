@@ -11,7 +11,7 @@ use serde::de::{DeserializeOwned, Deserializer, Error as _, Visitor};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::commands::{comparisons, git, github, local_files, plugins, profiles, repos, sessions, settings, workflows};
+use crate::commands::{comparisons, git, github, local_files, plugins, profiles, repos, sessions, settings, skills, workflows};
 use crate::{Host, link, remote, shell, terminal};
 
 /// What a command answers with, or sends while it runs
@@ -339,6 +339,7 @@ commands! {
     async local_files::read_file_bytes(path, max);
     async local_files::search_contents(id, root, query, regex, case_sensitive);
     async local_files::search_files(root, query, exact);
+    async skills::list_skills(root, agent);
     async local_files::list_dir(root, rel);
     async local_files::file_states(root);
     async local_files::file_patch(root, rel);

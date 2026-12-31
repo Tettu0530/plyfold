@@ -152,6 +152,7 @@ const ALLOWED: &[&str] = &[
     "file_states",
     "list_dir",
     "list_repos",
+    "list_skills",
     "list_tasks",
     "read_file_bytes",
     "read_image",

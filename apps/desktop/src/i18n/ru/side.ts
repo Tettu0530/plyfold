@@ -31,4 +31,5 @@ export const side: Record<keyof typeof source, string> = {
   closePanel: "Закрыть боковую панель",
   backToList: "Назад к списку",
   selectReviewer: "Выбрать ревьюера",
+  openAsPane: "Открыть в панели",
 };

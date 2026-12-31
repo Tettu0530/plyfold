@@ -30,4 +30,5 @@ export const side: Record<keyof typeof source, string> = {
   closePanel: "서브패널 닫기",
   backToList: "목록으로 돌아가기",
   selectReviewer: "리뷰어 선택",
+  openAsPane: "패널에서 열기",
 };

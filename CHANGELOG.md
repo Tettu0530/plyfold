@@ -4,8 +4,17 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Arrange the projects in the sidebar: right-click one to start a session in it, rename it, move it up or down, or hide it. A hidden project still shows its sessions that are open, at work or unread, and comes back from the list options. Which projects are folded is remembered.
+- `@` also names a skill, from the repository, your home folder or a Claude Code plugin. Its `SKILL.md` goes with the message, so it works with every agent.
+
 ### Changed
 
+- The changes and Git of a session are tabs of its side panel, next to its subagents and files. The ⋯ menu and the buttons for changes and subagents are gone from the session's header; one button opens the panel. A button in the panel opens either tab in a pane.
+- The sidebar marks a session only while its subagents work or wait for permission, without a number.
+- In a session's right-click menu, what acts on its agent (stop, suspend, restart, run again) is a group of its own.
+- A delegated or workflow session without full access can run commands that only read, such as `git log`, `grep` and `cat`, inside its folder. Anything else is still declined.
 - The built-in Open Artifact is updated from 0.20.0 to 0.23.0, where it was renamed Open Artifacts. Artifacts made before stay where they are, and links to them in older conversations still open.
 - Open Artifacts 0.23 can upload an artifact to a share service on the web. In Plyfold that is off.
 

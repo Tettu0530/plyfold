@@ -65,7 +65,8 @@ export function observePr(id: string, pr: PullRequest, now = Date.now()) {
   const s = storeApi.getState();
   const record = s.records[id];
   if (!record) return;
-  const watching = visibleSessions(s).includes(gitPaneOf(id)) && document.hasFocus();
+  const onScreen = visibleSessions(s);
+  const watching = (onScreen.includes(gitPaneOf(id)) || (onScreen.includes(id) && s.sidePanels[id]?.tab === "git")) && document.hasFocus();
   for (const item of news) {
     if (!watching) s.notePr({ sessionId: id, number: pr.number, title: pr.title, news: item, at: now });
     // Only what went well and asks for nothing comes without a sound

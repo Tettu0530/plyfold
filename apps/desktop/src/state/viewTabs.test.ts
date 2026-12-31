@@ -57,7 +57,7 @@ describe("view tabs", () => {
 
   it("opens a session in a view of its own only when asked, and goes back to it", async () => {
     await store().switchToSession("b");
-    store().openDiff("b", "git");
+    store().openDiff("b", "git", undefined, true);
     await store().openInNewView("b");
     expect(tabsOf()).toEqual([["a"], ["b", "git:b"]]);
     await store().openInNewView("c");
@@ -73,7 +73,7 @@ describe("view tabs", () => {
 
   it("fills an empty pane that was split off, also from another view or with a new session", async () => {
     await store().openInNewView("b");
-    store().openDiff("b", "git");
+    store().openDiff("b", "git", undefined, true);
     store().showView("v1");
     store().splitFocused("right");
     await store().switchToSession("b");
@@ -226,5 +226,20 @@ describe("view tabs", () => {
     expect(back.tabs[0]).toEqual({ id: "v1", view: null, name: "Work" });
     expect(shownTabs(back.tabs[1].view!)).toEqual(["b"]);
     expect(parseViews({ version: 1, tabs: [] })).toBeNull();
+  });
+
+  it("shows a session's changes and Git in its side panel, and in a pane when asked", async () => {
+    await store().switchToSession("b");
+    const before = tabsOf();
+    store().openDiff("b");
+    expect(store().sidePanels.b).toEqual({ tab: "diff" });
+    store().openDiff("b", "git");
+    expect(store().sidePanels.b).toEqual({ tab: "git" });
+    expect(tabsOf()).toEqual(before);
+    // What a candidate changed since it started is read beside the others
+    store().openDiff("b", "session");
+    expect(openTabs(store())).toContain("diff:session:b");
+    store().openDiff("b", "git", undefined, true);
+    expect(openTabs(store())).toContain("git:b");
   });
 });

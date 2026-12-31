@@ -630,6 +630,8 @@ export interface AppSettings {
   sidebar_hide_suspended?: boolean;
   /** Sidebar groups in the order the user placed them (repository paths) */
   sidebar_group_order?: string[];
+  /** Sidebar groups put out of sight (the same names as in the order) */
+  sidebar_hidden_groups?: string[];
   quota_summary_window?: "five_hour" | "week" | "lower" | "both";
   /** Add messages to a running turn when the agent supports it */
   steer_while_working?: boolean;
@@ -1279,6 +1281,14 @@ export interface FileHit {
   /** Relative to the session's working directory */
   path: string;
   abs: string;
+}
+
+/** A skill (a folder with a SKILL.md) that a message can name with @ */
+export interface Skill {
+  name: string;
+  description: string;
+  /** Its SKILL.md */
+  path: string;
 }
 
 export interface DirCandidate {

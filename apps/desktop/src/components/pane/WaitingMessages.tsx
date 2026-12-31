@@ -21,6 +21,7 @@ import { CommandLayer } from "./CommandLayer";
 /** What @ offers while a queued message is edited */
 interface MentionSources {
   root: string | null;
+  agent?: string;
   sessions?: readonly SessionRecord[];
   profiles?: readonly ProfileSummary[];
   ownProfile?: string;
@@ -256,6 +257,7 @@ function MailRow({ scope, mail, busy }: { scope: string; mail: PendingMail; busy
 function QueueEdit({
   item,
   root,
+  agent,
   sessions,
   profiles,
   ownProfile,
@@ -281,6 +283,7 @@ function QueueEdit({
   const attachments = attached.filter((a) => !a.mention || hasMention(text, a.mention));
   const mention = useMention({
     root,
+    agent,
     text,
     setText,
     textRef: ref,

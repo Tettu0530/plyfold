@@ -54,4 +54,11 @@ export const sidebar = {
   gitAhead: "push していないコミットが {count} 件あります",
   thisComputer: "このパソコン",
   newSessionOn: "{name} で新しいセッション",
+  hiddenProjects: "隠したプロジェクト",
+  showProject: "表示",
+  hideProject: "隠す",
+  newSessionHere: "ここで新しいセッション",
+  moveUp: "上へ移動",
+  moveDown: "下へ移動",
+  repoSettings: "リポジトリの設定",
 } satisfies Record<string, string>;

@@ -52,11 +52,12 @@ export function searchDiff(files: FileRow[], query: string): { matches: Match[];
   return { matches, files: hit };
 }
 
-export function DiffPane({ index, id }: { index: number; id: string }) {
-  return <DiffPaneContent key={id} index={index} id={id} />;
+/** `embedded`: in a session's side panel, whose own header stands in for the pane's */
+export function DiffPane({ index, id, embedded = false }: { index: number; id: string; embedded?: boolean }) {
+  return <DiffPaneContent key={id} index={index} id={id} embedded={embedded} />;
 }
 
-function DiffPaneContent({ index, id }: { index: number; id: string }) {
+function DiffPaneContent({ index, id, embedded }: { index: number; id: string; embedded: boolean }) {
   const t = useT();
   const sessionDiff = isSessionDiff(id);
   // One turn's changes: fixed trees, so read once and never polled
@@ -261,12 +262,14 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
   // was checked (an older layout saved with one, say) says so rather than reading a folder that is not a repository
   if (!record || !canRead) {
     return (
-      <section ref={pane} className="flex min-w-0 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+      <section ref={pane} className={cn("flex min-w-0 flex-col items-center justify-center gap-2 text-xs text-muted-foreground", embedded && "min-h-0 grow")}>
         <p>{record ? (isGit ? t("diff.noRepository") : t("diff.notGit")) : t("diff.sessionGone")}</p>
         {record?.repo_path && !isGit && !record.chat && !record.side_of && <InitGitButton path={record.repo_path} />}
-        <button type="button" onClick={() => closeTab(index, id)} className="rounded-md px-2 py-1 hover:bg-accent hover:text-foreground">
-          {t("pane.closePane")}
-        </button>
+        {!embedded && (
+          <button type="button" onClick={() => closeTab(index, id)} className="rounded-md px-2 py-1 hover:bg-accent hover:text-foreground">
+            {t("pane.closePane")}
+          </button>
+        )}
       </section>
     );
   }
@@ -424,15 +427,17 @@ function DiffPaneContent({ index, id }: { index: number; id: string }) {
           step(e.key === "n" ? 1 : -1);
         }
       }}
-      className={cn("@container flex min-w-0 flex-col", focused && "bg-foreground/[0.01]")}
+      className={cn("@container flex min-w-0 flex-col", embedded ? "min-h-0 grow" : focused && "bg-foreground/[0.01]")}
     >
-      <PaneActions slot={index} id={id}>
-        {data && total.add + total.del > 0 && (
-          <span className="shrink-0 px-1 font-mono text-xs tabular">
-            <span className="text-working">+{total.add}</span> <span className="text-error">−{total.del}</span>
-          </span>
-        )}
-      </PaneActions>
+      {!embedded && (
+        <PaneActions slot={index} id={id}>
+          {data && total.add + total.del > 0 && (
+            <span className="shrink-0 px-1 font-mono text-xs tabular">
+              <span className="text-working">+{total.add}</span> <span className="text-error">−{total.del}</span>
+            </span>
+          )}
+        </PaneActions>
+      )}
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5">
         {sessionDiff || turn ? (

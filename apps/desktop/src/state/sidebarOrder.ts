@@ -106,3 +106,32 @@ export function placeGroup(keys: string[], key: string, index: number): string[]
 export function hiddenBySuspendFilter(records: readonly SessionRecord[], open: ReadonlySet<string>): Set<string> {
   return new Set(records.filter((r) => r.status === "suspended" && r.pinned_at == null && !open.has(r.id)).map((r) => r.id));
 }
+
+/** The name of a group in the order and the hidden list. A linked computer's conversations are a group of their own */
+export const groupNameOf = (key: string, pc?: string) => (pc && key === CHAT_GROUP ? `${CHAT_GROUP}${pc}` : key);
+
+/**
+ * The groups without the hidden ones. Like the filter for suspended sessions, hiding never takes away what is on
+ * screen or needs a look: a hidden group still shows the sessions in `keep`, and only those
+ */
+export function withoutHidden<R extends { id: string }>(
+  groups: [string, R[]][],
+  hidden: readonly string[],
+  keep: ReadonlySet<string>,
+  pc?: string,
+): [string, R[]][] {
+  if (hidden.length === 0) return groups;
+  return groups.flatMap(([key, rows]): [string, R[]][] => {
+    if (!hidden.includes(groupNameOf(key, pc))) return [[key, rows]];
+    const kept = rows.filter((r) => keep.has(r.id));
+    return kept.length ? [[key, kept]] : [];
+  });
+}
+
+/** A new order of the groups in the list, with the places of those not in it (hidden, or without a session now) kept after it */
+export const keepingRest = (order: string[], saved: string[] = []) => [...order, ...saved.filter((k) => !order.includes(k))];
+
+/** The group order after moving `key` one place up (-1) or down (1) among `shown` */
+export function stepGroup(shown: string[], key: string, by: -1 | 1, saved: string[] = []): string[] {
+  return keepingRest(placeGroup(shown, key, shown.indexOf(key) + by), saved);
+}

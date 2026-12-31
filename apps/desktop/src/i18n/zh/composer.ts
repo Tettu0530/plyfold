@@ -46,6 +46,8 @@ export const composer: Record<keyof typeof source, string> = {
   mentionComputer: "电脑 {name}",
   profileRecipientUnavailable: "只有编码会话才能把工作交给配置文件。",
   mentionSessions: "会话",
+  mentionSkills: "技能",
+  mentionSkill: "技能 {name}",
   mentionSession: "会话 {title}（{profile}）",
   sessionRecipientUnavailable: "该会话目前无法接收消息。请重试或选择其他会话。",
   mentionEmpty: "没有匹配的文件",

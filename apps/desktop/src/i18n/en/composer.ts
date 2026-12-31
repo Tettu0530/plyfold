@@ -46,6 +46,8 @@ export const composer: Record<keyof typeof source, string> = {
   mentionComputer: "Computer {name}",
   profileRecipientUnavailable: "Only a coding session can hand work to a profile.",
   mentionSessions: "Sessions",
+  mentionSkills: "Skills",
+  mentionSkill: "Skill {name}",
   mentionSession: "Session {title}, {profile}",
   sessionRecipientUnavailable: "This session cannot receive messages right now. Try again or choose another session.",
   mentionEmpty: "No matching files",

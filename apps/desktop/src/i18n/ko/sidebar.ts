@@ -56,4 +56,11 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitAhead: "push하지 않은 커밋 {count}개",
   thisComputer: "이 컴퓨터",
   newSessionOn: "{name}에서 새 세션",
+  hiddenProjects: "숨긴 프로젝트",
+  showProject: "표시",
+  hideProject: "숨기기",
+  newSessionHere: "여기서 새 세션",
+  moveUp: "위로 이동",
+  moveDown: "아래로 이동",
+  repoSettings: "저장소 설정",
 };

@@ -10,4 +10,5 @@ pub(crate) mod profiles;
 pub(crate) mod repos;
 pub(crate) mod sessions;
 pub(crate) mod settings;
+pub(crate) mod skills;
 pub(crate) mod workflows;

@@ -57,4 +57,11 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitAhead: "{count, plural, one {# commit pendiente} other {# commits pendientes}} de push",
   thisComputer: "Este equipo",
   newSessionOn: "Nueva sesión en {name}",
+  hiddenProjects: "Proyectos ocultos",
+  showProject: "Mostrar",
+  hideProject: "Ocultar",
+  newSessionHere: "Nueva sesión aquí",
+  moveUp: "Subir",
+  moveDown: "Bajar",
+  repoSettings: "Ajustes del repositorio",
 };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SessionRecord } from "@/lib/types";
-import { CHAT_GROUP, groupsOf, hiddenBySuspendFilter, orderGroups, pinnedOf, placeGroup, placeIn } from "./sidebarOrder";
+import { CHAT_GROUP, groupNameOf, groupsOf, hiddenBySuspendFilter, orderGroups, pinnedOf, placeGroup, placeIn, stepGroup, withoutHidden } from "./sidebarOrder";
 
 const rec = (id: string, over: Partial<SessionRecord> = {}): SessionRecord =>
   ({ id, repo_path: "/r/a", updated_at: 0, pinned_at: null, sort_rank: null, chat: false, ...over }) as SessionRecord;
@@ -58,5 +58,24 @@ describe("hiding suspended sessions", () => {
       rec("shown", { status: "suspended" }),
     ];
     expect([...hiddenBySuspendFilter(list, new Set(["shown"]))]).toEqual(["asleep"]);
+  });
+
+  it("hides a project, but not its sessions that are to stay in sight", () => {
+    const groups = groupsOf([rec("a"), rec("b"), rec("c", { repo_path: "/r/b" }), rec("d", { chat: true })], "recent");
+    const ids = (hidden: string[], keep: string[], pc?: string) => withoutHidden(groups, hidden, new Set(keep), pc).map(([k, l]) => [k, l.map((r) => r.id)]);
+    expect(ids(["/r/a"], [])).toEqual([
+      ["/r/b", ["c"]],
+      [CHAT_GROUP, ["d"]],
+    ]);
+    expect(ids(["/r/a", "/r/b"], ["b"])[0]).toEqual(["/r/a", ["b"]]);
+    // The conversations of a linked computer are hidden apart from those here
+    expect(ids([groupNameOf(CHAT_GROUP, "1")], [])).toHaveLength(3);
+    expect(ids([groupNameOf(CHAT_GROUP, "1")], [], "1")).toHaveLength(2);
+  });
+
+  it("moves a group one place, and keeps the places of those not in the list", () => {
+    expect(stepGroup(["a", "b", "c"], "b", -1, ["c", "hidden", "a"])).toEqual(["b", "a", "c", "hidden"]);
+    expect(stepGroup(["a", "b", "c"], "b", 1)).toEqual(["a", "c", "b"]);
+    expect(stepGroup(["a", "b"], "a", -1)).toEqual(["a", "b"]);
   });
 });

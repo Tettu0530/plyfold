@@ -4,6 +4,8 @@ Plyfold finds the pull request of a session's branch with the [GitHub CLI](https
 
 ## Failures and comments
 
+The Git pane is the Git tab of a session's side panel, which can also be opened as a pane.
+
 While the pull request is open, the Git pane lists under **Failures and comments**:
 
 - Checks that failed. For a job of GitHub Actions, unfold it to read the end of the failed step's log. A check of another service has a link to its page

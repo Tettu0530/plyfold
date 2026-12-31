@@ -151,6 +151,8 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                 {record.pinned_at == null ? t("sessionMenu.pin") : t("sessionMenu.unpin")}
                 <Shortcut k="p" />
               </ContextMenu.Item>
+              <ContextMenu.Separator className="my-0.5 h-px bg-border" />
+              {/* What acts on the running agent, apart from what is done with the session */}
               <ContextMenu.Item data-key="s" className={MENU_ITEM} disabled={!running} onSelect={() => run(() => stopSession(record.id))}>
                 <Square className="size-3.5 text-muted-foreground" aria-hidden />
                 {t("sessionMenu.stop")}
@@ -204,6 +206,27 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                 <Shortcut k="e" />
               </ContextMenu.Item>
               <ContextMenu.Item
+                data-key="a"
+                className={MENU_ITEM}
+                disabled={!canRerun}
+                title={inTurn ? t("sessionMenu.forkBusy") : undefined}
+                onSelect={(e) => {
+                  e.preventDefault();
+                  setView("rerun");
+                }}
+              >
+                <Repeat2 className="size-3.5 text-muted-foreground" aria-hidden />
+                {t("sessionMenu.rerun")}
+                <Shortcut k="a" />
+              </ContextMenu.Item>
+              {record.worktree_path && !record.chat && (
+                <ContextMenu.Item className={MENU_ITEM} onSelect={() => run(() => api.rerunSetup(record.id))}>
+                  <ListRestart className="size-3.5 text-muted-foreground" aria-hidden />
+                  {t("sessionMenu.rerunSetup")}
+                </ContextMenu.Item>
+              )}
+              <ContextMenu.Separator className="my-0.5 h-px bg-border" />
+              <ContextMenu.Item
                 data-key="f"
                 className={MENU_ITEM}
                 onSelect={(e) => {
@@ -229,26 +252,6 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                 {t("sessionMenu.handOver")}
                 <Shortcut k="h" />
               </ContextMenu.Item>
-              <ContextMenu.Item
-                data-key="a"
-                className={MENU_ITEM}
-                disabled={!canRerun}
-                title={inTurn ? t("sessionMenu.forkBusy") : undefined}
-                onSelect={(e) => {
-                  e.preventDefault();
-                  setView("rerun");
-                }}
-              >
-                <Repeat2 className="size-3.5 text-muted-foreground" aria-hidden />
-                {t("sessionMenu.rerun")}
-                <Shortcut k="a" />
-              </ContextMenu.Item>
-              {record.worktree_path && !record.chat && (
-                <ContextMenu.Item className={MENU_ITEM} onSelect={() => run(() => api.rerunSetup(record.id))}>
-                  <ListRestart className="size-3.5 text-muted-foreground" aria-hidden />
-                  {t("sessionMenu.rerunSetup")}
-                </ContextMenu.Item>
-              )}
               {record.worktree_path && !record.chat && (
                 <ContextMenu.Item data-key="c" className={MENU_ITEM} onSelect={() => useStore.getState().openRepos()}>
                   <BrushCleaning className="size-3.5 text-muted-foreground" aria-hidden />

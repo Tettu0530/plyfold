@@ -158,6 +158,7 @@ export const Composer = memo(function Composer({
   const pickedMentions = useMemo(() => att.items.flatMap((a) => (a.mention ? [a.mention] : [])), [att.items]);
   const mention = useMention({
     root: noAttachments ? null : root,
+    agent,
     text: shellMode || sendingToSession ? "" : text,
     setText: updateText,
     textRef,
@@ -352,6 +353,7 @@ export const Composer = memo(function Composer({
         busy={busy}
         steer={steer}
         root={noAttachments ? null : root}
+        agent={agent}
         sessions={sessionRecipients}
         profiles={profileRecipients}
         ownProfile={ownProfile}

@@ -46,6 +46,8 @@ export const composer: Record<keyof typeof source, string> = {
   mentionComputer: "컴퓨터 {name}",
   profileRecipientUnavailable: "코딩 세션만 프로필에 작업을 맡길 수 있습니다.",
   mentionSessions: "세션",
+  mentionSkills: "스킬",
+  mentionSkill: "스킬 {name}",
   mentionSession: "세션 {title}, {profile}",
   sessionRecipientUnavailable: "이 세션은 현재 메시지를 받지 못할 수 있습니다. 다시 시도하거나 다른 세션을 선택해 주세요.",
   mentionEmpty: "일치하는 파일이 없습니다",

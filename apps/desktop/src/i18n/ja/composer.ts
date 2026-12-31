@@ -44,6 +44,8 @@ export const composer = {
   mentionComputer: "パソコン {name}",
   profileRecipientUnavailable: "プロファイルに作業を任せられるのは、コーディングセッションだけです。",
   mentionSessions: "セッション",
+  mentionSkills: "スキル",
+  mentionSkill: "スキル {name}",
   mentionSession: "セッション {title}（{profile}）",
   sessionRecipientUnavailable: "このセッションには現在送信できません。もう一度送信するか、別のセッションを選んでください。",
   mentionEmpty: "一致するファイルはありません",

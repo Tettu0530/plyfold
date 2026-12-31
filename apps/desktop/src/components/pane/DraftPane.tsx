@@ -117,6 +117,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const pickedMentions = useMemo(() => att.items.flatMap((a) => (a.mention ? [a.mention] : [])), [att.items]);
   const mention = useMention({
     root: draft?.repo ?? null,
+    agent: profiles.find((p) => p.name === draft?.profile)?.agent,
     text,
     setText: updateText,
     textRef,

@@ -36,6 +36,7 @@ import type {
   HistoryCursor,
   ContentSearch,
   FileHit,
+  Skill,
   FoundComputer,
   WaitingDevice,
   FormAnswer,
@@ -237,6 +238,8 @@ export const api = {
   fileStates: (root: string) => invoke<FileState[]>("file_states", { root }),
   filePatch: (root: string, rel: string) => invoke<string>("file_patch", { root, rel }),
   searchFiles: (root: string | null, query: string, exact: boolean) => invoke<FileHit[]>("search_files", { root, query, exact }),
+  /** The skills a message in `root` can name, those of `agent` first */
+  listSkills: (root: string, agent: string | null) => invoke<Skill[]>("list_skills", { root, agent }),
   /** Lines in the files under `root` that match. `id` names the view searching: its earlier search is stopped */
   searchContents: (id: string, root: string, query: string, regex: boolean, caseSensitive: boolean) =>
     invoke<ContentSearch>("search_contents", { id, root, query, regex, caseSensitive }),

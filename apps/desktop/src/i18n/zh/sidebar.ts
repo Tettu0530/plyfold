@@ -56,4 +56,11 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitAhead: "{count} 个提交尚未推送",
   thisComputer: "这台电脑",
   newSessionOn: "在 {name} 上新建会话",
+  hiddenProjects: "已隐藏的项目",
+  showProject: "显示",
+  hideProject: "隐藏",
+  newSessionHere: "在此新建会话",
+  moveUp: "上移",
+  moveDown: "下移",
+  repoSettings: "仓库设置",
 };

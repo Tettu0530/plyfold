@@ -30,4 +30,5 @@ export const side: Record<keyof typeof source, string> = {
   closePanel: "关闭侧边面板",
   backToList: "返回列表",
   selectReviewer: "选择审查者",
+  openAsPane: "在窗格中打开",
 };

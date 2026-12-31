@@ -121,7 +121,7 @@ export const pageActions = (set: SetState, get: GetState) =>
       void get().openInPane(pane, slot);
     },
 
-    openDiff: (id, scope = "working", file) => {
+    openDiff: (id, scope = "working", file, asPane = false) => {
       const s = get();
       const pane = scope === "git" ? gitPaneOf(id) : diffPaneOf(id, scope);
       if (file && scope !== "git") set((st) => ({ diffFile: { pane, path: file, seq: (st.diffFile?.seq ?? 0) + 1 } }));
@@ -130,9 +130,16 @@ export const pageActions = (set: SetState, get: GetState) =>
         get().selectTab(pane, shown);
         return;
       }
+      // In the side panel of the session, where it is on screen. What a branch changed since it started is a pane:
+      // it is read next to other candidates
+      const own = paneOf(s, id);
+      if (own !== undefined && scope !== "session" && !asPane) {
+        get().selectTab(id, own);
+        get().openSidePanel(id, { tab: scope === "git" ? "git" : "diff" });
+        return;
+      }
       // Next to the session's pane (or the focused one)
-      const beside = paneOf(s, id) ?? s.focusedPane;
-      const slot = get().splitPane(beside, "right", null);
+      const slot = get().splitPane(own ?? s.focusedPane, "right", null);
       void get().openInPane(pane, slot);
     },
 

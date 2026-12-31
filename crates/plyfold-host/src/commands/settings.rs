@@ -62,6 +62,8 @@ pub struct AppSettings {
     pub(crate) sidebar_hide_suspended: bool,
     /// The sidebar groups in the order the user placed them (repository paths; groups not listed follow by recent activity)
     pub(crate) sidebar_group_order: Vec<String>,
+    /// The sidebar groups the user put out of sight (the same names as in the order)
+    pub(crate) sidebar_hidden_groups: Vec<String>,
     /// Which limit window that balance shows: "five_hour" / "week" / "lower" (whichever has less left) / "both"
     pub(crate) quota_summary_window: String,
     /// How many queued tasks, and how many verification commands of comparisons, may run at once
@@ -108,6 +110,7 @@ impl Default for AppSettings {
             sidebar_sort: "recent".into(),
             sidebar_hide_suspended: false,
             sidebar_group_order: Vec::new(),
+            sidebar_hidden_groups: Vec::new(),
             quota_summary_window: "lower".into(),
             max_parallel: 2,
             resume_after_limit: true,

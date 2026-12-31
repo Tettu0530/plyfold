@@ -29,4 +29,5 @@ export const side = {
   closePanel: "サブパネルを閉じる",
   backToList: "一覧に戻る",
   selectReviewer: "レビュアーを選択",
+  openAsPane: "ペインで開く",
 } satisfies Record<string, string>;

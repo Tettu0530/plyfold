@@ -59,4 +59,11 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitAhead: "Не отправлено коммитов: {count}",
   thisComputer: "Этот компьютер",
   newSessionOn: "Новая сессия: {name}",
+  hiddenProjects: "Скрытые проекты",
+  showProject: "Показать",
+  hideProject: "Скрыть",
+  newSessionHere: "Новый сеанс здесь",
+  moveUp: "Переместить вверх",
+  moveDown: "Переместить вниз",
+  repoSettings: "Настройки репозитория",
 };
