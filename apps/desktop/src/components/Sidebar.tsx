@@ -45,6 +45,7 @@ import {
 } from "@/state/store";
 import { agentName, ProviderLogo } from "./icons";
 import type { KeptBranch, SessionRecord } from "@/lib/types";
+import { Fold } from "./Fold";
 import { SESSION_ROW, SessionLines } from "./SessionLines";
 import { RenameField } from "./RenameField";
 import { RowNameInput } from "./RowNameInput";
@@ -72,6 +73,8 @@ export function Sidebar() {
 
   // Compact: one line per session; profile and age move to the row's tooltip
   const compact = useStore((s) => s.settings.sidebar_density === "compact");
+  // Where a branch of the tree meets its row: the middle of the row's first line
+  const elbow = { "--elbow": compact ? "16px" : "18px" } as React.CSSProperties;
   const sidebarWidth = useStore((s) => s.sidebarWidth);
   const [closed, setClosed] = useFolded();
   // Row being renamed
@@ -214,7 +217,9 @@ export function Sidebar() {
           }
           onSettings={repo === CHAT_GROUP || !repo || pc ? undefined : () => useStore.getState().openRepos(repo)}
         />
-        {!isClosed && items.map((r) => renderRow(r))}
+        <Fold open={!isClosed} className="session-tree" style={elbow}>
+          {items.map((r) => renderRow(r))}
+        </Fold>
       </div>
     );
   };
@@ -247,22 +252,24 @@ export function Sidebar() {
       <div data-sidebar-list className="flex min-h-0 grow flex-col overflow-y-auto px-2">
         {pinned.length > 0 && (
           <div data-reorder-zone={PINNED_ZONE}>
-            <div data-reorder-head className="group/head mt-1 flex h-7 items-center rounded-md text-xs text-muted-foreground hover:text-foreground">
+            <div data-reorder-head className={cn(GROUP_HEAD, !closed[PINNED_ZONE] && "tree-root")}>
               <button
                 type="button"
                 aria-expanded={!closed[PINNED_ZONE]}
                 onClick={() => setClosed((c) => ({ ...c, [PINNED_ZONE]: !c[PINNED_ZONE] }))}
-                className="flex h-7 min-w-0 grow items-center gap-1 rounded-md pl-1"
+                className="flex h-full min-w-0 grow items-center gap-2 rounded-lg pl-2"
               >
-                <span style={{ rotate: `${closed[PINNED_ZONE] ? 0 : 90}deg` }} className="flex shrink-0">
+                <span style={{ rotate: `${closed[PINNED_ZONE] ? 0 : 90}deg` }} className={CHEVRON}>
                   <ChevronRight className="size-3.5" aria-hidden />
                 </span>
-                <Pin className="size-3 shrink-0" aria-hidden />
+                <Pin className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 <span className="min-w-0 grow truncate text-left">{t("sidebar.pinned")}</span>
               </button>
-              <span className="shrink-0 pr-2 pl-1 font-mono tabular">{rowsIn(pinned)}</span>
+              <span className="shrink-0 pr-2 pl-1 font-mono text-xs text-muted-foreground tabular">{rowsIn(pinned)}</span>
             </div>
-            {!closed[PINNED_ZONE] && pinned.map((r) => renderRow(r, true))}
+            <Fold open={!closed[PINNED_ZONE]} className="session-tree" style={elbow}>
+              {pinned.map((r) => renderRow(r, true))}
+            </Fold>
           </div>
         )}
         <TaskQueue />
@@ -293,6 +300,10 @@ export function Sidebar() {
     </nav>
   );
 }
+
+/** A group's header is as large as a compact session. Its chevron is where the lines to its sessions start */
+const GROUP_HEAD = "group/head relative mt-1 flex h-8 items-center rounded-lg hover:bg-accent";
+const CHEVRON = "flex shrink-0 text-muted-foreground transition-[rotate] duration-150 motion-reduce:transition-none";
 
 const NO_GROUPS: string[] = [];
 const namesOf = (groups: [string, SessionRecord[]][], pc?: string) => groups.map(([key]) => groupNameOf(key, pc));
@@ -818,7 +829,7 @@ function GroupHeader({
   };
   if (editing) {
     return (
-      <div className="mt-1 flex h-7 items-center pr-2 pl-1">
+      <div className="mt-1 flex h-8 items-center pr-2 pl-7">
         <input
           aria-label={t("sidebar.groupName")}
           defaultValue={label}
@@ -831,7 +842,7 @@ function GroupHeader({
             else if (e.key === "Escape") done(null);
           }}
           onBlur={(e) => done(e.currentTarget.value)}
-          className="h-6 min-w-0 grow rounded-sm bg-background px-1 text-xs outline outline-ring"
+          className="h-6 min-w-0 grow rounded-sm bg-background px-1 outline outline-ring"
         />
       </div>
     );
@@ -868,11 +879,7 @@ function GroupHeader({
         </ContextMenu.Content>
       </ContextMenu.Portal>
       <ContextMenu.Trigger asChild>
-        <div
-          data-reorder-head
-          onPointerDown={onPointerDown}
-          className="group/head mt-1 flex h-7 items-center rounded-md text-xs text-muted-foreground hover:text-foreground"
-        >
+        <div data-reorder-head onPointerDown={onPointerDown} className={cn(GROUP_HEAD, !closed && "tree-root")}>
           <button
             type="button"
             data-drag-ok
@@ -880,9 +887,9 @@ function GroupHeader({
             title={path ?? undefined}
             onClick={onToggle}
             onDoubleClick={() => setEditing(true)}
-            className="flex h-7 min-w-0 grow items-center gap-1 rounded-md pl-1"
+            className="flex h-full min-w-0 grow items-center gap-2 rounded-lg pl-2"
           >
-            <span style={{ rotate: `${closed ? 0 : 90}deg` }} className="flex shrink-0">
+            <span style={{ rotate: `${closed ? 0 : 90}deg` }} className={CHEVRON}>
               <ChevronRight className="size-3.5" aria-hidden />
             </span>
             <span className="min-w-0 grow truncate text-left">{label}</span>
@@ -892,7 +899,7 @@ function GroupHeader({
             aria-label={t("sidebar.renameGroup", { name: label })}
             title={t("sidebar.renameGroup", { name: label })}
             onClick={() => setEditing(true)}
-            className="flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover/head:opacity-100 hover:bg-accent focus-visible:opacity-100"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover/head:opacity-100 hover:text-foreground focus-visible:opacity-100"
           >
             <Pencil className="size-3" aria-hidden />
           </button>
@@ -902,12 +909,12 @@ function GroupHeader({
               aria-label={t("sidebar.groupSettings", { name: label })}
               title={t("sidebar.groupSettings", { name: label })}
               onClick={() => useStore.getState().openRepos(path)}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 group-hover/head:opacity-100 hover:bg-accent focus-visible:opacity-100"
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover/head:opacity-100 hover:text-foreground focus-visible:opacity-100"
             >
               <Settings2 className="size-3" aria-hidden />
             </button>
           )}
-          <span className="shrink-0 pr-2 pl-1 font-mono tabular">{count}</span>
+          <span className="shrink-0 pr-2 pl-1 font-mono text-xs text-muted-foreground tabular">{count}</span>
         </div>
       </ContextMenu.Trigger>
       {error && <p className="px-2 text-xs text-error">{error}</p>}
