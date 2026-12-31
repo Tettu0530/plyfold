@@ -33,9 +33,13 @@ pub struct CheckResult {
 }
 
 pub async fn check_profile(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn SecretStore) -> CheckResult {
+    check_profile_with_timeout(config, profile, state_dir, secrets, TIMEOUT).await
+}
+
+async fn check_profile_with_timeout(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn SecretStore, timeout: Duration) -> CheckResult {
     let started = Instant::now();
     let mut out = CheckResult { at: now(), ..Default::default() };
-    let result = tokio::time::timeout(TIMEOUT, run(config, profile, state_dir, secrets, &mut out)).await;
+    let result = tokio::time::timeout(timeout, run(config, profile, state_dir, secrets, &mut out)).await;
     match result {
         Ok(Ok(())) => out.ok = true,
         Ok(Err(e)) => out.error = Some(e),
@@ -49,7 +53,7 @@ pub async fn check_profile(config: &Config, profile: &str, state_dir: &Path, sec
                 "La réponse ne s'est pas terminée en {} secondes",
                 "응답이 {0}초 이내에 완료되지 않았습니다",
                 "Ответ не был получен в течение {0} секунд",
-                TIMEOUT.as_secs()
+                timeout.as_secs()
             ))
         }
     }
@@ -75,7 +79,9 @@ async fn run(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn Sec
         let text = Arc::new(Mutex::new(String::new()));
         let first = Arc::new(Mutex::new(None::<Instant>));
         let reader = {
-            let (client, info, text, first) = (client.clone(), info.clone(), text.clone(), first.clone());
+            // The reader must not keep the client: a timed-out check drops `run` without `shutdown`,
+            // and a strong clone here would leave the agent process running
+            let (client, info, text, first) = (Arc::downgrade(&client), info.clone(), text.clone(), first.clone());
             tokio::spawn(async move {
                 while let Some(msg) = rx.recv().await {
                     match msg {
@@ -91,9 +97,11 @@ async fn run(config: &Config, profile: &str, state_dir: &Path, secrets: &dyn Sec
                         }
                         // Nothing is permitted during the test
                         AgentMessage::PermissionRequest { request_id, .. } => {
+                            let Some(client) = client.upgrade() else { break };
                             let _ = client.respond_permission(request_id, None).await;
                         }
                         AgentMessage::OtherRequest { request_id, .. } => {
+                            let Some(client) = client.upgrade() else { break };
                             let _ = client.respond_unsupported(request_id).await;
                         }
                         AgentMessage::OtherNotification { .. } => {}
@@ -194,4 +202,87 @@ async fn read_options(config: &Config, profile: &str, state_dir: &Path, secrets:
 
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use std::sync::OnceLock;
+
+    use plyfold_profile::MemoryStore;
+
+    fn mock_agent() -> PathBuf {
+        static PATH: OnceLock<PathBuf> = OnceLock::new();
+        PATH.get_or_init(|| {
+            let ok = Command::new(env!("CARGO")).args(["build", "-q", "-p", "plyfold-acp", "--bin", "plyfold-mock-agent"]).status().unwrap().success();
+            assert!(ok, "failed to build the mock agent");
+            let target = std::env::var("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+            let exe = target.join(format!("debug/plyfold-mock-agent{}", std::env::consts::EXE_SUFFIX));
+            if cfg!(windows) { exe } else { exe.canonicalize().unwrap() }
+        })
+        .clone()
+    }
+
+    fn process_alive(pid: u32) -> bool {
+        #[cfg(unix)]
+        {
+            Command::new("kill").args(["-0", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+        }
+        #[cfg(windows)]
+        {
+            let Ok(out) = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output() else { return false };
+            String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+        }
+    }
+
+    fn stop_process(pid: u32) {
+        #[cfg(unix)]
+        {
+            let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+        }
+        #[cfg(windows)]
+        {
+            let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
+        }
+    }
+
+    /// An unresponsive agent must not outlive a timed-out connection test
+    #[tokio::test]
+    async fn a_timed_out_check_stops_the_agent() {
+        let state = tempfile::tempdir().unwrap();
+        let pidfile = state.path().join("agent.pid");
+        let toml = format!(
+            r#"
+[agents.mock]
+command = '{mock_path}'
+env = {{ MOCK_HANG = "1", MOCK_PID_FILE = '{pidfile}' }}
+
+[profiles.mock]
+agent = "mock"
+"#,
+            mock_path = mock_agent().display(),
+            pidfile = pidfile.display()
+        );
+        let config = Config::from_toml(&toml).unwrap();
+        let secrets = MemoryStore::default();
+        let result = check_profile_with_timeout(&config, "mock", state.path(), &secrets, Duration::from_secs(5)).await;
+        assert!(!result.ok, "the hung agent should not pass the check");
+        assert!(result.error.is_some(), "a timed-out check reports an error");
+
+        let pid: u32 = std::fs::read_to_string(&pidfile).expect("the mock agent wrote its pid").trim().parse().unwrap();
+        let mut gone = false;
+        for _ in 0..40 {
+            if !process_alive(pid) {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if !gone {
+            stop_process(pid);
+        }
+        assert!(gone, "the agent process {pid} was still running after the check timed out");
+    }
 }

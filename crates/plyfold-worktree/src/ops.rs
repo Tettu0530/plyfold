@@ -185,14 +185,28 @@ fn session_branch_error() -> WorktreeError {
 }
 
 /// Merges the session branch into its target (see [`target`]) in the original repository, which must have that branch
-/// checked out. Returns the target's name. On a conflict, aborts the merge and restores the original repository to its
-/// previous state
+/// checked out. Returns the target's name. Refused while a merge or rebase is already in progress there. On a conflict
+/// from this merge, aborts it and restores the original repository to its previous state
 ///
 /// `shown` is the target the person was asked about: with another one by now, nothing is merged
 pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError> {
     let st = status(wt)?;
     if !st.on_session_branch {
         return Err(session_branch_error());
+    }
+    // A merge or rebase the person already started must stay as it is: aborting it would throw away their conflicted files.
+    // Checked before the other refusals: a rebase leaves HEAD detached, which would otherwise hide the conflict
+    if crate::remote::conflict(&wt.repo).is_some() {
+        return Err(fail(plyfold_i18n::tr!(
+            "元のリポジトリでマージかリベースが途中で止まっています。先に終えるか中止してください",
+            "A merge or rebase is still in progress in the original repository. Finish or abort it first",
+            "原仓库中有合并或变基尚未完成。请先完成或中止它",
+            "Hay una fusión o un rebase en curso en el repositorio original. Termínalo o cancélalo primero",
+            "Há uma mesclagem ou um rebase em andamento no repositório original. Conclua ou cancele primeiro",
+            "Une fusion ou un rebase est en cours dans le dépôt d'origine. Terminez-le ou annulez-le d'abord",
+            "원본 저장소에서 병합이나 리베이스가 아직 진행 중입니다. 먼저 끝내거나 중단하세요",
+            "В исходном репозитории ещё не завершено слияние или перебазирование. Сначала завершите или отмените его"
+        )));
     }
     if st.dirty {
         return Err(fail(plyfold_i18n::tr!(
@@ -272,7 +286,10 @@ pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError
     }
     let msg = format!("Merge {} (Plyfold)", wt.branch);
     if let Err(e) = git(&wt.repo, &["merge", "--no-ff", "--no-edit", "-m", &msg, &wt.branch]) {
-        let _ = git(&wt.repo, &["merge", "--abort"]);
+        // Abort only a merge this call started. A merge that was already under way is refused above
+        if crate::remote::conflict(&wt.repo).is_some_and(|c| c.operation == "merge") {
+            let _ = git(&wt.repo, &["merge", "--abort"]);
+        }
         return Err(fail(plyfold_i18n::tr!(
             "{target} にマージできませんでした。変更がぶつかったか、元のリポジトリに未コミットの変更があります。元のリポジトリはマージ前の状態に戻しました。\n{e}",
             "Could not merge into {target}. The changes conflict, or the original repository has uncommitted changes. The original repository was restored to its state before the merge.\n{e}",
@@ -701,6 +718,56 @@ mod tests {
         assert!(merge(&wt, None).is_err());
         assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "ours\n");
         assert!(!repo.join(".git/MERGE_HEAD").exists());
+    }
+
+    #[test]
+    fn an_in_progress_merge_is_left_alone() {
+        let (repo, wt) = setup("keep-merge");
+        std::fs::write(wt.path.join("a.txt"), "session\n").unwrap();
+        commit(&wt, "session").unwrap();
+        g(&repo, &["checkout", "-q", "-b", "other"]);
+        std::fs::write(repo.join("a.txt"), "other\n").unwrap();
+        g(&repo, &["commit", "-qam", "other"]);
+        g(&repo, &["checkout", "-q", "main"]);
+        std::fs::write(repo.join("a.txt"), "main\n").unwrap();
+        g(&repo, &["commit", "-qam", "main"]);
+        let started = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "--no-ff", "--no-edit", "other"])
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(!started.status.success());
+        let before = std::fs::read_to_string(repo.join("a.txt")).unwrap();
+        assert!(before.contains("<<<<<<<"), "{before}");
+        assert_eq!(crate::remote::conflict(&repo).map(|c| c.operation), Some("merge".into()));
+
+        assert!(merge(&wt, None).is_err());
+        assert_eq!(crate::remote::conflict(&repo).map(|c| c.operation), Some("merge".into()));
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), before);
+        assert!(repo.join(".git/MERGE_HEAD").exists());
+    }
+
+    #[test]
+    fn an_in_progress_rebase_is_left_alone() {
+        let (repo, wt) = setup("keep-rebase");
+        std::fs::write(wt.path.join("a.txt"), "session\n").unwrap();
+        commit(&wt, "session").unwrap();
+        g(&repo, &["checkout", "-q", "-b", "other"]);
+        std::fs::write(repo.join("a.txt"), "other\n").unwrap();
+        g(&repo, &["commit", "-qam", "other"]);
+        g(&repo, &["checkout", "-q", "main"]);
+        std::fs::write(repo.join("a.txt"), "main\n").unwrap();
+        g(&repo, &["commit", "-qam", "main"]);
+        let started =
+            Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "rebase", "other"]).current_dir(&repo).output().unwrap();
+        assert!(!started.status.success());
+        let before = std::fs::read_to_string(repo.join("a.txt")).unwrap();
+        assert!(before.contains("<<<<<<<"), "{before}");
+        assert_eq!(crate::remote::conflict(&repo).map(|c| c.operation), Some("rebase".into()));
+
+        assert!(merge(&wt, None).is_err());
+        assert_eq!(crate::remote::conflict(&repo).map(|c| c.operation), Some("rebase".into()));
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), before);
     }
 
     #[test]
