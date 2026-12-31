@@ -5,7 +5,7 @@ import { mailboxPrompt, profilePrompt } from "@/lib/sessionAddress";
 import type { NoticeLevel, TurnStats } from "@/lib/types";
 import type { ShellRun, Transcript, TranscriptItem, TurnChanges } from "./types";
 import { appendItem } from "./items";
-import { isRewindContext } from "../rewind";
+import { isPlyfoldBlock } from "../rewind";
 import { cancelPendingQuestions } from "./questions";
 
 /** The log item for a user prompt (a message from another session becomes a received message) */
@@ -32,8 +32,8 @@ function addUserPrompt(t: Transcript, prompt: string, attachments: AttachmentPre
 /** `event`: the log event the prompt is in, when rebuilding from the log (its images are then referred to, not copied) */
 export function addPromptBlocks(t: Transcript, prompt: unknown, at: number | null, replay: boolean, event?: number, session?: string): Transcript {
   const blocks = Array.isArray(prompt) ? (prompt as { type?: string; text?: string }[]) : [];
-  // A rewound session's first prompt carries the conversation before it in a block of its own, not shown
-  const text = blocks.map((b) => (b.type === undefined || b.type === "text" ? (isRewindContext(b.text ?? "") ? "" : (b.text ?? "")) : "")).join("");
+  // A rewound session's first prompt carries the conversation before it in a block of its own, as a side chat's do a note: not shown
+  const text = blocks.map((b) => (b.type === undefined || b.type === "text" ? (isPlyfoldBlock(b.text ?? "") ? "" : (b.text ?? "")) : "")).join("");
   return addUserPrompt(t, text, previewsOfPrompt(blocks, event, session), at, replay);
 }
 

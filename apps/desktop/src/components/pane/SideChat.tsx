@@ -1,4 +1,4 @@
-// The side chat: a read-only fork of the session beside it, for questions that should not enter the main conversation.
+// The side chat: a fork of the session beside it that answers from the conversation alone, for questions that should not enter the main conversation.
 // It opens as a column at the pane's right edge
 
 import { useHeldSelector, useVisible } from "@/lib/visibility";
@@ -8,16 +8,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import type { Attached } from "@/lib/attachments";
-import type { ApprovalMode, Category } from "@/lib/types";
+import type { Category } from "@/lib/types";
 import { useStore } from "@/state/store";
 import { Composer } from "./Composer";
-import { PermissionCard } from "./PermissionCard";
 import { QuestionForms } from "./QuestionForms";
 import { Transcript } from "./Transcript";
 import { Spinner } from "../icons";
 
-/** "Forked n min ago", refreshed every half minute */
-function useAge(since: number) {
+/** "Forked 5 min ago", in minutes, hours or days, refreshed every half minute */
+function useForkedAgo(since: number) {
+  const t = useT();
   const [now, setNow] = useState(() => Date.now());
   const visible = useVisible();
   useEffect(() => {
@@ -26,7 +26,11 @@ function useAge(since: number) {
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);
   }, [visible]);
-  return Math.max(0, Math.floor((now - since) / 60_000));
+  const minutes = Math.floor((now - since) / 60_000);
+  if (minutes < 1) return t("side.forkedNow");
+  if (minutes < 60) return t("side.forkedAgo", { n: minutes });
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? t("side.forkedHoursAgo", { n: hours }) : t("side.forkedDaysAgo", { n: Math.floor(hours / 24) });
 }
 
 const EMPTY: never[] = [];
@@ -37,28 +41,14 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
   const sideId = side?.id ?? "";
   const view = useStore(useHeldSelector((s) => (sideId ? s.sessions[sideId] : undefined)));
   const queue = useStore((s) => (sideId ? s.queues[sideId] : undefined));
-  const approvalMode = useStore((s) => (sideId ? (s.approvalModes[sideId] ?? "ask") : "ask"));
-  const {
-    openSideChat,
-    closeSideChat,
-    refreshSideChat,
-    submitPrompt,
-    cancel,
-    respondPermission,
-    setCategory,
-    setApprovalMode,
-    insertIntoComposer,
-    replyTo,
-    unqueue,
-    sendQueuedNow,
-  } = useStore.getState();
+  const { openSideChat, closeSideChat, refreshSideChat, submitPrompt, cancel, setCategory, insertIntoComposer, replyTo, unqueue, sendQueuedNow } =
+    useStore.getState();
   const onSend = useCallback((text: string, attachments: Attached[]) => submitPrompt(sideId, text, attachments), [sideId, submitPrompt]);
   const onStop = useCallback(() => void cancel(sideId), [sideId, cancel]);
   const onUnqueue = useCallback((k: string) => unqueue(sideId, k), [sideId, unqueue]);
   const onSendQueued = useCallback((key: string) => sendQueuedNow(sideId, key), [sideId, sendQueuedNow]);
-  const onApprovalMode = useCallback((mode: ApprovalMode) => void setApprovalMode(sideId, mode), [sideId, setApprovalMode]);
   const onSet = useCallback((c: Category, v: string) => setCategory(sideId, c, v), [sideId, setCategory]);
-  const age = useAge(side?.openedAt ?? Date.now());
+  const forked = useForkedAgo(side?.openedAt ?? Date.now());
   const focused = useRef<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   // Cancel takes focus once when the confirmation opens (a stable callback, so a re-render does not take it back)
@@ -92,7 +82,7 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
     <>
       {embedded ? (
         <div className="flex h-8 shrink-0 items-center gap-2 border-b pr-1.5 pl-3">
-          <span className="truncate text-xs text-muted-foreground">{age === 0 ? t("side.forkedNow") : t("side.forkedAgo", { n: age })}</span>
+          <span className="truncate text-xs text-muted-foreground">{forked}</span>
           <span className="grow" />
           <button
             type="button"
@@ -109,7 +99,7 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
         <div className="flex h-9 shrink-0 items-center gap-2 border-b pr-1.5 pl-3">
           <MessageCircleQuestionMark className="size-3.5 text-muted-foreground" aria-hidden />
           <span className="font-medium">{t("side.title")}</span>
-          <span className="truncate text-xs text-muted-foreground">{age === 0 ? t("side.forkedNow") : t("side.forkedAgo", { n: age })}</span>
+          <span className="truncate text-xs text-muted-foreground">{forked}</span>
           <span className="grow" />
           <button
             type="button"
@@ -200,14 +190,6 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
             onQuote={{ label: t("side.quote"), run: (text) => insertIntoComposer(mainId, text) }}
           />
           <div className="px-3">
-            {view.permissions.slice(0, 1).map((permission) => (
-              <PermissionCard
-                key={permission.permissionId}
-                permission={permission}
-                agent={r.agent}
-                onRespond={(o) => void respondPermission(r.id, permission.permissionId, o)}
-              />
-            ))}
             <QuestionForms session={r.id} forms={view.forms} />
           </div>
           <Composer
@@ -216,7 +198,7 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
             info={view.info}
             disabled={r.status === "starting"}
             busy={view.transcript.inTurn}
-            placeholder={view.permissions.length ? t("pane.placeholderPermission") : view.forms.length ? t("pane.placeholderQuestion") : t("side.placeholder")}
+            placeholder={view.forms.length ? t("pane.placeholderQuestion") : t("side.placeholder")}
             // Mid-turn, a question waits in the queue like in the main pane
             onSend={onSend}
             queue={queue ?? EMPTY}
@@ -227,9 +209,6 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
             commands={view.info?.commands ?? EMPTY}
             noPickers
             noAttachments
-            approvalMode={approvalMode}
-            approvalHint={approvalMode === "auto" ? t("composer.approvalSideAutoHint") : t("composer.approvalSideAskHint")}
-            onApprovalMode={onApprovalMode}
             onSet={onSet}
           />
         </>

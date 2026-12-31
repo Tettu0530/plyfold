@@ -8,8 +8,11 @@ import type { TranscriptItem } from "./transcript";
 /** Marks the context block a rewound session's first prompt carries (REWIND_CONTEXT_TAG in plyfold-core) */
 export const REWIND_CONTEXT_TAG = "plyfold-rewind-context";
 
-/** Whether a sent text block is that context rather than the person's words */
-export const isRewindContext = (text: string) => text.startsWith(`<${REWIND_CONTEXT_TAG}>`);
+/** Marks what a side chat's agent is told ahead of each question (SIDE_CHAT_TAG in plyfold-core) */
+const SIDE_CHAT_TAG = "plyfold-side-chat";
+
+/** Whether a sent text block is one of Plyfold's own rather than the person's words */
+export const isPlyfoldBlock = (text: string) => [REWIND_CONTEXT_TAG, SIDE_CHAT_TAG].some((tag) => text.startsWith(`<${tag}>`));
 
 export interface RewindPoint {
   /** The message rewound to, put back in the new session's input */

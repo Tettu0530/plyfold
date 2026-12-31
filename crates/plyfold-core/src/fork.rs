@@ -110,9 +110,9 @@ impl Engine {
         Ok(inner.store.get_session(&rec.id)?)
     }
 
-    /// Open a side chat on a session: a read-only fork in the same workspace, for questions that should not enter the
+    /// Open a side chat on a session: a fork without tools (see side_tools), for questions that should not enter the
     /// main conversation. Allowed while the main session is working (the fork starts from what the agent has saved so
-    /// far). Its workspace edits are declined, and a read-only mode is chosen when the agent has one
+    /// far). A read-only mode is chosen when the agent has one
     pub async fn open_side_chat(&self, id: &str) -> Result<SessionRecord, CoreError> {
         let inner = &self.inner;
         let src = inner.store.get_session(id)?;

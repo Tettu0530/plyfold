@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::git::{session_in_workspace, verify_folder};
 use crate::info::TurnClock;
-use crate::live::{Live, emit_info};
+use crate::live::{Live, Policy, emit_info};
 use crate::permissions::{answer_permissions, take_permissions};
 use crate::resume::hit_limit;
 use crate::{Attachment, CoreError, Engine, EngineEvent, Inner, attach, daily_limits, elicitation, plugins};
@@ -241,6 +241,12 @@ impl Engine {
             let mut with = attach::prompt_blocks(context, &[], false, &inner.data_dir.join("attachments")).map_err(|e| CoreError::Attachment(e.to_string()))?;
             with.append(&mut blocks);
             blocks = with;
+        }
+        // A command has to come first in the prompt to be one
+        if live.policy == Policy::SideChat && !text.starts_with('/') {
+            let note = attach::prompt_blocks(&crate::side_tools::side_chat_note(), &[], false, &inner.data_dir.join("attachments"))
+                .map_err(|e| CoreError::Attachment(e.to_string()))?;
+            blocks.splice(0..0, note);
         }
         // The agent may have started a turn of its own since the caller looked
         yield_autonomous_turn(&inner, id, &live);

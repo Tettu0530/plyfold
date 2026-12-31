@@ -55,6 +55,7 @@ mod review;
 pub mod rewind;
 mod sessions;
 pub mod setup;
+mod side_tools;
 mod subagents;
 pub mod themes;
 mod trust;

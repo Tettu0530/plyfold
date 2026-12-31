@@ -132,7 +132,7 @@ pub(crate) fn workflow_mode(info: &SessionInfo) -> Option<String> {
     first_mode(info, &["default", "read-only", "read_only"])
 }
 
-/// `_meta` for a side chat's or reviewer's session: Claude Code's adapter passes `claudeCode.options` to the
+/// `_meta` for a reviewer's session (a side chat's is side_tools::side_chat_meta): Claude Code's adapter passes `claudeCode.options` to the
 /// Claude Agent SDK, where `disallowedTools` takes the tools out of the model's reach. Other agents ignore it
 pub(crate) fn side_session_meta() -> Value {
     serde_json::json!({ "claudeCode": { "options": { "disallowedTools": ["Edit", "Write", "MultiEdit", "NotebookEdit"] } } })

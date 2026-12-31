@@ -66,8 +66,6 @@ export const composer: Record<keyof typeof source, string> = {
   approvalAsk: "Padrão",
   approvalChatAutoHint: "Automático: permite automaticamente buscas na web, pasta do chat e artefatos; pede confirmação para comandos e arquivos externos.",
   approvalChatAskHint: "Padrão: pede confirmação em cada operação.",
-  approvalSideAutoHint: "Automático: permite leitura de arquivos e artefatos. Comandos exigem confirmação e edições de arquivos no workspace são recusadas.",
-  approvalSideAskHint: "Padrão: pede confirmação também para leituras e comandos (edições no workspace são recusadas).",
   mailWaiting: "Mensagens entregues quando esta sessão terminar",
   mailRequest: "enviou uma mensagem",
   mailReply: "respondeu",

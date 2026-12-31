@@ -14,6 +14,8 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 ### Changed
 
 - The changes and Git of a session are tabs of its side panel, next to its subagents and files. The ⋯ menu and the buttons for changes and subagents are gone from the session's header; one button opens the panel. A button in the panel opens either tab in a pane.
+- A side chat answers from the conversation it was forked from and nothing else. It reads no files and runs no commands: Claude Code, Codex and OpenCode start it without those tools, every agent is told so, and whatever it still asks for is declined.
+- When a side chat was forked is shown in hours and days too, not only in minutes.
 - Queued follow-ups are sent as separate messages, one after the other, instead of joined into one. During a turn they go in one by one at a break, where the agent takes input then; otherwise the next one goes when the turn of the one before has ended.
 - With linked computers, the sidebar shows one computer at a time, switched in a menu at its top, instead of a section for each. The menu marks a computer where something waits or is unread. New sessions start on the computer shown, and the list follows when a session of another computer is brought to the front.
 - Double-clicking a project in the sidebar no longer renames it, so opening and closing it quickly is safe. Use the pencil or the right-click menu.

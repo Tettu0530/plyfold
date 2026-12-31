@@ -16,15 +16,14 @@ pub struct PermissionChoice {
     pub kind: String,
 }
 
-/// How Plyfold handles safe automatic permission approvals in conversations and side chats.
+/// How Plyfold handles safe automatic permission approvals in conversations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalMode {
-    /// Ask via the permission prompt for every operation (default; side chats still decline workspace edits).
+    /// Ask via the permission prompt for every operation (default).
     #[default]
     Ask,
-    /// Automatically allow safe operations (chat: chat folder, artifacts, web/skills;
-    /// side chat: workspace reads, artifacts, read-only inspection commands), asking for the rest.
+    /// Automatically allow safe operations (the chat folder, artifacts, web/skills), asking for the rest.
     Auto,
 }
 

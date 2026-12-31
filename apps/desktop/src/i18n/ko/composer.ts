@@ -66,8 +66,6 @@ export const composer: Record<keyof typeof source, string> = {
   approvalAsk: "기본값",
   approvalChatAutoHint: "자동: 웹 검색, 대화 폴더, 아티팩트는 자동으로 허용합니다. 명령 실행과 외부 파일 접근은 확인을 요청합니다.",
   approvalChatAskHint: "기본값: 작업마다 확인을 요청합니다.",
-  approvalSideAutoHint: "자동: 파일 읽기와 아티팩트는 허용합니다. 명령은 확인을 요청하고, 작업 공간의 파일 편집은 거부합니다.",
-  approvalSideAskHint: "기본값: 파일 읽기와 명령 실행도 확인을 요청합니다. 작업 공간의 파일 편집은 거부합니다.",
   mailWaiting: "작업이 끝나면 전달되는 메시지",
   mailRequest: "이(가) 보낸 메시지",
   mailReply: "이(가) 보낸 답장",

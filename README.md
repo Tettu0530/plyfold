@@ -37,7 +37,7 @@ Choose Parallel compare on the new session screen and pick 2 to 4 profiles. Each
 - Sessions grouped by repository in the sidebar, with their status (Working, Waiting for permission, Stalled, Idle, Stopped, Error)
 - Split any pane in any direction (⌘\ right, ⌘⇧\ down), drag sessions and panes to rearrange them, and resize by dragging the boundaries
 - The transcript shows messages, thoughts, tool calls, inline diffs, the agent's plan and running subagents
-- Side chat (⌘J) asks about a session in a read-only fork beside it while the session keeps working
+- Side chat (⌘J) asks about a session in a fork beside it, answered from the conversation alone, while the session keeps working
 - Hand a session over to another profile, or have another agent review each turn's diff
 - A task queue runs a set number of sessions at a time
 - Sessions can be reopened later. If the agent supports `session/load`, the conversation context comes back too

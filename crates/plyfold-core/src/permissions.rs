@@ -87,7 +87,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Approval mode for a conversation or side chat (`Ask` by default).
+    /// Approval mode for a conversation (`Ask` by default).
     pub fn approval_mode(&self, id: &str) -> ApprovalMode {
         self.inner.approval_modes.lock().unwrap().get(id).copied().unwrap_or_default()
     }
@@ -613,25 +613,6 @@ fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], 
     }
 }
 
-/// Requests a side chat allows automatically in `ApprovalMode::Auto`.
-fn side_chat_auto_allows(v: &Value, read_roots: &[PathBuf], artifact_dir: &Path) -> bool {
-    if is_artifact_tool(v) {
-        return true;
-    }
-    match effective_kind(v) {
-        Some("fetch" | "think") => true,
-        Some("read" | "search") => {
-            let cwd = read_roots.first().map_or(artifact_dir, PathBuf::as_path);
-            read_locations(v, cwd).is_some_and(|paths| paths.is_empty() || inside(&paths, read_roots))
-        }
-        Some("edit" | "delete" | "move") => inside(&target_locations(v, artifact_dir), &[artifact_dir.to_path_buf()]),
-        // ACP agents run commands in their own environment. Command text does not prove
-        // that its executable, configuration, or inputs are safe to approve.
-        Some("execute") => false,
-        _ => CHAT_TOOLS.contains(&tool_name(v).unwrap_or_default()),
-    }
-}
-
 /// The modes in which the agent runs commands without asking: Claude Code's bypassPermissions, Codex's
 /// agent-full-access (full-access in older versions), Gemini CLI's yolo
 fn never_asks(mode: &str) -> bool {
@@ -855,40 +836,21 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
             return;
         }
         Policy::SideChat => {
-            let artifact_dir = self_artifact_dir(inner, id);
-            // Side chats share the active worktree with the main session: never edit workspace files.
-            if matches!(effective_kind(&v), Some("edit" | "delete" | "move"))
-                && !inside(&target_locations(&v, &artifact_dir), std::slice::from_ref(&artifact_dir))
-            {
-                let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
-                inner.notice(
-                    id,
-                    plyfold_i18n::tr!(
-                        "サイドチャットでは作業フォルダーのファイルを変更しないため、断りました: {title}",
-                        "Declined, because a side chat does not edit workspace files: {title}",
-                        "侧边对话不会更改工作区文件，因此已拒绝：{title}",
-                        "Rechazado, porque un chat paralelo no edita archivos del espacio de trabajo: {title}",
-                        "Recusado, porque um chat paralelo não edita arquivos do espaço de trabalho: {title}",
-                        "Refusé, car un chat parallèle ne modifie pas les fichiers de l'espace de travail : {title}",
-                        "거부된 이유는, 사이드 채팅 기능이 작업 공간 파일을 편집할 수 없기 때문입니다: {title}",
-                        "Отказано, поскольку дополнительная обработка файлов рабочей области не требуется: {title}"
-                    ),
-                );
-                return;
-            }
-            let mut read_roots = Vec::new();
-            if let Ok(rec) = inner.store.get_session(id) {
-                if let Some(wt) = rec.worktree_path {
-                    read_roots.push(PathBuf::from(wt));
-                }
-                if let Some(repo) = rec.repo_path {
-                    read_roots.push(PathBuf::from(repo));
-                }
-            }
-            read_roots.push(artifact_dir.clone());
-            if side_chat_auto_allows(&v, &read_roots, &artifact_dir) {
-                auto_allow_once = once.clone();
-            }
+            let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
+            inner.notice(
+                id,
+                plyfold_i18n::tr!(
+                    "サイドチャットは会話の内容だけで答えるため、断りました: {title}",
+                    "Declined, because a side chat answers from the conversation only: {title}",
+                    "侧边对话只根据对话内容回答，因此已拒绝：{title}",
+                    "Rechazado, porque un chat lateral responde solo a partir de la conversación: {title}",
+                    "Recusado, porque um chat lateral responde apenas com base na conversa: {title}",
+                    "Refusé, car un chat latéral répond uniquement à partir de la conversation : {title}",
+                    "사이드 채팅은 대화 내용만으로 답하므로 거부했습니다: {title}",
+                    "Отклонено: боковой чат отвечает только на основе разговора: {title}"
+                ),
+            );
+            return;
         }
         Policy::Chat => {
             let chat_roots = [inner.chat_dir(id), self_artifact_dir(inner, id)];
@@ -1053,11 +1015,7 @@ mod policy_tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         let (roots, none) = ([root.clone()], base.join("none"));
         let out = base.join("elsewhere").display().to_string();
-        let allowed = |call: Value| {
-            let by_level = workflow_allows(Access::ReadOnly, &call, &roots, &none);
-            assert_eq!(by_level, side_chat_auto_allows(&call, &roots, &none), "{call}");
-            by_level
-        };
+        let allowed = |call: Value| workflow_allows(Access::ReadOnly, &call, &roots, &none);
         let read = |input: Value| json!({ "toolCall": { "kind": "read", "rawInput": input } });
         for key in ["file_path", "notebook_path", "absolute_path", "dir_path", "directory"] {
             assert!(!allowed(read(json!({ (key): out }))), "{key}");
@@ -1091,7 +1049,6 @@ mod policy_tests {
             let call = |kind: &str| json!({ "toolCall": { "kind": kind, "rawInput": { (key): value, "patch": "*** Update File: /elsewhere/a" } } });
             for kind in ["edit", "delete", "move"] {
                 assert!(!workflow_allows(Access::FullAccess, &call(kind), &roots, &root), "{kind} {key}");
-                assert!(!side_chat_auto_allows(&call(kind), &roots, &root), "{kind} {key}");
                 assert!(!chat_auto_allows(&call(kind), &roots), "{kind} {key}");
             }
             assert!(!chat_auto_allows(&call("read"), &roots), "read {key}");

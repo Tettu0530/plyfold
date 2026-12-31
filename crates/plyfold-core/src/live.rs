@@ -86,8 +86,7 @@ pub(crate) enum Policy {
     Coding,
     /// Everyday conversation (chat folder + artifacts auto-allowed in Auto mode; commands/external ask)
     Chat,
-    /// Interactive side chat (workspace reads and artifacts auto-allowed in Auto mode;
-    /// other commands ask; workspace edits declined to avoid racing with the main session)
+    /// Side chat: answers from the conversation, without tools (see side_tools); declines all permission requests
     SideChat,
     /// Background automatic reviewer (non-interactive; declines all permission requests)
     DeclineAll,
