@@ -7,6 +7,10 @@
 //! - `mock-turns: [..]` on a line : scripts the session's next turns (fail or answer with a given text)
 //! - otherwise    : answers `echo: <prompt>`
 //!
+//! Environment:
+//! - `MOCK_HANG=1`   : every prompt hangs, including ones that do not contain the word `hang`
+//! - `MOCK_PID_FILE` : write this process id to the given path at start
+//!
 //! History is kept in `<cwd>/.plyfold-mock/<sessionId>.jsonl` and replayed on session/load.
 //! A pointer in the temp dir lets a later process `session/fork` or `session/list` that id (agents persist sessions outside the worktree).
 //! Also reports config options (model / effort / mode) and usage (usage_update, per-turn usage).
@@ -291,7 +295,7 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
         } else {
             outcome
         }
-    } else if text.split_whitespace().any(|word| word == "hang") {
+    } else if text.split_whitespace().any(|word| word == "hang") || std::env::var("MOCK_HANG").as_deref() == Ok("1") {
         // "claim-mode NAME hang": report a mode nobody chose
         if let Some(mode) = text.strip_prefix("claim-mode ").and_then(|rest| rest.split_whitespace().next()) {
             st.update(&sid, json!({"sessionUpdate": "current_mode_update", "currentModeId": mode}));
@@ -923,6 +927,9 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    if let Ok(path) = std::env::var("MOCK_PID_FILE") {
+        let _ = std::fs::write(path, std::process::id().to_string());
+    }
     let st = Arc::new(State::default());
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Ok(Some(line)) = lines.next_line().await {
