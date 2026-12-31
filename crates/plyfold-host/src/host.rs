@@ -192,6 +192,7 @@ impl Host {
 }
 
 /// Before anything makes an HTTPS client: without it, making one panics
+#[expect(deprecated, reason = "ring has no post-quantum key exchange. The other provider needs more tools to build, and the updater brings ring anyway")]
 pub fn install_tls() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }

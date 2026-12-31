@@ -882,7 +882,7 @@ mod tests {
 
         /// Both lists as an app that starts here reads them
         fn open(&self, secrets: &Arc<Kept>) -> (Links, Devices) {
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            crate::host::install_tls();
             (Links::new(&self.0, secrets.clone()), Devices::open(&self.0))
         }
 
@@ -987,7 +987,7 @@ mod tests {
 
     #[tokio::test]
     async fn two_computers_link_by_the_code_one_of_them_shows() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::host::install_tls();
         let ((here, _a), (there, _b)) = (crate::host::empty().await, crate::host::empty().await);
         let (own, address) = (crate::remote::served(&here.remote).await, crate::remote::served(&there.remote).await);
         let code = || serde_json::to_value(crate::remote::remote_pair(&there).unwrap()).unwrap()["code"].as_str().unwrap().to_string();
