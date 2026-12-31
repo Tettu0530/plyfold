@@ -48,6 +48,7 @@ pub mod plugins;
 pub mod prompt_file;
 mod pump;
 pub mod quota;
+mod read_commands;
 pub mod repos;
 mod resume;
 mod review;

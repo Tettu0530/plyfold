@@ -72,6 +72,8 @@ pub(crate) struct Live {
     /// The kind and tool name each tool call was announced with, by toolCallId. Some agents (Claude Code) leave
     /// both out of the permission request that follows, and the approval policies need them
     pub(crate) tool_calls: Mutex<HashMap<String, Announced>>,
+    /// Folders other than its own that commands let through may have left the agent's shell in
+    pub(crate) shell_dirs: Mutex<Vec<std::path::PathBuf>>,
     /// Permission policy for this session kind
     pub(crate) policy: Policy,
     /// The mailbox token handed to this agent; released when the agent stops

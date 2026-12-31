@@ -227,7 +227,7 @@ impl Engine {
             return Ok(());
         }
         Err(refused(
-            "The person did not agree to a session with full_access, so nothing was started. Do not ask again for the same task: delegate it with workspace_write (it can edit files but runs no commands) and run the commands yourself, or tell the person what needs full_access and why.",
+            "The person did not agree to a session with full_access, so nothing was started. Do not ask again for the same task: delegate it with workspace_write (it can edit files but runs only commands that read) and run the commands yourself, or tell the person what needs full_access and why.",
         ))
     }
 

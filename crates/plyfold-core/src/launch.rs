@@ -190,6 +190,7 @@ impl Engine {
                 dropped_turn: Mutex::new(None),
                 tasks: Mutex::new(HashSet::new()),
                 tool_calls: Mutex::new(HashMap::new()),
+                shell_dirs: Mutex::new(Vec::new()),
                 policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding),
                 mailbox_token: Mutex::new(None),
             });
