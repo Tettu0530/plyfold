@@ -1,13 +1,16 @@
 // The model, effort and mode pickers of a session or a draft
 
+import { useMemo } from "react";
+
 import type { ApprovalMode, Category, ConfigOption, SessionDetails } from "@/lib/types";
 import { useT } from "@/i18n";
-import { Hand, Repeat } from "lucide-react";
+import { Hand, Repeat, RotateCw } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ModelMenu } from "./ModelMenu";
-import { isDangerMode, ModeIcon, modeLabel } from "../icons";
+import { useStore } from "@/state/store";
+import { isDangerMode, ModeIcon, modeLabel, Spinner } from "../icons";
 import { CHIP_TRIGGER } from "./chip";
 import { Keys } from "../Keys";
 
@@ -27,9 +30,62 @@ export function modeChoices(info: SessionDetails | null): string[] {
 
 type SetOption = (c: Category, v: string) => void | Promise<void>;
 
-/** The model and effort of a session, one chip and one menu */
-export function ModelSelect({ agent, info, onSet, align }: { agent: string; info: SessionDetails | null; onSet: SetOption; align?: "start" | "end" }) {
-  return <ModelMenu agent={agent} model={option(info, "model")} effort={option(info, "thought_level")} onSet={onSet} align={align} />;
+/** The model and effort of a session, one chip and one menu. With `profile`, its list can be read again from the agent */
+export function ModelSelect({
+  agent,
+  profile,
+  info,
+  onSet,
+  align,
+}: {
+  agent: string;
+  profile?: string | null;
+  info: SessionDetails | null;
+  onSet: SetOption;
+  align?: "start" | "end";
+}) {
+  const read = useStore((s) => (profile ? s.optionReads[profile] : undefined));
+  const latest = useStore((s) => (profile ? s.infoCache[profile]?.config.find((o) => o.category === "model")?.choices : undefined));
+  const own = option(info, "model");
+  // A running agent keeps the list it started with; what the profile was found to offer since is added to it
+  const model = useMemo(() => {
+    const added = latest?.filter((c) => !own?.choices.some((o) => o.value === c.value)) ?? [];
+    return own && added.length ? { ...own, choices: [...own.choices, ...added] } : own;
+  }, [own, latest]);
+  const refresh = profile
+    ? { reading: !!read?.reading, error: read?.error ?? null, run: () => useStore.getState().refreshProfileOptions(profile, true) }
+    : undefined;
+  return <ModelMenu agent={agent} model={model} effort={option(info, "thought_level")} onSet={onSet} align={align} refresh={refresh} />;
+}
+
+/** In place of the model chip while a profile's models are not known: they are being read, or can be read again */
+export function ChoicesNote({ profile }: { profile: string }) {
+  const t = useT();
+  const read = useStore((s) => s.optionReads[profile]);
+  if (read?.reading) {
+    return (
+      <span role="status" className="flex min-w-0 items-center gap-1.5 px-1.5 text-xs text-muted-foreground">
+        <Spinner className="size-3 shrink-0" />
+        <span className="truncate">{t("draft.choicesReading")}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="flex min-w-0 items-center gap-0.5 text-xs text-muted-foreground">
+      <span className="min-w-0 truncate pl-1.5" title={read?.error ?? undefined}>
+        {t(read?.error ? "draft.choicesFailed" : "draft.choicesAfterStart")}
+      </span>
+      <button
+        type="button"
+        aria-label={t("composer.modelRefresh")}
+        title={t("composer.modelRefresh")}
+        onClick={() => useStore.getState().refreshProfileOptions(profile, true)}
+        className="flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-accent hover:text-foreground"
+      >
+        <RotateCw className="size-3.5" aria-hidden />
+      </button>
+    </span>
+  );
 }
 
 /**

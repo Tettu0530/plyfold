@@ -30,6 +30,8 @@ export const draft: Record<keyof typeof source, string> = {
   worktreeDetail: "새 브랜치의 worktree에서 작업합니다. 원래 폴더는 그대로입니다",
   inPlaceDetail: "이 폴더에서 바로 작업합니다. 변경 사항이 바로 반영됩니다",
   choicesAfterStart: "에이전트가 시작된 후 모델과 추론 수준 선택",
+  choicesReading: "모델을 가져오는 중…",
+  choicesFailed: "모델을 가져오지 못했습니다",
   firstPrompt: "첫 번째 프롬프트",
   firstPromptPlaceholder: "에이전트에게 맡길 작업 입력",
   chatPlaceholder: "질문 입력",

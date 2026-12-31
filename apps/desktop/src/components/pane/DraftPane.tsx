@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { COMPARE_MAX, listedRecords, modeIds, useIsGitFolder, useStore } from "@/state/store";
 import { profileTitle, ProviderLogo } from "../icons";
 import { CommandLayer } from "./CommandLayer";
-import { hasChoices, ModelSelect, ModeSelect } from "./SessionOptions";
+import { ChoicesNote, hasChoices, ModelSelect, ModeSelect } from "./SessionOptions";
 import { Transcript } from "./Transcript";
 import { readComposerDraft, saveComposerDraft } from "@/state/composerDrafts";
 
@@ -166,6 +166,12 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   useEffect(() => {
     if (draftProfile) useStore.getState().refreshProfileOptions(draftProfile);
   }, [draftProfile]);
+  // Of the compared ones, only those nothing is known of
+  const compared = draft?.compare;
+  useEffect(() => {
+    const { infoCache, refreshProfileOptions } = useStore.getState();
+    for (const name of compared ?? []) if (!infoCache[name]) refreshProfileOptions(name);
+  }, [compared]);
   const savedEffort = useStore((s) => (draft?.profile ? s.effort.profiles[draft.profile] : undefined));
   const infoCache = useStore((s) => s.infoCache);
   const savedEfforts = useStore((s) => s.effort.profiles);
@@ -330,10 +336,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                 }
                 actions={
                   <>
-                    {ownChoices && <ModelSelect agent={current?.agent ?? ""} info={info} onSet={choose} align="end" />}
-                    {ownChoices && startKind !== "conversation" && draft.profile && !hasChoices(info) && (
-                      <span className="min-w-0 truncate px-1.5 text-xs text-muted-foreground">{t("draft.choicesAfterStart")}</span>
-                    )}
+                    {ownChoices && <ModelSelect agent={current?.agent ?? ""} profile={draft.profile} info={info} onSet={choose} align="end" />}
+                    {ownChoices && draft.profile && !hasChoices(info) && <ChoicesNote profile={draft.profile} />}
                     {/* The queue is this computer's */}
                     {!pc && !draft.chat && !activePicks && !continueMode && !ultraMode && (
                       <button
@@ -449,6 +453,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                           </span>
                           <CompareChoices
                             agent={profile?.agent ?? ""}
+                            profile={name}
                             info={shown}
                             onSet={(c, v) => updateDraft(id, { compareChoices: { ...draft.compareChoices, [name]: { ...chosen, [c]: v } } })}
                           />
@@ -574,13 +579,22 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
 }
 
 /** One compared profile's model, effort and mode, in a row of the list above the input */
-function CompareChoices({ agent, info, onSet }: { agent: string; info: SessionDetails | null; onSet: (c: Category, v: string) => void }) {
-  const t = useT();
+function CompareChoices({
+  agent,
+  profile,
+  info,
+  onSet,
+}: {
+  agent: string;
+  profile: string;
+  info: SessionDetails | null;
+  onSet: (c: Category, v: string) => void;
+}) {
   return (
     <div className="flex min-w-0 items-center gap-0.5 text-xs">
-      <ModelSelect agent={agent} info={info} onSet={onSet} />
+      <ModelSelect agent={agent} profile={profile} info={info} onSet={onSet} />
       <ModeSelect info={info} onSet={onSet} />
-      {!hasChoices(info) && <span className="px-1.5 text-muted-foreground">{t("draft.choicesAfterStart")}</span>}
+      {!hasChoices(info) && <ChoicesNote profile={profile} />}
     </div>
   );
 }

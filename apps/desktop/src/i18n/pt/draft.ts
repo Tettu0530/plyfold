@@ -30,6 +30,8 @@ export const draft: Record<keyof typeof source, string> = {
   worktreeDetail: "Trabalha num worktree com um novo ramo. A pasta não muda",
   inPlaceDetail: "Trabalha diretamente nesta pasta. As alterações ficam aqui",
   choicesAfterStart: "Escolha o modelo e o esforço depois que o agente iniciar",
+  choicesReading: "Obtendo os modelos…",
+  choicesFailed: "Não foi possível obter os modelos",
   firstPrompt: "Prompt inicial",
   firstPromptPlaceholder: "Descreva uma tarefa para o agente",
   chatPlaceholder: "Faça uma pergunta",

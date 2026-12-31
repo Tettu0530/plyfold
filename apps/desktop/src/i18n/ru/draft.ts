@@ -31,6 +31,8 @@ export const draft: Record<keyof typeof source, string> = {
   worktreeDetail: "Работает в worktree на новой ветке. Сама папка не меняется",
   inPlaceDetail: "Работает прямо в этой папке. Изменения вносятся сразу",
   choicesAfterStart: "Модель и глубину рассуждений можно выбрать после запуска агента",
+  choicesReading: "Загрузка моделей…",
+  choicesFailed: "Не удалось получить модели",
   firstPrompt: "Первый запрос:",
   firstPromptPlaceholder: "Опишите задачу для агента",
   chatPlaceholder: "Задайте вопрос",

@@ -243,18 +243,21 @@ export const useStore = create<State>((rawSet, get, storeApi) => {
     composerInsert: null,
     insertIntoComposer: (scope, text) => set({ composerInsert: { scope, text, n: ++inserts } }),
     insertTaken: (n) => set((s) => (s.composerInsert?.n === n ? { composerInsert: null } : s)),
-    refreshProfileOptions: (profile) => {
-      if (!inTauri || freshOptions.has(profile)) return;
+    optionReads: {},
+    refreshProfileOptions: (profile, again = false) => {
+      if (!inTauri || get().optionReads[profile]?.reading || (freshOptions.has(profile) && !again)) return;
       freshOptions.add(profile);
+      const done = (reading: boolean, error: string | null) => (s: State) => ({ optionReads: { ...s.optionReads, [profile]: { reading, error } } });
+      set(done(true, null));
       void api.profileOptions(profile).then(
         (info) =>
           set((s) => {
             const infoCache = maybeUpdateInfoCache(s.infoCache, profile, info);
-            return infoCache ? { infoCache } : s;
+            return { ...done(false, null)(s), ...(infoCache ? { infoCache } : {}) };
           }),
-        // Not reachable (signed out, no key, offline): not tried again this run, so a broken profile does not start
-        // its agent every time the new session screen shows it
-        () => {},
+        // Not reachable (signed out, no key, offline): tried again only when asked to, so a broken profile does not
+        // start its agent every time the new session screen shows it
+        (e: unknown) => set(done(false, String(e).replace(/^Error: /, ""))),
       );
     },
 

@@ -60,6 +60,7 @@ export const composer: Record<keyof typeof source, string> = {
   modelSearch: "搜索模型或输入 ID",
   modelUseId: "使用 {id}",
   modelEmpty: "没有匹配的模型",
+  modelRefresh: "刷新模型列表",
   effortLabel: "推理强度",
   approvalAuto: "自动",
   approvalAsk: "默认",

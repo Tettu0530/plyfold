@@ -30,6 +30,8 @@ export const draft: Record<keyof typeof source, string> = {
   worktreeDetail: "在新分支的 worktree 中工作，原文件夹保持不变",
   inPlaceDetail: "直接在此文件夹中工作，更改会立即生效",
   choicesAfterStart: "启动后可选择模型和推理强度",
+  choicesReading: "正在获取模型…",
+  choicesFailed: "无法获取模型",
   firstPrompt: "初始提示词",
   firstPromptPlaceholder: "描述要交给智能体的任务",
   chatPlaceholder: "输入问题",

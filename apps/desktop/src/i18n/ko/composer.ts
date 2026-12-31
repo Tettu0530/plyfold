@@ -60,6 +60,7 @@ export const composer: Record<keyof typeof source, string> = {
   modelSearch: "모델 검색 또는 ID 입력",
   modelUseId: "{id} 사용",
   modelEmpty: "일치하는 모델이 없습니다",
+  modelRefresh: "모델 목록 새로 고침",
   effortLabel: "추론 수준",
   approvalAuto: "자동",
   approvalAsk: "기본값",

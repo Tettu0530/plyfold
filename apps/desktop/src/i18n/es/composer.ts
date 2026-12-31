@@ -60,6 +60,7 @@ export const composer: Record<keyof typeof source, string> = {
   modelSearch: "Busca un modelo o escribe un ID",
   modelUseId: "Usar {id}",
   modelEmpty: "No hay modelos coincidentes",
+  modelRefresh: "Actualizar los modelos",
   effortLabel: "Esfuerzo",
   approvalAuto: "Automático",
   approvalAsk: "Predeterminado",

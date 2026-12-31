@@ -428,7 +428,9 @@ export interface State extends PaneTabs {
    * Read what a profile's agent offers now, once per run of the app, when no session of it has reported yet. The
    * remembered options are what pickers show before a session starts; a CLI or provider update can add a model
    */
-  refreshProfileOptions: (profile: string) => void;
+  refreshProfileOptions: (profile: string, again?: boolean) => void;
+  /** Reading a profile's options from its agent: under way, or why the last try failed */
+  optionReads: Record<string, { reading: boolean; error: string | null }>;
   /** Open the side chat and put a quote of an answer in its input, ready for a question about it */
   askSideChat: (mainId: string, answer: string) => Promise<void>;
   /** What the next message of a session replies to (in a side chat, the answer the question is about), by session id */

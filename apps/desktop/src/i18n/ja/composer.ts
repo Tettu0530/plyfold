@@ -58,6 +58,7 @@ export const composer = {
   modelSearch: "モデルを検索、または ID を入力",
   modelUseId: "{id} を使う",
   modelEmpty: "一致するモデルはありません",
+  modelRefresh: "モデル一覧を更新",
   effortLabel: "エフォート",
   approvalAuto: "自動",
   approvalAsk: "デフォルト",

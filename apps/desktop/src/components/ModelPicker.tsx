@@ -1,5 +1,5 @@
 // Choosing a model by what its provider lists, before any CLI has started. A name that is not listed can be typed
-import { ChevronDown, Plus, Search } from "lucide-react";
+import { ChevronDown, Plus, RotateCw, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
@@ -33,18 +33,24 @@ export function ModelPicker({
   const list = useRef<HTMLDivElement>(null);
   const asked = useRef(0);
 
-  const toggle = (o: boolean) => {
-    setOpen(o);
+  const read = () => {
     const n = ++asked.current;
-    if (!o) return;
-    setQuery("");
-    setActive(0);
     setModels(null);
     setError(null);
     load().then(
       (m) => n === asked.current && setModels(m),
       (e: unknown) => n === asked.current && setError(String(e)),
     );
+  };
+  const toggle = (o: boolean) => {
+    setOpen(o);
+    if (!o) {
+      asked.current++;
+      return;
+    }
+    setQuery("");
+    setActive(0);
+    read();
   };
 
   const loading = open && !models && !error;
@@ -79,7 +85,7 @@ export function ModelPicker({
         </button>
       </PopoverTrigger>
       <PopoverContent inset="compact" align="end" className={cn(POPOVER_FIT, "z-[58] w-[min(24rem,calc(100vw-2rem))] gap-1")}>
-        <label className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-input px-2 focus-within:border-ring">
+        <div className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-input px-2 focus-within:border-ring">
           <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           <input
             {...PLAIN_TEXT}
@@ -107,7 +113,17 @@ export function ModelPicker({
             }}
             className="min-w-0 grow bg-transparent font-mono text-xs outline-none placeholder:font-sans placeholder:text-muted-foreground"
           />
-        </label>
+          <button
+            type="button"
+            aria-label={t("composer.modelRefresh")}
+            title={t("composer.modelRefresh")}
+            disabled={loading}
+            onClick={read}
+            className="-mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            {loading ? <Spinner className="size-3.5" /> : <RotateCw className="size-3.5" aria-hidden />}
+          </button>
+        </div>
         {loading && (
           <p role="status" className="m-0 shrink-0 px-2 py-1.5 text-xs text-muted-foreground">
             {t("profiles.modelsLoading")}

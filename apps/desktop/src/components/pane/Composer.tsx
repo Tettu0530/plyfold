@@ -406,7 +406,7 @@ export const Composer = memo(function Composer({
               />
             )}
             {/* The side chat keeps the main session's model and effort: changing them would drop the prompt cache it shares */}
-            {!noPickers && <ModelSelect agent={agent} info={info} onSet={onSet} align="end" />}
+            {!noPickers && <ModelSelect agent={agent} profile={ownProfile} info={info} onSet={onSet} align="end" />}
             {stopMode ? (
               <button type="button" aria-label={t("composer.stopEsc")} title={t("composer.stopEsc")} onClick={onStop} className={COMPOSER_PRIMARY_BUTTON}>
                 <Square className="size-3 fill-current" aria-hidden />

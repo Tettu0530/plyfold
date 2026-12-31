@@ -28,6 +28,8 @@ export const draft = {
   worktreeDetail: "新しいブランチの worktree で作業します。元のフォルダーは変わりません",
   inPlaceDetail: "このフォルダーで直接作業します。変更はそのまま反映されます",
   choicesAfterStart: "モデルとエフォートは起動後に選択できます",
+  choicesReading: "モデルを取得しています…",
+  choicesFailed: "モデルを取得できませんでした",
   firstPrompt: "初期プロンプト",
   firstPromptPlaceholder: "エージェントに任せる作業を入力",
   chatPlaceholder: "質問や相談を入力",

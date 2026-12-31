@@ -1,6 +1,6 @@
 // Model and effort in one chip and one menu: the models, then "Effort ›" opening the effort levels to the side.
 // Agents with only one of the two get just that list.
-import { Check, ChevronRight, CornerDownLeft, Search } from "lucide-react";
+import { Check, ChevronRight, CornerDownLeft, RotateCw, Search } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 
@@ -84,6 +84,7 @@ export function ModelMenu({
   effort,
   onSet: send,
   align = "start",
+  refresh,
 }: {
   agent: string;
   model: ConfigOption | null | undefined;
@@ -92,6 +93,8 @@ export function ModelMenu({
   onSet: (category: "model" | "thought_level", value: string) => void | Promise<void>;
   /** The edge of the chip the menu lines up with; "end" inside the input, where the chip is also as tall as the buttons */
   align?: "start" | "end";
+  /** Reads the list again from the agent */
+  refresh?: { reading: boolean; error: string | null; run: () => void };
 }) {
   const t = useT();
   const inside = align === "end";
@@ -153,7 +156,28 @@ export function ModelMenu({
                   }
                 }}
               />
+              {refresh && (
+                <button
+                  type="button"
+                  aria-label={t("composer.modelRefresh")}
+                  title={t("composer.modelRefresh")}
+                  aria-busy={refresh.reading || undefined}
+                  disabled={refresh.reading}
+                  onClick={refresh.run}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+                  }}
+                  className="-mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  {refresh.reading ? <Spinner className="size-3.5" /> : <RotateCw className="size-3.5" aria-hidden />}
+                </button>
+              )}
             </div>
+          )}
+          {searchable && refresh?.error && (
+            <p role="alert" className="m-0 max-w-72 shrink-0 px-2 pb-1 text-xs wrap-anywhere text-muted-foreground">
+              {t("profiles.providerModelsFailed", { error: refresh.error })}
+            </p>
           )}
           <div className={SCROLL}>
             {model ? (
