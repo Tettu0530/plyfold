@@ -402,7 +402,7 @@ impl Engine {
         Some(info)
     }
 
-    /// Change the no-response timeout, including for turns already in progress.
+    /// Change the no-response timeout, including for turns already in progress. Zero: never treated as unresponsive
     pub fn set_stall_after(&self, d: Duration) {
         self.inner.stall_after_ms.store(d.as_millis() as u64, Ordering::SeqCst);
         for live in self.inner.live.lock().unwrap().values() {

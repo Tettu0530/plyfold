@@ -29,7 +29,7 @@ struct Cli {
     /// State directory (default: the app's, ~/.local/share/plyfold on Linux and ~/Library/Application Support/plyfold on macOS)
     #[arg(long, global = true)]
     state_dir: Option<PathBuf>,
-    /// Mark a turn as stalled if nothing arrives for this many seconds
+    /// Mark a turn as stalled if nothing arrives for this many seconds (0: never)
     #[arg(long, global = true, default_value_t = 120)]
     stall_secs: u64,
     #[command(subcommand)]

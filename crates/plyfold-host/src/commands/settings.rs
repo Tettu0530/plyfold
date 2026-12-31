@@ -15,7 +15,7 @@ pub struct AppSettings {
     pub editor: String,
     /// After merging into main, stop the agent and delete the worktree and branch
     pub(crate) cleanup_after_merge: bool,
-    /// Treat the agent as unresponsive if nothing arrives for this long during a turn
+    /// Treat the agent as unresponsive if nothing arrives for this long during a turn. 0: never
     pub(crate) stall_seconds: u64,
     /// Start new sessions in a worktree
     pub(crate) worktree_default: bool,
@@ -134,6 +134,9 @@ fn is_theme(name: &str) -> bool {
     name == SYSTEM_THEME || THEMES.contains(&name) || plugin.is_some_and(|(p, t)| valid_name(p) && valid_name(t))
 }
 
+/// The longest no-response timeout the settings screen offers (9999 minutes)
+const MAX_STALL_SECONDS: u64 = 9999 * 60;
+
 /// How long a session may sit idle before its agent is stopped (None: never)
 pub(crate) fn suspend_after(settings: &AppSettings) -> Option<Duration> {
     (settings.suspend_after_minutes > 0).then(|| Duration::from_secs(u64::from(settings.suspend_after_minutes) * 60))
@@ -204,16 +207,16 @@ pub(crate) fn save_settings(state: &Host, settings: AppSettings) -> CmdResult<()
             settings.editor
         ));
     }
-    if !(30..=3600).contains(&settings.stall_seconds) {
+    if settings.stall_seconds != 0 && !(30..=MAX_STALL_SECONDS).contains(&settings.stall_seconds) {
         return Err(plyfold_i18n::tr!(
-            "無応答とみなすまでの時間は 30 秒から 1 時間までです",
-            "The no-response timeout must be between 30 seconds and 1 hour",
-            "判定为无响应的时间须在 30 秒到 1 小时之间",
-            "El tiempo de espera sin respuesta debe estar entre 30 segundos y 1 hora",
-            "O tempo limite sem resposta deve estar entre 30 segundos e 1 hora",
-            "Le délai d'inactivité doit être compris entre 30 secondes et 1 heure",
-            "응답 대기 제한은 30초에서 1시간 사이여야 합니다",
-            "Время ожидания должно быть от 30 секунд до 1 часа"
+            "無応答とみなすまでの時間は 30 秒から 9999 分までです。0 で無制限になります",
+            "The no-response timeout must be between 30 seconds and 9999 minutes, or 0 for no limit",
+            "判定为无响应的时间须在 30 秒到 9999 分钟之间，0 表示不限制",
+            "El tiempo de espera sin respuesta debe estar entre 30 segundos y 9999 minutos, o ser 0 para no tener límite",
+            "O tempo limite sem resposta deve estar entre 30 segundos e 9999 minutos, ou ser 0 para não ter limite",
+            "Le délai d'inactivité doit être compris entre 30 secondes et 9999 minutes, ou être 0 pour aucune limite",
+            "응답 대기 제한은 30초에서 9999분 사이여야 하며, 0이면 제한이 없습니다",
+            "Время ожидания должно быть от 30 секунд до 9999 минут, 0 — без ограничения"
         ));
     }
     if !(80..=150).contains(&settings.ui_scale) {

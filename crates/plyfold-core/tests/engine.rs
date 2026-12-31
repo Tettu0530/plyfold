@@ -1328,6 +1328,19 @@ async fn stall_deadline_changes_during_a_turn_and_waits_for_permission() {
     eng.cancel(&s.id).await.unwrap();
     wait_for(&mut rx, |e| is_status(e, Status::Idle)).await;
 
+    eng.set_stall_after(Duration::ZERO);
+    eng.prompt(&s.id, "hang").await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), wait_for(&mut rx, |e| is_status(e, Status::Stalled))).await.is_err(),
+        "without a limit no silence is too long"
+    );
+    eng.set_stall_after(Duration::from_millis(75));
+    tokio::time::timeout(Duration::from_millis(750), wait_for(&mut rx, |e| is_status(e, Status::Stalled)))
+        .await
+        .expect("a limit set again should count for the turn in progress");
+    eng.cancel(&s.id).await.unwrap();
+    wait_for(&mut rx, |e| is_status(e, Status::Idle)).await;
+
     eng.set_stall_after(Duration::from_secs(60));
     eng.prompt(&s.id, "permission").await.unwrap();
     let EngineEvent::PermissionRequested { permission_id, .. } = wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionRequested { .. })).await else {
