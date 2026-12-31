@@ -385,7 +385,16 @@ mod tests {
 
         // One that was killed left its socket
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
-        assert!(matches!(ask::<Value>(dir.path(), &Ask::Devices).await, Err(AskError::NotRunning)));
+        // A program that another test starts at this moment holds a copy of it until it runs
+        let mut answer = ask::<Value>(dir.path(), &Ask::Devices).await;
+        for _ in 0..100 {
+            if matches!(answer, Err(AskError::NotRunning)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            answer = ask::<Value>(dir.path(), &Ask::Devices).await;
+        }
+        assert!(matches!(answer, Err(AskError::NotRunning)), "{answer:?}");
         drop(open(&host, server()).unwrap());
         // Something else in its place is not taken away
         std::fs::write(&path, "mine").unwrap();
