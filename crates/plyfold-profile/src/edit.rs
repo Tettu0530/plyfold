@@ -277,6 +277,18 @@ pub fn describe(name: &str, def: &ProfileDef) -> ProfileForm {
     }
 }
 
+/// The same profile with another model, or `None` when it has no custom endpoint the form knows (one written by hand may
+/// hold what the form would drop). Its MCP servers stay as they are: the form does not carry their secrets
+pub fn with_model(name: &str, def: &ProfileDef, model: &str) -> Result<Option<ProfileDef>, ProfileError> {
+    let form = describe(name, def);
+    if form.auth != AuthKind::Custom {
+        return Ok(None);
+    }
+    let mut changed = to_def(&ProfileForm { model: Some(model.into()), ..form }, Some(def))?;
+    changed.mcp = def.mcp.clone();
+    Ok(Some(changed))
+}
+
 /// Builds a definition from the UI form, keeping fields of the existing definition that the UI does not handle
 pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<ProfileDef, ProfileError> {
     let mut def = existing.cloned().unwrap_or_default();
@@ -931,5 +943,35 @@ mod tests {
         assert_eq!(doc["provider"]["plyfold"]["options"]["baseURL"], "https://gw.example.com/v1");
         // The form shows what was typed
         assert_eq!(describe("p", &def), f);
+    }
+
+    #[test]
+    fn another_model_leaves_the_rest_of_a_profile_alone() {
+        for (agent, url) in [("claude", "https://gw.test/api"), ("codex", "https://gw.test/v1"), ("opencode", "https://gw.test/v1")] {
+            let form = ProfileForm {
+                name: "p".into(),
+                agent: agent.into(),
+                label: Some("P".into()),
+                auth: AuthKind::Custom,
+                base_url: Some(url.into()),
+                isolate: true,
+                config_dir: None,
+                command: None,
+                mcp: Vec::new(),
+                fallback: None,
+                provider: None,
+                model: Some("old".into()),
+            };
+            let old = to_def(&form, None).unwrap();
+            let new = with_model("p", &old, "org/new:free").unwrap().unwrap();
+            let read = describe("p", &new);
+            assert_eq!(read.model.as_deref(), Some("org/new:free"), "{agent}");
+            assert_eq!(read.base_url.as_deref(), Some(url), "{agent}");
+            assert_eq!((new.keys, new.isolate, new.label), (old.keys.clone(), old.isolate, old.label.clone()), "{agent}");
+            assert!(with_model("p", &old, "two words").is_err(), "{agent}");
+        }
+        let by_hand =
+            ProfileDef { agent: "claude".into(), env: [("ANTHROPIC_BASE_URL".to_string(), "http://localhost".to_string())].into(), ..Default::default() };
+        assert!(with_model("p", &by_hand, "m").unwrap().is_none());
     }
 }

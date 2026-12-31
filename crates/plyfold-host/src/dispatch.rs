@@ -365,6 +365,8 @@ commands! {
     async profiles::delete_profile(name);
     async profiles::profile_options(name);
     async profiles::check_profile(name);
+    async profiles::profile_models(name);
+    sync profiles::set_profile_model(name, model);
 
     async plugins::list_plugins(repos);
     async plugins::approve_plugin(repo, id, hash);
@@ -375,6 +377,7 @@ commands! {
     async plugins::expand_plugin_command(id, name, args);
     async plugins::list_providers();
     async plugins::provider_models(provider, key, profile);
+    async plugins::endpoint_models(agent, base_url, key, profile);
     async plugins::preview_plugin_package(path);
     async plugins::install_plugin_package(token, id);
     sync plugins::discard_plugin_package(token);

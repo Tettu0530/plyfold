@@ -119,6 +119,8 @@ export interface Draft {
   compare?: string[] | null;
   /** Comparing: the model / effort / mode chosen for each profile (applied to that profile's session right after start) */
   compareChoices?: Record<string, Partial<Record<Category, string>>>;
+  /** `error` is from starting the agent, not from preparing the session */
+  agentFailed?: boolean;
   retryInput?: { text: string; attachments: Attached[]; recipients?: SessionRecipient[] };
   /** The first prompt, shown in place of the draft while the session starts */
   startingPrompt?: TranscriptItem;

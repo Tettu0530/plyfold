@@ -13,6 +13,8 @@ import { cn } from "@/lib/utils";
 import { useStore, isListedRecord } from "@/state/store";
 import { agentName, ProfileOption, profileTitle, ProviderLogo, Spinner } from "./icons";
 import { Screen } from "./Screen";
+import { MODEL_AGENTS } from "@/state/profileModel";
+import { ModelPicker } from "./ModelPicker";
 import { ProviderChoice, ProviderKeyLink, useProviderModels, useProviders, providerFamily } from "./ProviderPicker";
 import { Segmented } from "./Segmented";
 import { supportsQuota } from "./quotaParts";
@@ -500,7 +502,6 @@ interface EditorProps {
 }
 
 /** Agents a profile can set the model of (plyfold-profile's edit.rs knows how) */
-const MODEL_AGENTS = ["claude", "codex", "opencode"];
 /** Example paths shown in the empty command and config directory fields (paths, so not translated) */
 const COMMAND_EXAMPLE: Record<string, string> = { claude: "~/bin/claude-agent-acp", codex: "~/bin/codex-acp", opencode: "~/.opencode/bin/opencode" };
 const CONFIG_DIR_EXAMPLE: Record<string, string> = {
@@ -692,15 +693,29 @@ export function Editor({ agent, name, sessions, check, onCheck, onSaved, onDelet
 
       {MODEL_AGENTS.includes(agent) && (
         <Field label={t("profiles.model")} htmlFor="pf-model">
-          <Input
-            id="pf-model"
-            value={form.model ?? ""}
-            placeholder={t("profiles.modelPlaceholder")}
-            onChange={(e) => set({ model: e.target.value || null })}
-            className="h-8 font-mono text-xs"
-            // The provider's models are offered as the name is typed
-            list={providerModels.models?.length ? "pf-model-list" : undefined}
-          />
+          <div className="flex gap-2">
+            <Input
+              id="pf-model"
+              value={form.model ?? ""}
+              placeholder={t("profiles.modelPlaceholder")}
+              onChange={(e) => set({ model: e.target.value || null })}
+              className="h-8 font-mono text-xs"
+              // The provider's models are offered as the name is typed
+              list={providerModels.models?.length ? "pf-model-list" : undefined}
+            />
+            {form.auth === "custom" && (
+              <ModelPicker
+                load={() =>
+                  provider?.models
+                    ? api.providerModels(provider.id, key?.trim() || null, key?.trim() ? null : name)
+                    : api.endpointModels(agent, form.base_url ?? "", key?.trim() || null, key?.trim() ? null : name)
+                }
+                value={form.model ?? null}
+                disabled={!form.base_url?.trim()}
+                onPick={(model) => set({ model })}
+              />
+            )}
+          </div>
           {providerModels.models && (
             <datalist id="pf-model-list">
               {providerModels.models.map((m) => (

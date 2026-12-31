@@ -231,6 +231,7 @@ export const pane = {
   previewNew: "ブラウザ",
   previewStart: "上の欄に URL を入力すると開きます。",
   viewChanges: "Git と変更を見る",
+  modelFix: "プロバイダーにモデルがない場合は、{profile} のモデルを選び直して再試行できます。",
   resumeAt: "利用上限に達しました。{when} に同じキーで自動再開します。",
   resumeNow: "今すぐ再開",
   resumeCancel: "自動再開をキャンセル",

@@ -12,16 +12,25 @@ use super::manifest::check_url;
 /// Largest response read from a provider
 const MAX_RESPONSE: usize = 1024 * 1024;
 
-/// GET a provider URL with the key as a bearer token. The system curl does the request (no TLS stack is bundled);
-/// the key goes in on stdin, never on the command line
+/// Longest name of a model
+pub(super) const MODEL_NAME_MAX: usize = 200;
+
+/// GET a provider URL with the key as a bearer token
 pub async fn fetch_json(url: &str, key: &str) -> Result<Value, String> {
-    use tokio::io::AsyncWriteExt;
     check_url(url)?;
-    if key.contains(['\r', '\n']) {
+    get_json(url, &[format!("Authorization: Bearer {key}")], false).await
+}
+
+/// GET JSON. The system curl does the request (no TLS stack is bundled), and follows no redirect; the headers go in on
+/// stdin, so a key is never on the command line. `http`: an address without TLS will do (the person's own endpoint)
+pub(super) async fn get_json(url: &str, headers: &[String], http: bool) -> Result<Value, String> {
+    use tokio::io::AsyncWriteExt;
+    if headers.iter().any(|h| h.contains(['\r', '\n'])) {
         return Err("the key contains a line break".into());
     }
     let mut child = plyfold_acp::agent_command("curl")
-        .args(["-sS", "-f", "--max-time", "15", "--proto", "=https", "--max-filesize", "1048576", "-H", "@-", "-H", "Accept: application/json", url])
+        .args(["-sS", "-f", "--globoff", "--max-time", "15", "--proto", if http { "=http,https" } else { "=https" }])
+        .args(["--max-filesize", "1048576", "-H", "@-", "-H", "Accept: application/json", url])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -29,7 +38,7 @@ pub async fn fetch_json(url: &str, key: &str) -> Result<Value, String> {
         .spawn()
         .map_err(|e| format!("curl: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("curl: no stdin")?;
-    stdin.write_all(format!("Authorization: Bearer {key}\n").as_bytes()).await.map_err(|e| e.to_string())?;
+    stdin.write_all(headers.iter().map(|h| format!("{h}\n")).collect::<String>().as_bytes()).await.map_err(|e| e.to_string())?;
     drop(stdin);
     let out = tokio::time::timeout(std::time::Duration::from_secs(20), child.wait_with_output())
         .await

@@ -229,6 +229,7 @@ export const pane: Record<keyof typeof source, string> = {
   previewNew: "Браузер",
   previewStart: "Введите URL-адрес в поле выше, чтобы открыть его",
   viewChanges: "Просмотр Git-а и изменений",
+  modelFix: "Если у провайдера нет этой модели, выберите для {profile} другую и повторите попытку.",
   resumeAt: "Приходит к лимиту использования. Возобновляется с той же клавиши в {when}",
   resumeNow: "Продолжить работу",
   resumeCancel: "Отмена автоматического возобновления",

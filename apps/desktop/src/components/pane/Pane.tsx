@@ -43,6 +43,7 @@ import { UltraStarting } from "./UltraStarting";
 import { PaneMenu } from "./PaneMenu";
 import { useKeys } from "@/state/keys";
 import { PlyfoldMark } from "../Logo";
+import { SessionModelFix } from "./ModelFix";
 import { ResumeBar } from "./ResumeBar";
 import { SessionSidePanel } from "./SessionSidePanel";
 import { SetupBar } from "./SetupBar";
@@ -356,6 +357,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             <WorkflowQuestions sessionId={id} />
             <SetupBar sessionId={id} />
             <HandoffCard sessionId={id} />
+            <SessionModelFix id={id} />
             {ultraGoal !== null && <UltraWorkflowStart key={ultraKey} sessionId={id} {...ultraGoal} onClose={() => setUltraGoal(null)} />}
           </div>
 

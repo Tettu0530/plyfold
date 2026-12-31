@@ -8,6 +8,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Create a new project from the sidebar, the folder picker or the search: give it a name and a location, and Plyfold makes the folder with a git repository in it and opens a new session there.
 - Arrange the projects in the sidebar: right-click one to start a session in it, rename it, move it up or down, or hide it. A hidden project still shows its sessions that are open, at work or unread, and comes back from the list options. Which projects are folded is remembered.
+- For a custom provider, a profile's models are listed by asking the provider itself, so one can be chosen before the CLI has ever started. When an agent with a custom provider cannot start, or the model is refused, another model can be chosen right there; it is saved to the profile and the agent starts again.
 - `@` also names a skill, from the repository, your home folder or a Claude Code plugin. Its `SKILL.md` goes with the message, so it works with every agent.
 
 ### Changed
@@ -19,6 +20,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - A delegated or workflow session without full access can run commands that only read, such as `git log`, `grep` and `cat`, inside its folder. Anything else is still declined.
 - The built-in Open Artifact is updated from 0.20.0 to 0.23.0, where it was renamed Open Artifacts. Artifacts made before stay where they are, and links to them in older conversations still open.
 - Open Artifacts 0.23 can upload an artifact to a share service on the web. In Plyfold that is off.
+
+### Fixed
+
+- The button to the end of a conversation no longer stays, doing nothing, when the whole conversation fits.
+- An OpenCode profile with a custom provider is recognized as one.
 
 ## [0.34.0] - 2026-12-30
 

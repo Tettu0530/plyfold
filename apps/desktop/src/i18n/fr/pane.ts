@@ -235,6 +235,7 @@ export const pane: Record<keyof typeof source, string> = {
   previewNew: "Navigateur",
   previewStart: "Saisissez une URL dans le champ ci-dessus pour l'ouvrir.",
   viewChanges: "Voir Git et les modifications",
+  modelFix: "Si le fournisseur n’a pas ce modèle, choisissez-en un autre pour {profile} et réessayez.",
   resumeAt: "Limite d'utilisation atteinte. Reprise avec la même clé à {when}.",
   resumeNow: "Reprendre maintenant",
   resumeCancel: "Annuler la reprise automatique",

@@ -362,6 +362,11 @@ export const api = {
   sourceItems: (dir: string, repo: string | null, source: string, query: string) => invoke<SourceItem[]>("source_items", { dir, repo, source, query }),
   openInEditor: (id: string) => invoke<string>("open_in_editor", { id }),
   discardSessionChanges: (id: string) => invoke<void>("discard_session_changes", { id }),
+  /** The models a custom endpoint lists itself. Without a key, the profile's saved one, for the address saved with it */
+  endpointModels: (agent: string, baseUrl: string, key: string | null, profile: string | null) =>
+    invoke<ProviderModel[]>("endpoint_models", { agent, baseUrl, key, profile }),
+  profileModels: (name: string) => invoke<ProviderModel[]>("profile_models", { name }),
+  setProfileModel: (name: string, model: string) => invoke<void>("set_profile_model", { name, model }),
   profileDetail: (name: string) => invoke<ProfileDetail>("profile_detail", { name }),
   saveProfile: (form: ProfileForm, original: string | null) => invoke<void>("save_profile", { form, original }),
   setProfileKey: (name: string, value: string) => invoke<void>("set_profile_key", { name, value }),

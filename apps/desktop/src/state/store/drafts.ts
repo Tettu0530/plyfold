@@ -93,7 +93,7 @@ export const draftActions = (set: SetState, get: GetState) =>
               Date.now(),
             )
           : undefined;
-      get().updateDraft(id, { busy: true, error: null, startingPrompt });
+      get().updateDraft(id, { busy: true, error: null, agentFailed: undefined, startingPrompt });
       try {
         if (!mayUse(d.repo) && !(await askTrust(d.repo))) {
           get().updateDraft(id, { busy: false, startingPrompt: undefined });
@@ -271,7 +271,7 @@ export const draftActions = (set: SetState, get: GetState) =>
               ? { kind: "user", text: profileInstruction(prompt, recipients, body), attachments: previews, at: Date.now(), profiles: recipients }
               : promptItem(body, previews, Date.now())
           : undefined;
-      get().updateDraft(id, { busy: true, error: null, startingPrompt });
+      get().updateDraft(id, { busy: true, error: null, agentFailed: undefined, startingPrompt });
       let createdId: string | undefined;
       const showSession = (record: SessionRecord) => {
         createdId = record.id;
@@ -349,6 +349,7 @@ export const draftActions = (set: SetState, get: GetState) =>
                   ...d,
                   busy: false,
                   error: String(e),
+                  agentFailed: true,
                   retryInput: { text: d.startingUltra?.goal ?? prompt, attachments: d.startingUltra?.attached ?? attachments, recipients },
                 },
               },

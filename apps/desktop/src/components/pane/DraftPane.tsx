@@ -25,6 +25,8 @@ import { chosenBase } from "@/lib/startBranchParts";
 import { useStartBranches } from "@/lib/startBranch";
 import { openGithub, pickGithub, useGithubStart } from "@/state/githubStart";
 import { openNewProject } from "@/state/newProject";
+import { changeDraftModel } from "@/state/profileModel";
+import { ModelFix } from "./ModelFix";
 import { askTrust } from "@/state/repoTrust";
 import { withChoices } from "@/state/infoCache";
 import type { Category, SessionDetails, SlashCommand } from "@/lib/types";
@@ -232,6 +234,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const mode = info ? (info.config.find((o) => o.category === "mode")?.current ?? info.current_mode) : null;
   const continueMode = startKind === "continue";
   const ultraMode = startKind === "ultra";
+  /** The profile whose agent did not start, when that is what the form is set to start */
+  const failedProfile = draft.agentFailed && !activePicks && !ultraMode ? draft.profile : null;
   // One session's model, effort and mode; a comparison lists them per profile, and a workflow has its own settings
   const ownChoices = !activePicks && !ultraMode;
   const approvalMode = draft.approvalMode ?? "ask";
@@ -412,6 +416,15 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
               {ultraErrors?.goal && <p className="m-0 px-2 text-xs text-error">{ultraErrors.goal}</p>}
             </div>
             {draft.error && <p className="m-0 px-2 text-xs whitespace-pre-wrap wrap-anywhere text-error">{draft.error}</p>}
+            {failedProfile && (
+              <ModelFix
+                profile={failedProfile}
+                onPick={async (model) => {
+                  await changeDraftModel(id, failedProfile, model);
+                  send();
+                }}
+              />
+            )}
             <SetupRows>
               {ultraMode ? (
                 <UltraRows form={ultraForm} onChange={changeUltra} errors={ultraErrors} profiles={profiles} pc={pc} onPicked={focusText} />

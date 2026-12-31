@@ -49,6 +49,8 @@ const LiveTurnStats = memo(function LiveTurnStats({ sessionId, writing }: { sess
 const NO_COMMANDS: SlashCommand[] = [];
 /** Within this many px of the end counts as being at the end (the same rule that makes the view follow new output) */
 const NEAR_END = 48;
+/** Whether there is more than fits */
+const scrolls = (el: HTMLElement) => el.scrollHeight - el.clientHeight > 2;
 /** How quickly following catches up with new output: the time constant of the glide, in ms */
 const FOLLOW_MS = 75;
 
@@ -153,10 +155,13 @@ export function Transcript({
   // Output arrived while scrolled up (shown as a dot on the button)
   const [unseen, setUnseen] = useState(false);
   const leave = () => {
+    const el = scroller.current;
+    // With nothing to scroll there is no way up, and no scroll would come to say the end was reached again
+    if (!el || !scrolls(el)) return;
     atBottom.current = false;
     cancelAnimationFrame(followFrame.current);
     followFrame.current = 0;
-    setAwayFromBottom(true);
+    setAwayFromBottom(el.scrollHeight - el.scrollTop - el.clientHeight >= NEAR_END);
   };
   const onScroll = () => {
     const el = scroller.current;
@@ -272,6 +277,20 @@ export function Transcript({
     observer.observe(root);
     return () => observer.disconnect();
   }, [root, finding]);
+
+  // It can also come to fit while scrolled up (a folded block, a taller pane), which sends no scroll when it was at the top
+  useEffect(() => {
+    if (!root || !awayFromBottom || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (scrolls(root)) return;
+      atBottom.current = true;
+      setAwayFromBottom(false);
+      setUnseen(false);
+    });
+    observer.observe(root);
+    for (const child of root.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [root, awayFromBottom]);
 
   // The run of the button now going to the end; started again, or stopped by the reader scrolling
   const jumping = useRef<(() => void) | null>(null);

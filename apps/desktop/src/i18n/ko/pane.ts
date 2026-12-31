@@ -228,6 +228,7 @@ export const pane: Record<keyof typeof source, string> = {
   previewNew: "브라우저",
   previewStart: "위의 필드에 URL을 입력하여 해당 페이지를 열어보세요",
   viewChanges: "Git 및 변경 사항 보기",
+  modelFix: "제공업체에 이 모델이 없으면 {profile}의 모델을 다시 선택하고 재시도하세요.",
   resumeAt: "사용 제한에 도달했습니다. {when} 시점에 동일한 키로 다시 실행됩니다",
   resumeNow: "이제 다시 시작합니다",
   resumeCancel: "자동 재개를 취소합니다",
