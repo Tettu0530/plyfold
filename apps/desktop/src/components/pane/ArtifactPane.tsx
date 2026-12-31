@@ -117,7 +117,7 @@ export function ArtifactPaneView({ index, id, page, focused }: { index: number; 
   const sendCmd = (payload: Record<string, unknown>) => {
     const origin = originOf(libraryUrl);
     if (!origin) return;
-    iframeRef.current?.contentWindow?.postMessage({ openArtifact: "plyfold_cmd", ...payload }, origin);
+    iframeRef.current?.contentWindow?.postMessage({ openArtifacts: "plyfold_cmd", ...payload }, origin);
   };
 
   // Navigate the iframe only when the store URL changed externally (e.g. sidebar click, chat link, back to library).

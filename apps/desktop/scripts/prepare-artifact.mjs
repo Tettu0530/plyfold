@@ -31,7 +31,7 @@ const executables = {
 };
 // The folderHash of the published package. After changing its version, take the hash from the package itself: unpack what
 // `npm pack @open-artifact/cli@<version>` downloads, and compare its checksum with the one in package-lock.json
-const cliChecksum = "5f3b0f8a378cd059353e4ba3245a24f3337ee49723334d65cc7eb7f5cd7552c0";
+const cliChecksum = "05e2cdf344488ed272a314ae02b7adf8ebcd5e1e05602ed80f53ca963d7f206f";
 const licenseChecksum = "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace";
 
 async function download(url, sha256) {

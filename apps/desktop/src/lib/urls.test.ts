@@ -37,6 +37,7 @@ describe("urls", () => {
     const id = "art_0123456789abc";
     expect(isArtifactId(id)).toBe(true);
     expect(isArtifactId("art_short")).toBe(false);
+    expect(openArtifactLink(`open-artifacts://artifact/${id}`)).toBe("reference");
     expect(openArtifactLink(`open-artifact://artifact/${id}`)).toBe("reference");
     expect(openArtifactLink(`http://127.0.0.1:4800/a/${id}`)).toBe("view");
     expect(openArtifactLink(`http://[::1]:4801/a/${id}/`)).toBe("view");
@@ -45,8 +46,8 @@ describe("urls", () => {
     expect(artifactLibraryUrl(`http://127.0.0.1:4800/a/${id}`)).toBe("http://127.0.0.1:4800/");
     expect(artifactLibraryUrl("https://example.com/")).toBeNull();
     for (const href of [
-      "open-artifact://type/slides",
-      `open-artifact://artifact/${id}/../secret`,
+      "open-artifacts://type/slides",
+      `open-artifacts://artifact/${id}/../secret`,
       `http://user@localhost:4800/a/${id}`,
       `http://localhost.example:4800/a/${id}`,
       `https://example.com/a/${id}`,

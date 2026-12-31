@@ -51,8 +51,8 @@ describe("ArtifactPane", () => {
     expect(isArtifactEditorUrl("http://127.0.0.1:4800/a/art_0123456789abc")).toBe(true);
     expect(isArtifactEditorUrl("http://127.0.0.1:4800/")).toBe(false);
 
-    expect(parseArtifactMessage({ openArtifact: "home_hello" })).toEqual({ kind: "home_hello" });
-    expect(parseArtifactMessage({ openArtifact: "shell_hello", id: "art_0123456789abc", title: "Deck", plyfoldChrome: true })).toEqual({
+    expect(parseArtifactMessage({ openArtifacts: "home_hello" })).toEqual({ kind: "home_hello" });
+    expect(parseArtifactMessage({ openArtifacts: "shell_hello", id: "art_0123456789abc", title: "Deck", plyfoldChrome: true })).toEqual({
       kind: "shell_hello",
       id: "art_0123456789abc",
       title: "Deck",
@@ -60,7 +60,7 @@ describe("ArtifactPane", () => {
     });
     expect(
       parseArtifactMessage({
-        openArtifact: "plyfold_state",
+        openArtifacts: "plyfold_state",
         id: "art_0123456789abc",
         title: "Sample",
         type: "page",
@@ -123,39 +123,39 @@ describe("ArtifactPane", () => {
         libraryTotal: 1,
       },
     });
-    expect(parseArtifactMessage({ openArtifact: "plyfold_state", id: "art_0123456789abc" })).toMatchObject({
+    expect(parseArtifactMessage({ openArtifacts: "plyfold_state", id: "art_0123456789abc" })).toMatchObject({
       kind: "plyfold_state",
       state: { canManageModels: false },
     });
-    expect(parseArtifactMessage({ openArtifact: "plyfold_state", id: "../bad" })).toBeNull();
+    expect(parseArtifactMessage({ openArtifacts: "plyfold_state", id: "../bad" })).toBeNull();
 
-    expect(parseArtifactMessage({ openArtifact: "open_artifact", id: "art_0123456789abc", title: "Notes" })).toEqual({
+    expect(parseArtifactMessage({ openArtifacts: "open_artifact", id: "art_0123456789abc", title: "Notes" })).toEqual({
       kind: "open_artifact",
       id: "art_0123456789abc",
       title: "Notes",
     });
-    expect(parseArtifactMessage({ openArtifact: "open_artifact", id: "../escape" })).toBeNull();
-    expect(parseArtifactMessage({ openArtifact: "close" })).toEqual({ kind: "close" });
-    expect(parseArtifactMessage({ openArtifact: "open_external", url: "https://example.com" })).toEqual({
+    expect(parseArtifactMessage({ openArtifacts: "open_artifact", id: "../escape" })).toBeNull();
+    expect(parseArtifactMessage({ openArtifacts: "close" })).toEqual({ kind: "close" });
+    expect(parseArtifactMessage({ openArtifacts: "open_external", url: "https://example.com" })).toEqual({
       kind: "open_external",
       url: "https://example.com",
     });
-    expect(parseArtifactMessage({ openArtifact: "open_external", url: "javascript:alert(1)" })).toBeNull();
-    expect(parseArtifactMessage({ openArtifact: "open_session", session: "s-1" })).toEqual({
+    expect(parseArtifactMessage({ openArtifacts: "open_external", url: "javascript:alert(1)" })).toBeNull();
+    expect(parseArtifactMessage({ openArtifacts: "open_session", session: "s-1" })).toEqual({
       kind: "open_session",
       session: "s-1",
     });
-    expect(parseArtifactMessage({ openArtifact: "new_session", prompt: "Build a slide deck" })).toEqual({
+    expect(parseArtifactMessage({ openArtifacts: "new_session", prompt: "Build a slide deck" })).toEqual({
       kind: "new_session",
       prompt: "Build a slide deck",
     });
-    expect(parseArtifactMessage({ openArtifact: "new_session" })).toEqual({
+    expect(parseArtifactMessage({ openArtifacts: "new_session" })).toEqual({
       kind: "new_session",
       prompt: "",
     });
 
     expect(buildHostHello(true, "light")).toMatchObject({
-      openArtifact: "host_hello",
+      openArtifacts: "host_hello",
       harness: "plyfold",
       theme: { scheme: "light" },
       caps: { toolbar: true, artifacts: true },

@@ -62,7 +62,7 @@ export const transcript: Record<keyof typeof source, string> = {
   tool: "工具",
   newFile: "新文件",
   diffTooLarge: "此更改太大，无法在此显示。请在 Git 窗格中查看。",
-  openArtifact: "在窗格中打开 Open Artifact",
+  openArtifact: "在窗格中打开 Open Artifacts",
   copyCode: "复制代码",
   image: "图片：{alt}",
   scrollToBottom: "跳到最新",

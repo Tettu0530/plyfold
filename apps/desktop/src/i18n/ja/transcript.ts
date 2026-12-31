@@ -60,7 +60,7 @@ export const transcript = {
   tool: "ツール",
   newFile: "新しいファイル",
   diffTooLarge: "差分が大きいため、ここには表示しません。Git のペインで見られます。",
-  openArtifact: "Open Artifact をペインで開く",
+  openArtifact: "Open Artifacts をペインで開く",
   copyCode: "コードをコピー",
   image: "画像: {alt}",
   scrollToBottom: "最下部へ",
