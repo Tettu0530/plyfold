@@ -57,7 +57,7 @@ export function SideChatBody({ mainId, embedded = false }: { mainId: string; emb
   const onUnqueue = useCallback((k: string) => unqueue(sideId, k), [sideId, unqueue]);
   const onSendQueued = useCallback((key: string) => sendQueuedNow(sideId, key), [sideId, sendQueuedNow]);
   const onApprovalMode = useCallback((mode: ApprovalMode) => void setApprovalMode(sideId, mode), [sideId, setApprovalMode]);
-  const onSet = useCallback((c: Category, v: string) => void setCategory(sideId, c, v), [sideId, setCategory]);
+  const onSet = useCallback((c: Category, v: string) => setCategory(sideId, c, v), [sideId, setCategory]);
   const age = useAge(side?.openedAt ?? Date.now());
   const focused = useRef<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);

@@ -2,13 +2,13 @@
 // Agents with only one of the two get just that list.
 import { Check, ChevronRight, CornerDownLeft, Search } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
 import { useT } from "@/i18n";
 import type { ConfigOption } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { ProviderLogo } from "../icons";
+import { ProviderLogo, Spinner } from "../icons";
 import { ModelLabel } from "./composerParts";
 import { CHIP_TRIGGER } from "./chip";
 
@@ -57,23 +57,46 @@ function Choices({
   );
 }
 
+/** Whether a change is on its way to the agent. Said only once it takes a moment, so a quick one does not flicker */
+function useChanging(onSet: (category: "model" | "thought_level", value: string) => void | Promise<void>) {
+  const [changing, setChanging] = useState(false);
+  const last = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const change = (category: "model" | "thought_level", value: string) => {
+    const sent = onSet(category, value);
+    if (!sent) return;
+    const n = ++last.current;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setChanging(true), 150);
+    void sent.finally(() => {
+      if (n !== last.current) return;
+      clearTimeout(timer.current);
+      setChanging(false);
+    });
+  };
+  return { changing, change };
+}
+
 export function ModelMenu({
   agent,
   model,
   effort,
-  onSet,
+  onSet: send,
   align = "start",
 }: {
   agent: string;
   model: ConfigOption | null | undefined;
   effort: ConfigOption | null | undefined;
-  onSet: (category: "model" | "thought_level", value: string) => void;
+  /** A promise is awaited with a spinner in the chip */
+  onSet: (category: "model" | "thought_level", value: string) => void | Promise<void>;
   /** The edge of the chip the menu lines up with; "end" inside the input, where the chip is also as tall as the buttons */
   align?: "start" | "end";
 }) {
   const t = useT();
   const inside = align === "end";
   const [query, setQuery] = useState("");
+  const { changing, change: onSet } = useChanging(send);
 
   if (!model && !effort) return null;
   // The search line is also where a model id the agent does not list is typed in (one newer than its list, say)
@@ -87,9 +110,14 @@ export function ModelMenu({
   return (
     <DropdownMenu.Root onOpenChange={() => setQuery("")}>
       <DropdownMenu.Trigger asChild>
-        <button type="button" aria-label={label} className={cn(CHIP_TRIGGER, "relative flex min-w-0 items-center gap-1.5 whitespace-nowrap", inside && "h-7")}>
+        <button
+          type="button"
+          aria-label={label}
+          aria-busy={changing || undefined}
+          className={cn(CHIP_TRIGGER, "relative flex min-w-0 items-center gap-1.5 whitespace-nowrap", inside && "h-7")}
+        >
           <ModelLabel
-            logo={<ProviderLogo agent={agent} className="size-3 shrink-0 text-muted-foreground" />}
+            logo={changing ? <Spinner className="size-3 shrink-0" /> : <ProviderLogo agent={agent} className="size-3 shrink-0 text-muted-foreground" />}
             model={model && modelName}
             effort={effort && effortName}
             inside={inside}

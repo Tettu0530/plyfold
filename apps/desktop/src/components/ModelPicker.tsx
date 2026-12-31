@@ -14,11 +14,14 @@ export function ModelPicker({
   load,
   value,
   disabled,
+  busy = false,
   onPick,
 }: {
   load: () => Promise<ProviderModel[]>;
   value: string | null;
   disabled?: boolean;
+  /** The picked model is being saved */
+  busy?: boolean;
   onPick: (model: string) => void;
 }) {
   const t = useT();
@@ -44,6 +47,7 @@ export function ModelPicker({
     );
   };
 
+  const loading = open && !models && !error;
   const typed = query.trim();
   const q = typed.toLowerCase();
   const found = (models ?? []).filter((m) => m.id.toLowerCase().includes(q) || m.name?.toLowerCase().includes(q));
@@ -66,11 +70,12 @@ export function ModelPicker({
       <PopoverTrigger asChild>
         <button
           type="button"
-          disabled={disabled}
+          disabled={disabled || busy}
+          aria-busy={busy || loading || undefined}
           className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-input px-2.5 text-xs hover:bg-accent disabled:opacity-40 data-[state=open]:bg-accent"
         >
           {t("profiles.modelChoose")}
-          <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />
+          {busy || loading ? <Spinner className="size-3.5" /> : <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />}
         </button>
       </PopoverTrigger>
       <PopoverContent inset="compact" align="end" className={cn(POPOVER_FIT, "z-[58] w-[min(24rem,calc(100vw-2rem))] gap-1")}>
@@ -103,9 +108,8 @@ export function ModelPicker({
             className="min-w-0 grow bg-transparent font-mono text-xs outline-none placeholder:font-sans placeholder:text-muted-foreground"
           />
         </label>
-        {!models && !error && (
-          <p role="status" className="m-0 flex shrink-0 items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
-            <Spinner className="size-3.5" />
+        {loading && (
+          <p role="status" className="m-0 shrink-0 px-2 py-1.5 text-xs text-muted-foreground">
             {t("profiles.modelsLoading")}
           </p>
         )}

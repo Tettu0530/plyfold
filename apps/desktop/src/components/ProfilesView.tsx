@@ -727,11 +727,18 @@ export function Editor({ agent, name, sessions, check, onCheck, onSaved, onDelet
           )}
           {provider?.models && (
             <span className="text-xs text-muted-foreground">
-              {providerModels.error
-                ? t("profiles.providerModelsFailed", { error: providerModels.error })
-                : providerModels.models
-                  ? t("profiles.providerModels", { count: providerModels.models.length, provider: provider.name })
-                  : t("profiles.providerModelsNeedKey")}
+              {providerModels.error ? (
+                t("profiles.providerModelsFailed", { error: providerModels.error })
+              ) : providerModels.models ? (
+                t("profiles.providerModels", { count: providerModels.models.length, provider: provider.name })
+              ) : key?.trim() || (detail?.key_set && detail.form.provider === form.provider) ? (
+                <span role="status" className="flex items-center gap-1.5">
+                  <Spinner className="size-3" aria-hidden />
+                  {t("profiles.modelsLoading")}
+                </span>
+              ) : (
+                t("profiles.providerModelsNeedKey")
+              )}
             </span>
           )}
         </Field>

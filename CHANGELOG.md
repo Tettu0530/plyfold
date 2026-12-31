@@ -16,6 +16,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - The changes and Git of a session are tabs of its side panel, next to its subagents and files. The ⋯ menu and the buttons for changes and subagents are gone from the session's header; one button opens the panel. A button in the panel opens either tab in a pane.
 - A project in the sidebar is as large as a compact session, opens and closes with a short slide, and has lines to its sessions.
 - The time after which a silent agent is marked as stalled can be any number of minutes, or no limit at all.
+- The model button shows a spinner while the agent changes its model or effort.
 - The sidebar marks a session only while its subagents work or wait for permission, without a number.
 - In a session's right-click menu, what acts on its agent (stop, suspend, restart, run again) is a group of its own.
 - A delegated or workflow session without full access can run commands that only read, such as `git log`, `grep` and `cat`, inside its folder. Anything else is still declined.

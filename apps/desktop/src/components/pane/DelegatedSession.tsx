@@ -77,7 +77,7 @@ export function DelegatedSessionView({
   const onStop = useCallback(() => void cancel(sessionId), [sessionId, cancel]);
   const onUnqueue = useCallback((k: string) => unqueue(sessionId, k), [sessionId, unqueue]);
   const onSendQueued = useCallback((key: string) => sendQueuedNow(sessionId, key), [sessionId, sendQueuedNow]);
-  const onSet = useCallback((c: Category, v: string) => void setCategory(sessionId, c, v), [sessionId, setCategory]);
+  const onSet = useCallback((c: Category, v: string) => setCategory(sessionId, c, v), [sessionId, setCategory]);
 
   useEffect(() => {
     void loadSession(sessionId);

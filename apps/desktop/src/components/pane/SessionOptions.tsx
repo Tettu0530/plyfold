@@ -25,7 +25,7 @@ export function modeChoices(info: SessionDetails | null): string[] {
   return info?.modes.map((m) => m.value) ?? [];
 }
 
-type SetOption = (c: Category, v: string) => void;
+type SetOption = (c: Category, v: string) => void | Promise<void>;
 
 /** The model and effort of a session, one chip and one menu */
 export function ModelSelect({ agent, info, onSet, align }: { agent: string; info: SessionDetails | null; onSet: SetOption; align?: "start" | "end" }) {
