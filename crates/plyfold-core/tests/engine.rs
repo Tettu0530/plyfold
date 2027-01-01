@@ -4425,3 +4425,25 @@ env = {{ MOCK_PID_FILE = '{pidfile}' }}
     assert_eq!(eng.store().get_session(&s.id).unwrap().status, Status::Error);
     assert!(!statuses.contains(&Status::Idle), "unexpected Idle status after mid-turn exit: {statuses:?}");
 }
+
+#[tokio::test]
+async fn a_stalled_turn_that_fails_without_updates_can_be_suspended_afterwards() {
+    let base = tmp("stall-suspend");
+    git_repo(&base);
+    let eng = engine(&base.join("state"), 100);
+    let mut rx = eng.subscribe();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "stall-suspend".into(), repo: base.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+
+    eng.prompt(&s.id, r#"mock-turns: [{"fail": "upstream timed out", "wait_ms": 350}]"#).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Stalled } if session_id == &s.id)).await;
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Status { session_id, status: Status::Idle } if session_id == &s.id)).await;
+
+    // Once the failed turn returns to Idle without any trailing session/update, the previous stall must not block suspend or restart
+    eng.suspend_session(&s.id).await.unwrap();
+    assert!(!eng.is_running(&s.id));
+    assert_eq!(eng.store().get_session(&s.id).unwrap().status, Status::Suspended);
+    eng.close_session(&s.id).await.unwrap();
+}

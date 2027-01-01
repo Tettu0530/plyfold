@@ -186,15 +186,15 @@ fn title_of(path: &std::path::Path) -> Option<String> {
 
 /// One turn of a session's script (see `scripted_turn`)
 enum Scripted {
-    /// The turn fails with this JSON-RPC error message
-    Fail(String),
+    /// The turn fails with this JSON-RPC error message (optionally after waiting `wait_ms` silently)
+    Fail { message: String, wait_ms: u64 },
     /// The turn answers with this text
     Answer(String),
 }
 
 /// "mock-turns: [..]" on a line of the prompt gives the session's next turns, one each, this one first: `{"fail":
-/// "message"}` or `{"answer": "text"}`. Kept in the temp dir, so they outlast the agent process (a workflow's session
-/// stops between turns); once they run out, turns behave as usual
+/// "message"}` (with optional `"wait_ms": N`) or `{"answer": "text"}`. Kept in the temp dir, so they outlast the
+/// agent process (a workflow's session stops between turns); once they run out, turns behave as usual
 fn scripted_turn(sid: &str, text: &str) -> Option<Scripted> {
     let file = std::env::temp_dir().join("plyfold-mock-sessions").join(format!("{sid}.turns"));
     if let Some(line) = text.lines().find_map(|l| l.trim().strip_prefix("mock-turns:")) {
@@ -208,7 +208,7 @@ fn scripted_turn(sid: &str, text: &str) -> Option<Scripted> {
     let turn = turns.remove(0);
     let _ = std::fs::write(&file, Value::Array(turns).to_string());
     match (turn["fail"].as_str(), turn["answer"].as_str()) {
-        (Some(message), _) => Some(Scripted::Fail(message.to_string())),
+        (Some(message), _) => Some(Scripted::Fail { message: message.to_string(), wait_ms: turn["wait_ms"].as_u64().unwrap_or(0) }),
         (_, Some(answer)) => Some(Scripted::Answer(answer.to_string())),
         _ => None,
     }
@@ -224,7 +224,10 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
     let text: String = params["prompt"].as_array().map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
     st.update(&sid, text_chunk("user_message_chunk", &text));
     let scripted = scripted_turn(&sid, &text);
-    if let Some(Scripted::Fail(message)) = &scripted {
+    if let Some(Scripted::Fail { message, wait_ms }) = &scripted {
+        if *wait_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(*wait_ms)).await;
+        }
         st.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": message}}));
         return;
     }
