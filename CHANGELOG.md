@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.35.1] - 2027-01-01
+
+Full paths in `/cd`, colored blocks for what a message names with `@`, and a round of fixes.
+
 ### Changed
 
 - What a message names with `@` is a block with an icon, in the color of its kind, instead of underlined text: sessions, profiles and computers, and now files and skills too, both while writing and in sent messages.
@@ -15,6 +19,14 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 - The access chosen for one workflow is no longer carried over to the next one that waits for approval.
 - A session whose agent exits in the middle of a turn stays marked as an error instead of idle.
 - Handing a session over is refused before anything is closed when another running session uses the same folder. The session and its side chat stay open, and no handover note is asked for.
+- A session marked as stalled whose turn then ends can be suspended and restarted again.
+- Switching to a mode that asks less no longer shows a session as working while a question of its agent is still unanswered.
+- A session whose Git, files, changes, terminal or other side tab is open stays in the sidebar, also when suspended sessions or its project are hidden. Bringing such a tab of a linked computer to the front switches the sidebar to that computer.
+- On Windows, folder suggestions find the home folder for `~`, and take `~\`.
+- A conversation with an attachment whose address is malformed is restored instead of failing.
+- Links whose scheme is in capital letters, such as `HTTPS://`, open.
+- A comment on a line that the diff does not contain no longer covers or quotes other lines.
+- Names and deleted files are read correctly from a diff with Windows line endings.
 - On Linux, a file changed in the very instant its worktree was made, without changing its size, is no longer left out of a snapshot of that worktree.
 
 ## [0.35.0] - 2027-01-01
@@ -1329,6 +1341,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.35.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.35.1
 [0.35.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.35.0
 [0.34.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.34.0
 [0.33.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.2
