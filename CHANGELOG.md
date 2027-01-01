@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.35.0] - 2027-01-01
+
+Projects you can arrange, one button for a session's side panel, and models chosen without starting the CLI.
+
 ### Added
 
 - Create a new project from the sidebar, the folder picker or the search: give it a name and a location, and Plyfold makes the folder with a git repository in it and opens a new session there.
@@ -1312,6 +1316,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.35.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.35.0
 [0.34.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.34.0
 [0.33.2]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.2
 [0.33.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.33.1
