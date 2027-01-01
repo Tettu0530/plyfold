@@ -124,3 +124,44 @@ async fn the_new_agent_gets_the_instructions_the_note_and_the_diff() {
     assert!(p.contains("a.txt") && p.contains("+two"), "the diff");
     eng.close_session(&new.id).await.unwrap();
 }
+
+#[tokio::test]
+async fn hand_over_keeps_the_original_session_open_when_the_workspace_is_shared() {
+    let base = tmp("shared");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    git(&repo, &["commit", "-qm", "init"]);
+    std::fs::write(repo.join(".git/info/exclude"), ".plyfold-mock/\n").unwrap();
+    let eng = engine(&base.join("state"));
+    let mut rx = eng.subscribe();
+
+    let s1 = eng
+        .start_session(StartSession { profile: "mock".into(), title: "First".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    eng.prompt(&s1.id, "hello").await.unwrap();
+    turn_ended(&mut rx, &s1.id).await;
+    let side = eng.open_side_chat(&s1.id).await.unwrap();
+
+    // Another running session uses the same directory directly
+    let s2 = eng
+        .start_session(StartSession { profile: "mock".into(), title: "Second".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+
+    let err = eng.hand_over(&s1.id, "other").await.unwrap_err();
+    assert!(matches!(err, plyfold_core::CoreError::SharedWorkspace(_)), "unexpected error: {err:?}");
+
+    // Refusing handover must leave the original session, its side chat, and its conversation intact
+    assert!(eng.is_running(&s1.id), "original session was closed before checking shared workspace");
+    assert_eq!(eng.store().get_session(&s1.id).unwrap().status, SessionStatus::Idle);
+    assert!(eng.is_running(&side.id), "side chat was closed before checking shared workspace");
+    assert_eq!(prompts_to(&eng, &s1.id).len(), 1, "should not ask for a handover note when handover cannot proceed");
+
+    eng.close_side_chat(&side.id).await.unwrap();
+    eng.close_session(&s1.id).await.unwrap();
+    eng.close_session(&s2.id).await.unwrap();
+}
