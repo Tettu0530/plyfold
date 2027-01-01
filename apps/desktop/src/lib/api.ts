@@ -36,6 +36,7 @@ import type {
   HistoryCursor,
   ContentSearch,
   FileHit,
+  Skill,
   FoundComputer,
   WaitingDevice,
   FormAnswer,
@@ -204,6 +205,8 @@ export const api = {
   untrustedRepo: (path: string) => invoke<UntrustedRepo | null>("untrusted_repo", { path }),
   trustRepo: (path: string) => invoke<void>("trust_repo", { path }),
   initGit: (path: string) => invoke<void>("init_git", { path }),
+  /** Makes the folder with a git repository in it. Resolves to its full path */
+  createProject: (name: string, parent: string) => invoke<string>("create_project", { name, parent }),
   listRepos: () => invoke<RepoEntry[]>("list_repos"),
   sharedMcp: () => invoke<McpServerForm[]>("shared_mcp"),
   saveSharedMcp: (servers: McpServerForm[]) => invoke<void>("save_shared_mcp", { servers }),
@@ -237,6 +240,8 @@ export const api = {
   fileStates: (root: string) => invoke<FileState[]>("file_states", { root }),
   filePatch: (root: string, rel: string) => invoke<string>("file_patch", { root, rel }),
   searchFiles: (root: string | null, query: string, exact: boolean) => invoke<FileHit[]>("search_files", { root, query, exact }),
+  /** The skills a message in `root` can name, those of `agent` first */
+  listSkills: (root: string, agent: string | null) => invoke<Skill[]>("list_skills", { root, agent }),
   /** Lines in the files under `root` that match. `id` names the view searching: its earlier search is stopped */
   searchContents: (id: string, root: string, query: string, regex: boolean, caseSensitive: boolean) =>
     invoke<ContentSearch>("search_contents", { id, root, query, regex, caseSensitive }),
@@ -357,6 +362,11 @@ export const api = {
   sourceItems: (dir: string, repo: string | null, source: string, query: string) => invoke<SourceItem[]>("source_items", { dir, repo, source, query }),
   openInEditor: (id: string) => invoke<string>("open_in_editor", { id }),
   discardSessionChanges: (id: string) => invoke<void>("discard_session_changes", { id }),
+  /** The models a custom endpoint lists itself. Without a key, the profile's saved one, for the address saved with it */
+  endpointModels: (agent: string, baseUrl: string, key: string | null, profile: string | null) =>
+    invoke<ProviderModel[]>("endpoint_models", { agent, baseUrl, key, profile }),
+  profileModels: (name: string) => invoke<ProviderModel[]>("profile_models", { name }),
+  setProfileModel: (name: string, model: string) => invoke<void>("set_profile_model", { name, model }),
   profileDetail: (name: string) => invoke<ProfileDetail>("profile_detail", { name }),
   saveProfile: (form: ProfileForm, original: string | null) => invoke<void>("save_profile", { form, original }),
   setProfileKey: (name: string, value: string) => invoke<void>("set_profile_key", { name, value }),

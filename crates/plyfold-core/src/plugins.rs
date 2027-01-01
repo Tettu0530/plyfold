@@ -8,6 +8,7 @@
 //! the person approves that exact content).
 
 mod context;
+mod endpoint;
 mod fetch;
 mod folder;
 mod manifest;
@@ -26,6 +27,7 @@ use serde_json::Value;
 use crate::themes::Theme;
 
 pub use context::{ContextBreakdown, ContextRow, ContextSpec, context_for, context_from_transform};
+pub use endpoint::endpoint_models;
 pub use fetch::{FetchRequest, MAX_FETCHES, fetch_json, fill_secrets, hook_fetch, secret_account, url_host};
 use folder::read_inside;
 use manifest::read;

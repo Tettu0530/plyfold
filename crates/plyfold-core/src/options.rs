@@ -132,7 +132,7 @@ pub(crate) fn workflow_mode(info: &SessionInfo) -> Option<String> {
     first_mode(info, &["default", "read-only", "read_only"])
 }
 
-/// `_meta` for a side chat's or reviewer's session: Claude Code's adapter passes `claudeCode.options` to the
+/// `_meta` for a reviewer's session (a side chat's is side_tools::side_chat_meta): Claude Code's adapter passes `claudeCode.options` to the
 /// Claude Agent SDK, where `disallowedTools` takes the tools out of the model's reach. Other agents ignore it
 pub(crate) fn side_session_meta() -> Value {
     serde_json::json!({ "claudeCode": { "options": { "disallowedTools": ["Edit", "Write", "MultiEdit", "NotebookEdit"] } } })
@@ -141,8 +141,8 @@ pub(crate) fn side_session_meta() -> Value {
 /// What a Claude Code session is told when its subagents run as Plyfold sessions
 pub(crate) const DELEGATE_INSTRUCTIONS: &str = "Subagents in this session run as Plyfold sessions. The Agent and Task tools are not available. \
 To hand off work, call the plyfold-mailbox delegate tool with your own profile (call list_profiles once if you do not know its name), \
-a self-contained prompt and wait_seconds of 0 to 10. A child can edit files but run no commands unless you set access to full_access: \
-set it when the task needs commands, as tests and builds do (the user may be asked to agree), and read_only when it only has to read. Several delegates may run at once. Each child works in its own git worktree \
+a self-contained prompt and wait_seconds of 0 to 10. A child can edit files but run only commands that read unless you set access to full_access: \
+set it when the task needs other commands, as tests and builds do (the user may be asked to agree), and read_only when it only has to read. Several delegates may run at once. Each child works in its own git worktree \
 from the commit you have checked out, so it does not see uncommitted changes: commit first, or say in the prompt what it needs. \
 While children run, keep working on something else or end your turn; each child's answer arrives later as a message.";
 

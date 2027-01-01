@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { ProfileDetail, ProfileForm, ProfileSummary } from "@/lib/types";
 import { useStore } from "@/state/store";
@@ -78,6 +79,28 @@ it("saves a profile without a directory of its own when the agent has no variabl
   expect(button.disabled).toBe(false);
   await act(async () => button.click());
   expect(save.mock.calls[0]?.[0].isolate).toBe(false);
+});
+
+it("lists a custom endpoint's models without the CLI and puts the picked one in the field", async () => {
+  const form: ProfileForm = { name: "gw", agent: "codex", label: null, auth: "custom", base_url: "https://gw.test/v1", isolate: true, mcp: [] };
+  const detail: ProfileDetail = {
+    form,
+    supported: ["login", "api", "custom"],
+    key_var: "KEY",
+    key_account: "gw/KEY",
+    key_set: true,
+    key_tail: null,
+    shared_with: [],
+    config_dir_env: "CODEX_HOME",
+  };
+  vi.spyOn(api, "profileDetail").mockResolvedValue(detail);
+  const list = vi.spyOn(api, "endpointModels").mockResolvedValue([{ id: "m-1", name: null, efforts: [] }]);
+  await show("codex", "gw");
+  const choose = [...document.querySelectorAll("button")].find((b) => b.textContent === t("profiles.modelChoose"))!;
+  await act(async () => choose.click());
+  expect(list).toHaveBeenCalledWith("codex", "https://gw.test/v1", null, "gw");
+  await act(async () => document.querySelector<HTMLElement>('[role="option"]')!.click());
+  expect((field("pf-model") as HTMLInputElement).value).toBe("m-1");
 });
 
 it("keeps the usual directory of a Codex profile that has a custom key and no base URL", async () => {

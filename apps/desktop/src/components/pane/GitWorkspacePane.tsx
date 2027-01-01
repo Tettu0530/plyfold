@@ -55,7 +55,8 @@ const PRIMARY =
   "inline-flex min-h-8 items-center gap-2 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40";
 const ITEM = "flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-40";
 
-export function GitWorkspacePane({ index, id, active }: { index: number; id: string; active: boolean }) {
+/** `embedded`: in a session's side panel, whose own header stands in for the pane's */
+export function GitWorkspacePane({ index, id, active, embedded = false }: { index: number; id: string; active: boolean; embedded?: boolean }) {
   const t = useT();
   const sid = gitSessionOf(id);
   const r = useStore((s) => s.sessions[sid]?.record);
@@ -68,12 +69,14 @@ export function GitWorkspacePane({ index, id, active }: { index: number; id: str
 
   if (!r || !isGit || r.chat || r.side_of) {
     return (
-      <section className="flex min-w-0 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+      <section className={cn("flex min-w-0 flex-col items-center justify-center gap-2 text-xs text-muted-foreground", embedded && "min-h-0 grow")}>
         <p>{r ? t(isGit ? "diff.noRepository" : "diff.notGit") : t("diff.sessionGone")}</p>
         {r?.repo_path && !isGit && !r.chat && !r.side_of && <InitGitButton path={r.repo_path} />}
-        <button type="button" className={BUTTON} onClick={() => useStore.getState().closeTab(index, id)}>
-          {t("pane.closePane")}
-        </button>
+        {!embedded && (
+          <button type="button" className={BUTTON} onClick={() => useStore.getState().closeTab(index, id)}>
+            {t("pane.closePane")}
+          </button>
+        )}
       </section>
     );
   }
@@ -81,7 +84,7 @@ export function GitWorkspacePane({ index, id, active }: { index: number; id: str
   return (
     <section
       aria-label={t("diff.dialogLabel", { title: r.title })}
-      className="@container flex min-w-0 flex-col"
+      className={cn("@container flex min-w-0 flex-col", embedded && "min-h-0 grow")}
       onMouseDown={() => useStore.getState().focusPane(index)}
     >
       <fieldset disabled={actionRunning} className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2 disabled:opacity-60">
@@ -612,7 +615,7 @@ function CheckoutOverview({
               />
               {listError && <p className="text-xs text-error">{t("pane.gitCommitListFailed", { error: listError })}</p>}
               {changed && changed.length > 0 ? (
-                <fieldset className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+                <fieldset className="flex max-h-56 min-w-0 flex-col gap-0.5 overflow-y-auto">
                   <legend className="sr-only">{t("pane.gitCommitFiles")}</legend>
                   <label className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent">
                     <input

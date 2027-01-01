@@ -4,10 +4,40 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Create a new project from the sidebar, the folder picker or the search: give it a name and a location, and Plyfold makes the folder with a git repository in it and opens a new session there.
+- Arrange the projects in the sidebar: right-click one to start a session in it, rename it, move it up or down, or hide it. A hidden project still shows its sessions that are open, at work or unread, and comes back from the list options. Which projects are folded is remembered.
+- For a custom provider, a profile's models are listed by asking the provider itself, so one can be chosen before the CLI has ever started. When an agent with a custom provider cannot start, or the model is refused, another model can be chosen right there; it is saved to the profile and the agent starts again.
+- `@` also names a skill, from the repository, your home folder or a Claude Code plugin. Its `SKILL.md` goes with the message, so it works with every agent.
+
 ### Changed
 
+- The changes and Git of a session are tabs of its side panel, next to its subagents and files. The ⋯ menu and the buttons for changes and subagents are gone from the session's header; one button opens the panel. A button in the panel opens either tab in a pane.
+- A side chat answers from the conversation it was forked from and nothing else. It reads no files and runs no commands: Claude Code, Codex and OpenCode start it without those tools, every agent is told so, and whatever it still asks for is declined.
+- When a side chat was forked is shown in hours and days too, not only in minutes.
+- Queued follow-ups are sent as separate messages, one after the other, instead of joined into one. During a turn they go in one by one at a break, where the agent takes input then; otherwise the next one goes when the turn of the one before has ended.
+- With linked computers, the sidebar shows one computer at a time, switched in a menu at its top, instead of a section for each. The menu marks a computer where something waits or is unread. New sessions start on the computer shown, and the list follows when a session of another computer is brought to the front.
+- Double-clicking a project in the sidebar no longer renames it, so opening and closing it quickly is safe. Use the pencil or the right-click menu.
+- A project in the sidebar is as large as a compact session, opens and closes with a short slide, and has lines to its sessions.
+- The time after which a silent agent is marked as stalled can be any number of minutes, or no limit at all.
+- A new session says when an agent's models are being read, and when they could not be. A button in the model menu reads them again.
+- The model button shows a spinner while the agent changes its model or effort.
+- The sidebar marks a session only while its subagents work or wait for permission, without a number.
+- In a session's right-click menu, what acts on its agent (stop, suspend, restart, run again) is a group of its own.
+- A delegated or workflow session without full access can run commands that only read, such as `git log`, `grep` and `cat`, inside its folder. Anything else is still declined.
 - The built-in Open Artifact is updated from 0.20.0 to 0.23.0, where it was renamed Open Artifacts. Artifacts made before stay where they are, and links to them in older conversations still open.
 - Open Artifacts 0.23 can upload an artifact to a share service on the web. In Plyfold that is off.
+
+### Fixed
+
+- The button to the end of a conversation no longer stays, doing nothing, when the whole conversation fits.
+- An OpenCode profile with a custom provider is recognized as one.
+- Saving a profile whose key was written by hand without a base URL keeps that key, its model and its config directory. A profile with both an official and a custom key keeps both.
+- A session started by an agent or a workflow no longer shows up in the sidebar for a moment, or stays there. It belongs to the session that asked for it from the start.
+- Merging a session while a merge or rebase is unfinished in the original repository is refused, and what you started there stays as it is. It could be discarded before.
+- A connection test that ran out of time no longer leaves its agent running.
+- On Linux, the D-Bus library is updated to versions that fix a deadlock (RUSTSEC-2026-0752).
 
 ## [0.34.0] - 2026-12-30
 

@@ -16,7 +16,7 @@ use crate::error::background_session;
 use crate::live::{Live, Policy, emit_info};
 use crate::options::{delegate_meta, is_claude_adapter, restore_saved_config, side_session_meta};
 use crate::pump::{pump, watchdog};
-use crate::{CoreError, Engine, Inner, SessionInfo};
+use crate::{CoreError, Engine, Inner, SessionInfo, side_tools};
 
 /// The skill file Antigravity writes into its working folder on start (`git` sees it as a new file)
 const ANTIGRAVITY_SKILL: &str = "/skills/system/run-workflow/";
@@ -122,6 +122,11 @@ impl Engine {
                 resolved.spawn.env_set.push(("PORT".into(), port.to_string()));
                 resolved.spawn.env_set.push(("PLYFOLD_PORT".into(), port.to_string()));
             }
+            let policy = inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding);
+            if policy == Policy::SideChat {
+                side_tools::take_tools_away(&resolved.agent, &mut resolved.spawn.env_set);
+                resolved.mcp.clear();
+            }
             inner.notice(id, launch_notice(&resolved.spawn.command, &resolved.spawn.args, &resolved.env_summary));
 
             // Hold a weak reference to avoid an Inner → Live → connection → sink → Inner cycle.
@@ -190,7 +195,8 @@ impl Engine {
                 dropped_turn: Mutex::new(None),
                 tasks: Mutex::new(HashSet::new()),
                 tool_calls: Mutex::new(HashMap::new()),
-                policy: inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding),
+                shell_dirs: Mutex::new(Vec::new()),
+                policy,
                 mailbox_token: Mutex::new(None),
             });
             // Start receiving first so the history resent by session/load is captured
@@ -201,7 +207,7 @@ impl Engine {
                 let _ = tokio::task::spawn_blocking(move || plyfold_worktree::exclude(&dir, ANTIGRAVITY_SKILL)).await;
             }
 
-            let artifact = inner.artifact_mcp.read().unwrap().clone().filter(|_| live.policy != Policy::DeclineAll);
+            let artifact = inner.artifact_mcp.read().unwrap().clone().filter(|_| !matches!(live.policy, Policy::DeclineAll | Policy::SideChat));
             if let Some(server) = &artifact {
                 // The built-in replaces the earlier manual preset without registering two copies.
                 resolved.mcp.retain(|configured| configured.name().trim() != server.name);
@@ -224,8 +230,7 @@ impl Engine {
                 inner.notice(id, message);
             }
 
-            // A side chat or reviewer does not edit the workspace: the agents that take a list of tools to leave out
-            // (Claude Code) get one without the edit tools
+            // A side chat gets no tools and a reviewer none that edit, from the agents that take such a list (Claude Code)
             let record = inner.store.get_session(id).ok();
             // A coding session that may delegate gets Plyfold sessions in place of Claude Code's own subagents
             let claude = resolved.agent == "claude" || live.client.init.agent_info.as_ref().is_some_and(|a| is_claude_adapter(&a.name));
@@ -233,7 +238,9 @@ impl Engine {
                 && mailbox_on
                 && inner.subagents_via_plyfold.load(Ordering::SeqCst)
                 && record.as_ref().is_some_and(|r| r.side_of.is_none() && !r.chat && r.delegate_of.is_none() && r.repo_path.is_some());
-            let side_meta = if record.as_ref().is_some_and(|r| r.side_of.is_some()) {
+            let side_meta = if live.policy == Policy::SideChat {
+                Some(side_tools::side_chat_meta())
+            } else if record.as_ref().is_some_and(|r| r.side_of.is_some()) {
                 Some(side_session_meta())
             } else if delegates {
                 Some(delegate_meta())

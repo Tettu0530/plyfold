@@ -75,7 +75,13 @@ fn uri_from_path(path: &str, windows: bool) -> String {
 }
 
 fn link(path: &Path) -> ContentBlock {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let of = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let name = of(path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+    // Every skill's file has the same name: its folder tells which one it is
+    let name = match path.parent().and_then(of) {
+        Some(skill) if name == "SKILL.md" => format!("{skill}/{name}"),
+        _ => name,
+    };
     let size = std::fs::metadata(path).ok().map(|m| m.len() as i64);
     ContentBlock::ResourceLink(ResourceLink::new(name, file_uri(path)).mime_type(mime_of(path).map(str::to_string)).size(size))
 }
@@ -203,6 +209,17 @@ mod tests {
         ));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_skill_is_named_by_its_folder() {
+        let d = tmp();
+        let name = |file: &str| match &prompt_blocks("", &[Attachment::File { path: d.join(file).to_string_lossy().into_owned() }], true, &d).unwrap()[0] {
+            ContentBlock::ResourceLink(l) => l.name.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(name("ship/SKILL.md"), "ship/SKILL.md");
+        assert_eq!(name("ship/notes.md"), "notes.md");
     }
 
     #[test]

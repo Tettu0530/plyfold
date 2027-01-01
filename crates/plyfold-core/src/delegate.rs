@@ -227,7 +227,7 @@ impl Engine {
             return Ok(());
         }
         Err(refused(
-            "The person did not agree to a session with full_access, so nothing was started. Do not ask again for the same task: delegate it with workspace_write (it can edit files but runs no commands) and run the commands yourself, or tell the person what needs full_access and why.",
+            "The person did not agree to a session with full_access, so nothing was started. Do not ask again for the same task: delegate it with workspace_write (it can edit files but runs only commands that read) and run the commands yourself, or tell the person what needs full_access and why.",
         ))
     }
 
@@ -253,11 +253,16 @@ impl Engine {
         let access_map = &self.inner.workflow_access;
         let child = self
             .start_session_from(
-                StartSession { profile: req.profile.clone(), title: title.clone(), repo: repo.into(), worktree, ..Default::default() },
+                StartSession {
+                    profile: req.profile.clone(),
+                    title: title.clone(),
+                    repo: repo.into(),
+                    worktree,
+                    delegate_of: Some(asker.to_owned()),
+                    ..Default::default()
+                },
                 base,
                 |rec| {
-                    // Before the workspace event, so the window learns the parent with the rest of the record
-                    let _ = store.set_delegate_of(&rec.id, asker);
                     // Before its agent can ask anything, so no request reaches the person
                     access_map.lock().unwrap().insert(rec.id.clone(), (access, None));
                 },

@@ -286,9 +286,17 @@ pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError
     }
     let msg = format!("Merge {} (Plyfold)", wt.branch);
     if let Err(e) = git(&wt.repo, &["merge", "--no-ff", "--no-edit", "-m", &msg, &wt.branch]) {
-        // Abort only a merge this call started. A merge that was already under way is refused above
-        if crate::remote::conflict(&wt.repo).is_some_and(|c| c.operation == "merge") {
-            let _ = git(&wt.repo, &["merge", "--abort"]);
+        if !undo_merge_of(&wt.repo, &wt.branch) {
+            return Err(fail(plyfold_i18n::tr!(
+                "{target} にマージできませんでした。元のリポジトリでマージが途中のままです。元のリポジトリで終えるか中止してください。\n{e}",
+                "Could not merge into {target}. A merge is still in progress in the original repository. Finish or abort it there.\n{e}",
+                "无法合并到 {target}。原仓库中有合并尚未完成。请在原仓库中完成或中止它。\n{e}",
+                "No se pudo fusionar en {target}. Hay una fusión en curso en el repositorio original. Termínala o cancélala allí.\n{e}",
+                "Não foi possível mesclar em {target}. Há uma mesclagem em andamento no repositório original. Conclua ou cancele-a lá.\n{e}",
+                "Impossible de fusionner dans {target}. Une fusion est en cours dans le dépôt d'origine. Terminez-la ou annulez-la dans ce dépôt.\n{e}",
+                "{target}에 병합할 수 없습니다. 원본 저장소에서 병합이 아직 진행 중입니다. 원본 저장소에서 끝내거나 중단하세요.\n{e}",
+                "Не удалось выполнить слияние с {target}. В исходном репозитории ещё не завершено слияние. Завершите или отмените его там.\n{e}"
+            )));
         }
         return Err(fail(plyfold_i18n::tr!(
             "{target} にマージできませんでした。変更がぶつかったか、元のリポジトリに未コミットの変更があります。元のリポジトリはマージ前の状態に戻しました。\n{e}",
@@ -302,6 +310,16 @@ pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError
         )));
     }
     Ok(target)
+}
+
+/// After a failed merge of `branch`, aborts it. One the person started meanwhile, of something else, stays. Returns whether
+/// no merge is left in progress
+fn undo_merge_of(repo: &std::path::Path, branch: &str) -> bool {
+    let commit = |rev: &str| git(repo, &["rev-parse", "--verify", "--quiet", rev]).ok().map(|c| c.trim().to_string());
+    match commit("MERGE_HEAD") {
+        None => true,
+        merging => merging == commit(&format!("refs/heads/{branch}")) && git(repo, &["merge", "--abort"]).is_ok(),
+    }
 }
 
 fn has(cmd: &str) -> bool {
@@ -745,6 +763,13 @@ mod tests {
         assert_eq!(crate::remote::conflict(&repo).map(|c| c.operation), Some("merge".into()));
         assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), before);
         assert!(repo.join(".git/MERGE_HEAD").exists());
+
+        // Started only after the check, it is not this session's merge either
+        assert!(!undo_merge_of(&repo, &wt.branch));
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), before);
+        assert!(undo_merge_of(&repo, "other"));
+        assert!(!repo.join(".git/MERGE_HEAD").exists());
+        assert!(undo_merge_of(&repo, "other"), "nothing in progress");
     }
 
     #[test]
@@ -765,7 +790,8 @@ mod tests {
         assert!(before.contains("<<<<<<<"), "{before}");
         assert_eq!(crate::remote::conflict(&repo).map(|c| c.operation), Some("rebase".into()));
 
-        assert!(merge(&wt, None).is_err());
+        let refused = merge(&wt, None).unwrap_err().to_string();
+        assert!(refused.contains("rebase") || refused.contains("リベース"), "{refused}");
         assert_eq!(crate::remote::conflict(&repo).map(|c| c.operation), Some("rebase".into()));
         assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), before);
     }

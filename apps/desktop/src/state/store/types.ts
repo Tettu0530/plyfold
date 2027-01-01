@@ -119,6 +119,8 @@ export interface Draft {
   compare?: string[] | null;
   /** Comparing: the model / effort / mode chosen for each profile (applied to that profile's session right after start) */
   compareChoices?: Record<string, Partial<Record<Category, string>>>;
+  /** `error` is from starting the agent, not from preparing the session */
+  agentFailed?: boolean;
   retryInput?: { text: string; attachments: Attached[]; recipients?: SessionRecipient[] };
   /** The first prompt, shown in place of the draft while the session starts */
   startingPrompt?: TranscriptItem;
@@ -182,6 +184,8 @@ export interface Queued {
 }
 
 export type SessionSidePanel =
+  | { tab: "diff" }
+  | { tab: "git" }
   | { tab: "subagent"; subagentId: string | null }
   | { tab: "files" }
   | { tab: "plan" }
@@ -316,6 +320,7 @@ export interface State extends PaneTabs {
   closeTabs: (slot: number, ids: readonly string[]) => void;
   /** Open a new session draft in a free pane, optionally prefilled with a prompt */
   /** `pc`: the linked computer it is for (null or absent: this one) */
+  /** `pc`: the computer it starts on (null: this one); without it, the one the sidebar shows */
   newDraft: (initialPrompt?: string, slot?: number, fresh?: boolean, pc?: string | null) => void;
   /** Start it on another computer, with the folder and profile used there last */
   moveDraft: (id: string, pc: string | null) => void;
@@ -329,8 +334,8 @@ export interface State extends PaneTabs {
   /** Start the draft's session without a prompt and ask it for an Ultra Workflow, whose tab takes the draft's place */
   startUltraDraft: (id: string, request: UltraRequest, form: UltraForm, attachments?: Attached[]) => Promise<void>;
   closePane: (pane: number) => void;
-  /** Diff screen. With `file`, that file's diff is shown in it */
-  openDiff: (id: string, scope?: "working" | "session" | "git", file?: string) => void;
+  /** The changes or Git of a session: in its side panel where it is on screen, else (or `asPane`) in a pane. With `file`, that file's diff is shown */
+  openDiff: (id: string, scope?: "working" | "session" | "git", file?: string, asPane?: boolean) => void;
   /** The file a diff pane was asked to show (by openDiff), until it has shown it */
   diffFile: { pane: string; path: string; seq: number } | null;
   /** Branches kept when their worktree was deleted, because they hold unmerged commits (shown until dismissed) */
@@ -424,7 +429,9 @@ export interface State extends PaneTabs {
    * Read what a profile's agent offers now, once per run of the app, when no session of it has reported yet. The
    * remembered options are what pickers show before a session starts; a CLI or provider update can add a model
    */
-  refreshProfileOptions: (profile: string) => void;
+  refreshProfileOptions: (profile: string, again?: boolean) => void;
+  /** Reading a profile's options from its agent: under way, or why the last try failed */
+  optionReads: Record<string, { reading: boolean; error: string | null }>;
   /** Open the side chat and put a quote of an answer in its input, ready for a question about it */
   askSideChat: (mainId: string, answer: string) => Promise<void>;
   /** What the next message of a session replies to (in a side chat, the answer the question is about), by session id */
@@ -462,7 +469,7 @@ export interface State extends PaneTabs {
    * first, it goes now. The error, if any: the message is still being edited then
    */
   saveQueued: (id: string, key: string, text: string, now?: { attachments: Attached[]; recipients: SessionRecipient[] }) => Promise<string | null>;
-  /** Send the ready prefix of the queue, optionally as an addition to the current turn */
+  /** Send the first message of the queue if it is ready, optionally as an addition to the current turn */
   sendQueued: (id: string, duringTurn?: boolean) => void;
   /** Whether a folder is inside a git repository (checked once per folder; a missing entry is not known yet) */
   gitFolders: Record<string, boolean>;

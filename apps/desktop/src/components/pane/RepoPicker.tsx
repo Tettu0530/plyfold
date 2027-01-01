@@ -3,7 +3,7 @@
 //   Right after descending nothing is selected: ⏎ confirms that folder itself, and ↑↓ start selecting inside it
 import { computerOf, markFor, plainOf } from "@/lib/computerMark";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { Folder, FolderOpen, GitBranch } from "lucide-react";
+import { Folder, FolderOpen, FolderPlus, GitBranch } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PLAIN_TEXT } from "@/lib/fields";
@@ -42,8 +42,18 @@ function useRecent(current: string): DirCandidate[] {
   }, [records, current, pc]);
 }
 
-/** `onGithub` shows GitHub instead, at the link when one was pasted; without it, only folders are taken */
-export function RepoPicker({ value, onPick, onGithub }: { value: string; onPick: (path: string) => void; onGithub?: (link?: string) => void }) {
+/** `onNew` makes a new project. `onGithub` shows GitHub instead, at the link when one was pasted; without it, only folders are taken */
+export function RepoPicker({
+  value,
+  onPick,
+  onNew,
+  onGithub,
+}: {
+  value: string;
+  onPick: (path: string) => void;
+  onNew?: () => void;
+  onGithub?: (link?: string) => void;
+}) {
   const t = useT();
   // What is typed and shown is the path as its own computer knows it
   const pc = computerOf(value);
@@ -159,6 +169,17 @@ export function RepoPicker({ value, onPick, onGithub }: { value: string; onPick:
             className="flex size-8 shrink-0 items-center justify-center rounded-md border border-input text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <FolderOpen className="size-3.5" aria-hidden />
+          </button>
+        )}
+        {onNew && (
+          <button
+            type="button"
+            aria-label={t("draft.newProject")}
+            title={t("draft.newProject")}
+            onClick={onNew}
+            className="flex size-8 shrink-0 items-center justify-center rounded-md border border-input text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <FolderPlus className="size-3.5" aria-hidden />
           </button>
         )}
         {onGithub && (

@@ -9,6 +9,7 @@ import { computerOf, markFor, plainOf } from "@/lib/computerMark";
 import type { Draft, GetState, SetState, State } from "./types";
 import { storeApi } from "./access";
 import { withoutLeaving } from "./settings";
+import { computerForNew } from "../shownComputer";
 import { profilesOn } from "./links";
 import { addNotice, promptItem, type TranscriptItem } from "../transcript";
 import { isListed, isListedRecord, newView } from "./sessions";
@@ -70,6 +71,9 @@ function startOn(pc: string | null): Pick<Draft, "profile" | "repo"> {
   };
 }
 
+/** The computer an unsent session is set to start on */
+const draftOn = (d: Draft | undefined) => computerOf(d?.profile) ?? computerOf(d?.repo);
+
 /** The session's screen is its own again: the Ultra Workflow it was started for has its tab, or could not be asked for */
 function withoutStartingUltra(s: State, session: string): Pick<State, "sessions"> {
   const view = s.sessions[session];
@@ -93,7 +97,7 @@ export const draftActions = (set: SetState, get: GetState) =>
               Date.now(),
             )
           : undefined;
-      get().updateDraft(id, { busy: true, error: null, startingPrompt });
+      get().updateDraft(id, { busy: true, error: null, agentFailed: undefined, startingPrompt });
       try {
         if (!mayUse(d.repo) && !(await askTrust(d.repo))) {
           get().updateDraft(id, { busy: false, startingPrompt: undefined });
@@ -165,19 +169,21 @@ export const draftActions = (set: SetState, get: GetState) =>
       }
     },
 
-    newDraft: (initialPrompt, slot, fresh, pc = null) => {
+    newDraft: (initialPrompt, slot, fresh, pc = computerForNew()) => {
       const prompt = typeof initialPrompt === "string" ? initialPrompt : "";
       // An empty pane beside others was split off to be filled
       if (slot === undefined && !get().panes[get().focusedPane] && openTabs(get()).length > 0) slot = get().focusedPane;
       if (slot === undefined && !fresh && !openTabs(get()).some((id) => isDraft(id) && !get().drafts[id]?.busy)) {
         // One with something typed, whose view was closed
         const everywhere = new Set(get().viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : openTabs(get()))));
-        const kept = Object.keys(get().drafts).find((id) => !everywhere.has(id) && !get().drafts[id].busy);
+        const kept = Object.keys(get().drafts).find((id) => !everywhere.has(id) && !get().drafts[id].busy && draftOn(get().drafts[id]) === pc);
         if (kept) set(placeTab(get(), kept) ?? {});
       }
       const s = get();
       // A new session that is already open and not started is brought forward rather than opened again
-      const open = fresh ? undefined : (slot === undefined ? openTabs(s) : tabsAt(s, slot)).find((id) => isDraft(id) && !s.drafts[id]?.busy);
+      const open = fresh
+        ? undefined
+        : (slot === undefined ? openTabs(s) : tabsAt(s, slot)).find((id) => isDraft(id) && !s.drafts[id]?.busy && draftOn(s.drafts[id]) === pc);
       if (open !== undefined) {
         void get().openInPane(open);
         get().insertIntoComposer(open, prompt);
@@ -271,7 +277,7 @@ export const draftActions = (set: SetState, get: GetState) =>
               ? { kind: "user", text: profileInstruction(prompt, recipients, body), attachments: previews, at: Date.now(), profiles: recipients }
               : promptItem(body, previews, Date.now())
           : undefined;
-      get().updateDraft(id, { busy: true, error: null, startingPrompt });
+      get().updateDraft(id, { busy: true, error: null, agentFailed: undefined, startingPrompt });
       let createdId: string | undefined;
       const showSession = (record: SessionRecord) => {
         createdId = record.id;
@@ -349,6 +355,7 @@ export const draftActions = (set: SetState, get: GetState) =>
                   ...d,
                   busy: false,
                   error: String(e),
+                  agentFailed: true,
                   retryInput: { text: d.startingUltra?.goal ?? prompt, attachments: d.startingUltra?.attached ?? attachments, recipients },
                 },
               },

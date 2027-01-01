@@ -30,7 +30,8 @@ import {
 import { setTabs, tabsAt, type PaneTabs } from "./paneTabs";
 
 /** The side panel kinds a saved view brings back. A side chat is left out: opening it starts an agent */
-export type SavedSidePanel = { tab: "files" } | { tab: "plan" } | { tab: "shells" } | { tab: "review" };
+export type SavedSidePanel = { tab: "diff" | "git" | "files" | "plan" | "shells" | "review" };
+const SAVED_TABS: ReadonlySet<string> = new Set<SavedSidePanel["tab"]>(["diff", "git", "files", "plan", "shells", "review"]);
 
 export interface ViewShape extends PaneTabs {
   layout: LayoutNode;
@@ -148,7 +149,7 @@ export function captureView(
 ): SessionLayout {
   const pages: SessionLayout["pages"] = {};
   for (const id of shownTabs(v)) if (isPreview(id) && previews[id]) pages[id] = { url: previews[id].url, anchor: previews[id].anchor };
-  const kept = sidePanel && ["files", "plan", "shells", "review"].includes(sidePanel.tab) ? ({ tab: sidePanel.tab } as SavedSidePanel) : null;
+  const kept = sidePanel && SAVED_TABS.has(sidePanel.tab) ? ({ tab: sidePanel.tab } as SavedSidePanel) : null;
   return { layout: v.layout, panes: v.panes, paneTabs: v.paneTabs, focusedPane: v.focusedPane, sidePanel: kept, pages, at };
 }
 
@@ -214,7 +215,7 @@ export function parseSaved(raw: unknown): Record<string, SessionLayout> {
       if (p && typeof p.url === "string" && typeof p.anchor === "string") pages[page] = { url: p.url, anchor: p.anchor };
     }
     const side = v.sidePanel && typeof v.sidePanel === "object" ? (v.sidePanel as { tab?: unknown }).tab : null;
-    const sidePanel = side === "files" || side === "plan" || side === "shells" || side === "review" ? ({ tab: side } as SavedSidePanel) : null;
+    const sidePanel = typeof side === "string" && SAVED_TABS.has(side) ? ({ tab: side } as SavedSidePanel) : null;
     out[id] = { layout, panes, paneTabs, focusedPane, sidePanel, pages, at: typeof v.at === "number" ? v.at : 0 };
   }
   return out;

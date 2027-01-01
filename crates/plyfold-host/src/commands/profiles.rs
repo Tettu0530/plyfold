@@ -57,7 +57,9 @@ pub(crate) fn list_profiles(state: &Host) -> CmdResult<Vec<ProfileSummary>> {
                 isolate: p.isolate,
                 keyed: !p.keys.is_empty(),
                 uses_key: p.uses_key(),
-                custom_provider: p.env.keys().any(|k| k.ends_with("BASE_URL")) || p.files.contains_key("config.toml"),
+                custom_provider: edit::describe(name, p).auth == AuthKind::Custom
+                    || p.env.keys().any(|k| k.ends_with("BASE_URL"))
+                    || p.files.contains_key("config.toml"),
                 agent_name,
                 agent_icon,
                 daily_limit: cfg.daily_limits.get(name).cloned(),
@@ -289,6 +291,34 @@ pub(crate) async fn save_profile(state: &Host, form: ProfileForm, original: Opti
     })
     .await
     .map_err(err)??;
+    state.reload()
+}
+
+/// The models a saved profile's custom endpoint offers
+pub(crate) async fn profile_models(state: &Host, name: String) -> CmdResult<Vec<plyfold_core::plugins::ProviderModel>> {
+    state.engine.profile_models(&name).await.map_err(err)
+}
+
+/// Change only the model of a profile, as saving its form would. Keys and MCP servers are not touched, so the keychain
+/// is not asked
+pub(crate) fn set_profile_model(state: &Host, name: String, model: String) -> CmdResult<()> {
+    let def = {
+        let cfg = state.config.read().unwrap();
+        let existing = cfg.profiles.get(&name).ok_or_else(|| profile_not_found(&name))?;
+        edit::with_model(&name, existing, &model).map_err(err)?.ok_or_else(|| {
+            plyfold_i18n::tr!(
+                "このプロファイルのモデルは、プロファイルの設定から変更してください",
+                "Change this profile's model in the profile's settings",
+                "请在配置文件的设置中更改此配置文件的模型",
+                "Cambia el modelo de este perfil en los ajustes del perfil",
+                "Altere o modelo deste perfil nas configurações do perfil",
+                "Changez le modèle de ce profil dans les réglages du profil",
+                "이 프로필의 모델은 프로필 설정에서 변경하세요",
+                "Измените модель этого профиля в настройках профиля"
+            )
+        })?
+    };
+    edit::save_profile(&state.config_path, &name, &def, Some(&name)).map_err(err)?;
     state.reload()
 }
 

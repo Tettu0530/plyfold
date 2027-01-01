@@ -443,11 +443,6 @@ impl Store {
         self.update_sql("UPDATE sessions SET title = ?1, title_locked = 1, updated_at = ?2 WHERE id = ?3", id, &title)
     }
 
-    /// Remember that the session `parent`'s agent started this one (see plyfold-core's delegate)
-    pub fn set_delegate_of(&self, id: &str, parent: &str) -> Result<(), StoreError> {
-        self.update_session(id, "UPDATE sessions SET delegate_of = ?1 WHERE id = ?2", params![parent, id])
-    }
-
     /// Mark the session as rewound from `from`, with the context its first prompt carries (a summary of the
     /// conversation up to the message it was rewound to)
     pub fn set_rewind(&self, id: &str, from: &str, context: &str) -> Result<(), StoreError> {

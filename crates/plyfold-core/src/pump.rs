@@ -211,6 +211,10 @@ pub(crate) async fn watchdog(inner: Arc<Inner>, id: String, live: Arc<Live>) {
         }
         let idle = live.last_activity.lock().unwrap().elapsed();
         let timeout = Duration::from_millis(inner.stall_after_ms.load(Ordering::SeqCst));
+        if timeout.is_zero() {
+            live.watchdog_changed.notified().await;
+            continue;
+        }
         let remaining = timeout.saturating_sub(idle);
         if !remaining.is_zero() {
             // Recheck the last activity at the deadline so ordinary updates don't wake this task.

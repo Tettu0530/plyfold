@@ -11,7 +11,7 @@ use serde::de::{DeserializeOwned, Deserializer, Error as _, Visitor};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::commands::{comparisons, git, github, local_files, plugins, profiles, repos, sessions, settings, workflows};
+use crate::commands::{comparisons, git, github, local_files, plugins, profiles, projects, repos, sessions, settings, skills, workflows};
 use crate::{Host, link, remote, shell, terminal};
 
 /// What a command answers with, or sends while it runs
@@ -322,6 +322,8 @@ commands! {
     sync github::github_cancel_clone(id);
     async github::github_start(path, link, head);
 
+    async projects::create_project(name, parent);
+
     async repos::list_repos();
     sync repos::rename_repo(path, name);
     sync repos::save_repo_settings(path, settings);
@@ -339,6 +341,7 @@ commands! {
     async local_files::read_file_bytes(path, max);
     async local_files::search_contents(id, root, query, regex, case_sensitive);
     async local_files::search_files(root, query, exact);
+    async skills::list_skills(root, agent);
     async local_files::list_dir(root, rel);
     async local_files::file_states(root);
     async local_files::file_patch(root, rel);
@@ -362,6 +365,8 @@ commands! {
     async profiles::delete_profile(name);
     async profiles::profile_options(name);
     async profiles::check_profile(name);
+    async profiles::profile_models(name);
+    sync profiles::set_profile_model(name, model);
 
     async plugins::list_plugins(repos);
     async plugins::approve_plugin(repo, id, hash);
@@ -372,6 +377,7 @@ commands! {
     async plugins::expand_plugin_command(id, name, args);
     async plugins::list_providers();
     async plugins::provider_models(provider, key, profile);
+    async plugins::endpoint_models(agent, base_url, key, profile);
     async plugins::preview_plugin_package(path);
     async plugins::install_plugin_package(token, id);
     sync plugins::discard_plugin_package(token);

@@ -32,7 +32,9 @@ const EDITORS: { value: EditorChoice; label: string | null }[] = [
   { value: "code", label: "VS Code" },
   { value: "finder", label: null },
 ];
-const STALL = [60, 120, 300, 600];
+/** Time without anything from an agent before it counts as unresponsive; 0 is never */
+const DEFAULT_STALL_SECONDS = 120;
+const MAX_STALL_MINUTES = 9999;
 /** Minutes before an idle session is suspended (0: never) */
 const SUSPEND = [0, 5, 15, 30, 60];
 
@@ -281,19 +283,31 @@ export function SettingsView() {
                   <NumberField id="st-parallel" value={settings.max_parallel ?? 2} max={MAX_PARALLEL} onChange={(v) => change({ max_parallel: v })} />
                 </Row>
                 <Row label={t("settings.stall")}>
-                  <Segmented<number>
-                    label={t("settings.stall")}
-                    value={settings.stall_seconds}
-                    onChange={(v) => change({ stall_seconds: v })}
-                    options={(STALL.includes(settings.stall_seconds) ? STALL : [...STALL, settings.stall_seconds].sort((a, b) => a - b)).map((v) => ({
-                      value: v,
-                      label: (
-                        <span className="px-1.5 font-mono tabular">
-                          {v < 60 ? t("settings.seconds", { count: v }) : t("settings.minutes", { count: v / 60 })}
-                        </span>
-                      ),
-                    }))}
-                  />
+                  <div className="flex items-center gap-3">
+                    {settings.stall_seconds > 0 && (
+                      <span className="flex items-center gap-1.5">
+                        <NumberField
+                          id="st-stall"
+                          label={t("settings.stall")}
+                          value={Math.ceil(settings.stall_seconds / 60)}
+                          max={MAX_STALL_MINUTES}
+                          onChange={(v) => change({ stall_seconds: v * 60 })}
+                        />
+                        <span className="text-xs text-muted-foreground">{t("settings.minutesUnit")}</span>
+                      </span>
+                    )}
+                    <Segmented<"limit" | "none">
+                      label={t("settings.stall")}
+                      value={settings.stall_seconds > 0 ? "limit" : "none"}
+                      onChange={(v) => {
+                        if ((v === "limit") !== settings.stall_seconds > 0) change({ stall_seconds: v === "limit" ? DEFAULT_STALL_SECONDS : 0 });
+                      }}
+                      options={[
+                        { value: "limit", label: <span className="px-1.5">{t("settings.stallSet")}</span> },
+                        { value: "none", label: <span className="px-1.5">{t("settings.stallNone")}</span> },
+                      ]}
+                    />
+                  </div>
                 </Row>
                 <Row label={t("settings.suspendIdle")} detail={t("settings.suspendIdleDetail")}>
                   <Segmented<number>
@@ -386,7 +400,7 @@ function PathRow({ label, path, onReveal }: { label: string; path?: string; onRe
 }
 
 /** A whole number typed in: taken on Enter or on leaving the field, and put back when it is not one */
-function NumberField({ id, value, max, onChange }: { id: string; value: number; max: number; onChange: (v: number) => void }) {
+function NumberField({ id, label, value, max, onChange }: { id: string; label?: string; value: number; max: number; onChange: (v: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   const take = () => {
     const n = draft === null || draft.trim() === "" ? NaN : Math.round(Number(draft));
@@ -396,6 +410,7 @@ function NumberField({ id, value, max, onChange }: { id: string; value: number; 
   return (
     <Input
       id={id}
+      aria-label={label}
       type="number"
       inputMode="numeric"
       min={1}

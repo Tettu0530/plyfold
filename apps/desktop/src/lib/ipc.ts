@@ -178,6 +178,7 @@ const RESULTS: Record<string, (m: Marker, r: unknown) => unknown> = {
   unmerged_commits: idAndPath,
   list_repos: idAndPath,
   complete_dirs: idAndPath,
+  list_skills: (m, r) => (r as { path: string }[]).map((v) => ({ ...v, path: m.one(v.path) })),
   search_files: (m, r) => (r as { abs: string }[]).map((v) => ({ ...v, abs: m.one(v.abs) })),
   session_history: (m, r) => {
     const part = r as { events: { session_id: string }[] };

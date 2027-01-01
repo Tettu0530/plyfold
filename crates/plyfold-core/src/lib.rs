@@ -48,12 +48,14 @@ pub mod plugins;
 pub mod prompt_file;
 mod pump;
 pub mod quota;
+mod read_commands;
 pub mod repos;
 mod resume;
 mod review;
 pub mod rewind;
 mod sessions;
 pub mod setup;
+mod side_tools;
 mod subagents;
 pub mod themes;
 mod trust;
@@ -401,7 +403,7 @@ impl Engine {
         Some(info)
     }
 
-    /// Change the no-response timeout, including for turns already in progress.
+    /// Change the no-response timeout, including for turns already in progress. Zero: never treated as unresponsive
     pub fn set_stall_after(&self, d: Duration) {
         self.inner.stall_after_ms.store(d.as_millis() as u64, Ordering::SeqCst);
         for live in self.inner.live.lock().unwrap().values() {

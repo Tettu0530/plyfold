@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { COMPARE_MAX, listedRecords, modeIds, useIsGitFolder, useStore } from "@/state/store";
 import { profileTitle, ProviderLogo } from "../icons";
 import { CommandLayer } from "./CommandLayer";
-import { hasChoices, ModelSelect, ModeSelect } from "./SessionOptions";
+import { ChoicesNote, hasChoices, ModelSelect, ModeSelect } from "./SessionOptions";
 import { Transcript } from "./Transcript";
 import { readComposerDraft, saveComposerDraft } from "@/state/composerDrafts";
 
@@ -24,6 +24,9 @@ import { SourcePicker } from "./SourcePicker";
 import { chosenBase } from "@/lib/startBranchParts";
 import { useStartBranches } from "@/lib/startBranch";
 import { openGithub, pickGithub, useGithubStart } from "@/state/githubStart";
+import { openNewProject } from "@/state/newProject";
+import { changeDraftModel } from "@/state/profileModel";
+import { ModelFix } from "./ModelFix";
 import { askTrust } from "@/state/repoTrust";
 import { withChoices } from "@/state/infoCache";
 import type { Category, SessionDetails, SlashCommand } from "@/lib/types";
@@ -117,6 +120,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const pickedMentions = useMemo(() => att.items.flatMap((a) => (a.mention ? [a.mention] : [])), [att.items]);
   const mention = useMention({
     root: draft?.repo ?? null,
+    agent: profiles.find((p) => p.name === draft?.profile)?.agent,
     text,
     setText: updateText,
     textRef,
@@ -162,6 +166,12 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   useEffect(() => {
     if (draftProfile) useStore.getState().refreshProfileOptions(draftProfile);
   }, [draftProfile]);
+  // Of the compared ones, only those nothing is known of
+  const compared = draft?.compare;
+  useEffect(() => {
+    const { infoCache, refreshProfileOptions } = useStore.getState();
+    for (const name of compared ?? []) if (!infoCache[name]) refreshProfileOptions(name);
+  }, [compared]);
   const savedEffort = useStore((s) => (draft?.profile ? s.effort.profiles[draft.profile] : undefined));
   const infoCache = useStore((s) => s.infoCache);
   const savedEfforts = useStore((s) => s.effort.profiles);
@@ -230,6 +240,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const mode = info ? (info.config.find((o) => o.category === "mode")?.current ?? info.current_mode) : null;
   const continueMode = startKind === "continue";
   const ultraMode = startKind === "ultra";
+  /** The profile whose agent did not start, when that is what the form is set to start */
+  const failedProfile = draft.agentFailed && !activePicks && !ultraMode ? draft.profile : null;
   // One session's model, effort and mode; a comparison lists them per profile, and a workflow has its own settings
   const ownChoices = !activePicks && !ultraMode;
   const approvalMode = draft.approvalMode ?? "ask";
@@ -324,10 +336,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                 }
                 actions={
                   <>
-                    {ownChoices && <ModelSelect agent={current?.agent ?? ""} info={info} onSet={choose} align="end" />}
-                    {ownChoices && startKind !== "conversation" && draft.profile && !hasChoices(info) && (
-                      <span className="min-w-0 truncate px-1.5 text-xs text-muted-foreground">{t("draft.choicesAfterStart")}</span>
-                    )}
+                    {ownChoices && <ModelSelect agent={current?.agent ?? ""} profile={draft.profile} info={info} onSet={choose} align="end" />}
+                    {ownChoices && draft.profile && !hasChoices(info) && <ChoicesNote profile={draft.profile} />}
                     {/* The queue is this computer's */}
                     {!pc && !draft.chat && !activePicks && !continueMode && !ultraMode && (
                       <button
@@ -410,6 +420,15 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
               {ultraErrors?.goal && <p className="m-0 px-2 text-xs text-error">{ultraErrors.goal}</p>}
             </div>
             {draft.error && <p className="m-0 px-2 text-xs whitespace-pre-wrap wrap-anywhere text-error">{draft.error}</p>}
+            {failedProfile && (
+              <ModelFix
+                profile={failedProfile}
+                onPick={async (model) => {
+                  await changeDraftModel(id, failedProfile, model);
+                  send();
+                }}
+              />
+            )}
             <SetupRows>
               {ultraMode ? (
                 <UltraRows form={ultraForm} onChange={changeUltra} errors={ultraErrors} profiles={profiles} pc={pc} onPicked={focusText} />
@@ -434,6 +453,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                           </span>
                           <CompareChoices
                             agent={profile?.agent ?? ""}
+                            profile={name}
                             info={shown}
                             onSet={(c, v) => updateDraft(id, { compareChoices: { ...draft.compareChoices, [name]: { ...chosen, [c]: v } } })}
                           />
@@ -498,6 +518,15 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                           key={pc}
                           value={draft.repo}
                           onPick={(repo) => void askTrust(repo).then((ok) => ok && updateDraft(id, { repo, base: null }))}
+                          onNew={
+                            // A project is made on this computer, and a session that is continued has its folder already
+                            withGithub
+                              ? () => {
+                                  setRepoOpen(false);
+                                  openNewProject(id);
+                                }
+                              : undefined
+                          }
                           onGithub={
                             withGithub
                               ? (link) => {
@@ -550,13 +579,22 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
 }
 
 /** One compared profile's model, effort and mode, in a row of the list above the input */
-function CompareChoices({ agent, info, onSet }: { agent: string; info: SessionDetails | null; onSet: (c: Category, v: string) => void }) {
-  const t = useT();
+function CompareChoices({
+  agent,
+  profile,
+  info,
+  onSet,
+}: {
+  agent: string;
+  profile: string;
+  info: SessionDetails | null;
+  onSet: (c: Category, v: string) => void;
+}) {
   return (
     <div className="flex min-w-0 items-center gap-0.5 text-xs">
-      <ModelSelect agent={agent} info={info} onSet={onSet} />
+      <ModelSelect agent={agent} profile={profile} info={info} onSet={onSet} />
       <ModeSelect info={info} onSet={onSet} />
-      {!hasChoices(info) && <span className="px-1.5 text-muted-foreground">{t("draft.choicesAfterStart")}</span>}
+      {!hasChoices(info) && <ChoicesNote profile={profile} />}
     </div>
   );
 }

@@ -305,6 +305,58 @@ impl Engine {
         }
     }
 
+    /// The models a custom endpoint lists itself, without starting a CLI. A saved profile's key goes only to the
+    /// address saved with it: for another one the key is typed again
+    pub async fn endpoint_models(
+        &self,
+        agent: &str,
+        base_url: &str,
+        key: Option<String>,
+        profile: Option<&str>,
+    ) -> Result<Vec<plugins::ProviderModel>, CoreError> {
+        let key = match (key.filter(|k| !k.trim().is_empty()), profile) {
+            (Some(key), _) => Some(key),
+            (None, Some(profile)) => {
+                let saved = {
+                    let config = self.inner.config.read().unwrap();
+                    config.profiles.get(profile).and_then(|def| plyfold_profile::edit::describe(profile, def).base_url)
+                };
+                if saved.as_deref().map(str::trim) == Some(base_url.trim()) { self.profile_key_off_thread(profile).await } else { None }
+            }
+            (None, None) => None,
+        };
+        let key = key.ok_or_else(|| {
+            CoreError::Plugin(plyfold_i18n::tr!(
+                "先にキーを入力してください",
+                "Enter the key first",
+                "请先输入密钥",
+                "Introduce primero la clave",
+                "Insira a chave primeiro",
+                "Saisissez d'abord la clé",
+                "먼저 키를 입력하세요",
+                "Сначала введите ключ"
+            ))
+        })?;
+        plugins::endpoint_models(agent, base_url, &key).await.map_err(CoreError::Plugin)
+    }
+
+    /// The models a saved profile with a custom endpoint can use: from its plugin provider if that lists them, else from
+    /// the endpoint
+    pub async fn profile_models(&self, profile: &str) -> Result<Vec<plugins::ProviderModel>, CoreError> {
+        let form = {
+            let config = self.inner.config.read().unwrap();
+            config.profiles.get(profile).map(|def| plyfold_profile::edit::describe(profile, def))
+        };
+        let form = form.ok_or_else(|| CoreError::Plugin(format!("{profile}: no such profile")))?;
+        if let Some(provider) = &form.provider
+            && let Ok(models) = self.provider_models(provider, None, Some(profile)).await
+            && !models.is_empty()
+        {
+            return Ok(models);
+        }
+        self.endpoint_models(&form.agent, form.base_url.as_deref().unwrap_or_default(), None, Some(profile)).await
+    }
+
     /// A provider's usage windows for a profile that uses it
     async fn provider_quota(&self, provider: &str, profile: &str) -> quota::QuotaReport {
         let Ok((p, dir)) = self.provider_in(provider) else { return quota::QuotaReport::only(quota::QuotaStatus::Unavailable) };

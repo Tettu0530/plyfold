@@ -1,14 +1,16 @@
 import { ProviderLogo } from "../icons";
 import { isStopped } from "@/lib/types";
 // Unified right-hand companion subpanel inside a session pane:
-// consolidates Subagents, Touched Files, Side Chat, and Review into one resizable slot with top tab switching and pop-out.
+// consolidates Diff, Git, Subagents, Touched Files, Side Chat, and Review into one resizable slot with top tab switching and pop-out.
 
-import { Bot, FileText, ListChecks, MessageCircleQuestionMark, Network, ScanSearch, SquareTerminal, X } from "lucide-react";
-import { lazy, memo, Suspense, useEffect, useMemo, useRef } from "react";
+import { ArrowUp, Bot, Columns2, Diff, FileText, GitBranch, ListChecks, MessageCircleQuestionMark, Network, ScanSearch, SquareTerminal, X } from "lucide-react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "@/i18n";
+import { api } from "@/lib/api";
 import type { SessionRecord } from "@/lib/types";
+import { useVisible } from "@/lib/visibility";
 import { canFork } from "@/lib/agents";
 import { cn } from "@/lib/utils";
 import {
@@ -16,13 +18,18 @@ import {
   delegatedChildren,
   delegatedPaneId,
   delegatedSessionOf,
+  diffPaneOf,
+  gitPaneOf,
+  isBusyStatus,
   subagentPaneOf,
   useIsGitFolder,
   useStore,
   workflowIdsOf,
   type SessionSidePanel as Panel,
 } from "@/state/store";
+import { paneOf } from "@/state/paneTabs";
 import { ColumnResizer } from "./columnLayout";
+import { unpushed, useGitInfo } from "./GitMenu";
 import { ActiveFinishedList, BackgroundShellList, PlanList, useSessionToolsData } from "./PaneTools";
 import { ReviewBody } from "./Review";
 import { SideChatBody } from "./SideChat";
@@ -35,7 +42,34 @@ import { WorkflowPanelTab } from "./WorkflowPanel";
 
 const LazySessionFilesPanel = lazy(() => import("./FilesPane").then((m) => ({ default: m.SessionFilesPanel })));
 
+const LazyDiffPane = lazy(() => import("./GitPane").then((m) => ({ default: m.DiffPane })));
+const LazyGitPane = lazy(() => import("./GitWorkspacePane").then((m) => ({ default: m.GitWorkspacePane })));
+
 const EMPTY_LIST: string[] = [];
+
+/** Lines added and removed in the working tree, read again as the agent works. None while out of sight */
+function useDiffStat(id: string, inRepo: boolean, busy: boolean, visible: boolean) {
+  const diffVersion = useStore((s) => s.diffVersion);
+  const [stat, setStat] = useState<{ added: number; removed: number } | null>(null);
+  useEffect(() => {
+    if (!inRepo || !visible) return;
+    let alive = true;
+    const refresh = () =>
+      api
+        .sessionDiffStats(id, true)
+        .then((stats) => alive && setStat(stats))
+        .catch(() => alive && setStat(null));
+    void refresh();
+    window.addEventListener("focus", refresh);
+    const timer = busy ? setInterval(refresh, 15_000) : undefined;
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", refresh);
+      if (timer) clearInterval(timer);
+    };
+  }, [visible, id, inRepo, busy, diffVersion]);
+  return stat && stat.added + stat.removed > 0 ? stat : null;
+}
 
 type PanelProps = { mainId: string; pane: React.RefObject<HTMLElement | null> };
 
@@ -108,6 +142,12 @@ function SidePanelContent({
   const inGit = useIsGitFolder(r.repo_path);
   const inRepo = !!r.repo_path && !r.chat && inGit;
   const canSideChat = !!r.acp_session_id && canFork(r.agent);
+  const visible = useVisible();
+  const busy = isBusyStatus(r.status) || r.status === "stalled";
+  const diffStat = useDiffStat(mainId, inRepo, busy, visible);
+  const git = useGitInfo(inRepo && visible ? mainId : "", busy);
+  const ahead = git.info ? unpushed(git.info) : 0;
+  const slot = useStore((s) => paneOf(s, mainId) ?? s.focusedPane);
 
   const requestedSubId = panel.tab === "subagent" ? panel.subagentId : null;
   const requestedSubExists = useStore((s) => {
@@ -130,6 +170,8 @@ function SidePanelContent({
   const showReviewTab = inRepo || !!r.reviewer || panel.tab === "review";
   const showWorkflowTab = workflowIds.length > 0 || panel.tab === "workflow";
 
+  const showRepoTabs = inRepo || panel.tab === "diff" || panel.tab === "git";
+
   const selectSubagentTab = () => {
     const prev = lastSubagentId.current;
     const prevDelegated = delegatedSessionOf(prev);
@@ -150,6 +192,45 @@ function SidePanelContent({
       <div className="flex min-h-0 grow flex-col overflow-hidden">
         <div role="tablist" aria-label={t("side.panelLabel")} className="flex h-9 shrink-0 items-center gap-0.5 border-b px-1.5">
           <div className="flex min-w-0 grow items-center gap-0.5 overflow-x-auto">
+            {showRepoTabs && (
+              <>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={panel.tab === "diff"}
+                  aria-label={t("diff.workingChanges")}
+                  title={t("diff.workingChanges")}
+                  onClick={() => openSidePanel(mainId, { tab: "diff" })}
+                  className={tabClass(panel.tab === "diff")}
+                >
+                  <Diff className="size-3.5 shrink-0" aria-hidden />
+                  {panel.tab === "diff" && <span className="max-w-28 truncate font-medium">{t("pane.diffShort")}</span>}
+                  {diffStat && (
+                    <span className="shrink-0 font-mono text-[11px] tabular">
+                      <span className="text-working">+{diffStat.added}</span> <span className="text-error">−{diffStat.removed}</span>
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={panel.tab === "git"}
+                  aria-label="Git"
+                  title="Git"
+                  onClick={() => openSidePanel(mainId, { tab: "git" })}
+                  className={tabClass(panel.tab === "git")}
+                >
+                  <GitBranch className="size-3.5 shrink-0" aria-hidden />
+                  {panel.tab === "git" && <span className="font-medium">Git</span>}
+                  {ahead > 0 && (
+                    <span className="flex shrink-0 items-center font-mono text-[11px] text-muted-foreground tabular" title={t("pane.gitUnpushed")}>
+                      <ArrowUp className="size-3" aria-hidden />
+                      {ahead}
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
             {showSubagentTab && (
               <button
                 type="button"
@@ -262,6 +343,20 @@ function SidePanelContent({
             )}
           </div>
 
+          {(panel.tab === "diff" || panel.tab === "git") && (
+            <button
+              type="button"
+              aria-label={t("side.openAsPane")}
+              title={t("side.openAsPane")}
+              onClick={() => {
+                closeSidePanel(mainId);
+                useStore.getState().openDiff(mainId, panel.tab === "git" ? "git" : "working", undefined, true);
+              }}
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <Columns2 className="size-3.5" aria-hidden />
+            </button>
+          )}
           <button
             type="button"
             aria-label={t("side.closePanel")}
@@ -273,6 +368,16 @@ function SidePanelContent({
           </button>
         </div>
 
+        {panel.tab === "diff" && (
+          <Suspense fallback={null}>
+            <LazyDiffPane index={slot} id={diffPaneOf(mainId)} embedded />
+          </Suspense>
+        )}
+        {panel.tab === "git" && (
+          <Suspense fallback={null}>
+            <LazyGitPane key={mainId} index={slot} id={gitPaneOf(mainId)} active={visible} embedded />
+          </Suspense>
+        )}
         {panel.tab === "subagent" && <SubagentPanelTab mainId={mainId} activeSubId={activeSubId} subagentIds={subagentIds} delegatedIds={delegatedIds} />}
         {panel.tab === "workflow" && <WorkflowPanelTab mainId={mainId} workflowId={panel.workflowId} sessionId={panel.sessionId} />}
         {panel.tab === "files" && (

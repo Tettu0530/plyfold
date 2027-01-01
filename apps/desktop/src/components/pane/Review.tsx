@@ -41,7 +41,7 @@ export function ReviewBody({ mainId, embedded = false }: { mainId: string; embed
   const onStop = useCallback(() => void cancel(reviewId), [reviewId, cancel]);
   const onUnqueue = useCallback((k: string) => unqueue(reviewId, k), [reviewId, unqueue]);
   const onSendQueued = useCallback((key: string) => sendQueuedNow(reviewId, key), [reviewId, sendQueuedNow]);
-  const onSet = useCallback((c: Category, v: string) => void setCategory(reviewId, c, v), [reviewId, setCategory]);
+  const onSet = useCallback((c: Category, v: string) => setCategory(reviewId, c, v), [reviewId, setCategory]);
 
   // A finding goes to the reviewed session as a follow-up
   const sendBack = (review: string) => {

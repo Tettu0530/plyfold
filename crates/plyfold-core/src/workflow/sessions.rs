@@ -172,14 +172,16 @@ impl Engine {
                 (dir, false, None)
             }
         };
-        let store = self.store();
         let access_map = &self.inner.workflow_access;
         let started = self
-            .start_session_from(StartSession { profile: profile.clone(), title, repo: dir, worktree, ..Default::default() }, base, |rec| {
-                let _ = store.set_delegate_of(&rec.id, &parent);
-                // Before its agent can ask anything, so no request reaches the person
-                access_map.lock().unwrap().insert(rec.id.clone(), (access, Some(workflow_id.clone())));
-            })
+            .start_session_from(
+                StartSession { profile: profile.clone(), title, repo: dir, worktree, delegate_of: Some(parent.clone()), ..Default::default() },
+                base,
+                |rec| {
+                    // Before its agent can ask anything, so no request reaches the person
+                    access_map.lock().unwrap().insert(rec.id.clone(), (access, Some(workflow_id.clone())));
+                },
+            )
             .await;
         let child = match started {
             Ok(child) => child,

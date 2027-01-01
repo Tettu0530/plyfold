@@ -80,3 +80,17 @@ export function placeRecipient(text: string, token: { start: number }, caret: nu
   const inserted = `@${address}${tail}`;
   return { text: head + inserted + rest, caret: head.length + inserted.length };
 }
+
+/** The skills `@query` could mean: those whose name starts with it, then those with it in their name or description */
+export function matchSkills<S extends { name: string; description: string }>(skills: readonly S[], query: string, max = 8): S[] {
+  const needle = query.toLowerCase();
+  // A plugin's skill is found by its own name too: "@go" means "plugin:go"
+  const starts = (s: S) => [s.name, s.name.slice(s.name.indexOf(":") + 1)].some((n) => n.toLowerCase().startsWith(needle));
+  const names = (s: S) => s.name.toLowerCase().includes(needle);
+  const says = (s: S) => needle.length > 2 && s.description.toLowerCase().includes(needle);
+  const rank = (s: S) => (starts(s) ? 0 : names(s) ? 1 : says(s) ? 2 : 3);
+  return skills
+    .filter((s) => rank(s) < 3)
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, max);
+}

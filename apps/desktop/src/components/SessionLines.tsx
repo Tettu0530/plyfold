@@ -52,9 +52,10 @@ export function SessionLines({
       {!compact && (
         <span className="flex min-w-0 items-center gap-2 pl-[22px] text-xs text-muted-foreground">
           {/* The word only while something is going on: a quiet session adds nothing */}
-          {!quiet && <span className={cn("shrink-0", color)}>{label}</span>}
-          <span className="min-w-0 truncate">{profile}</span>
-          {repo && <span className="min-w-0 truncate">{repo}</span>}
+          {!quiet && <span className={cn("min-w-0 truncate", color)}>{label}</span>}
+          {/* Gives way before the word does */}
+          <span className="min-w-0 shrink-[99999] truncate">{profile}</span>
+          {repo && <span className="min-w-0 shrink-[99999] truncate">{repo}</span>}
           <span className="ml-auto shrink-0 font-mono tabular">{age}</span>
         </span>
       )}

@@ -56,9 +56,12 @@ export function readImage(file: File): Promise<Attached> {
   });
 }
 
+/** What a file is called in its chip. Every skill's file has the same name, so its folder is told with it */
+const chipName = (path: string) => /([^/\\]+[/\\]SKILL\.md)$/.exec(path)?.[1].replace("\\", "/") ?? baseName(path);
+
 /** A dropped file. Image files show only their name, since previews can't be loaded from Tauri assets */
 export function fromPath(path: string): Attached {
-  return { key: `a${++seq}`, wire: { kind: "file", path }, preview: { kind: isImagePath(path) ? "image" : "file", name: baseName(path), path } };
+  return { key: `a${++seq}`, wire: { kind: "file", path }, preview: { kind: isImagePath(path) ? "image" : "file", name: chipName(path), path } };
 }
 
 /** An attachment kept without its preview (a queued task) */

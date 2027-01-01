@@ -290,7 +290,7 @@ describe("queue", () => {
     useStore.setState((s) => ({ sessions: reduceEvent(s.sessions, event) }));
   }
 
-  it("holds back a message being edited and batches the ready messages once saved", () => {
+  it("holds back a message being edited, and sends only that one once saved", () => {
     const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
     try {
       const st = idleQueue();
@@ -305,8 +305,8 @@ describe("queue", () => {
       expect(useStore.getState().queues.s1.map((item) => item.text)).toEqual(["first", "second"]);
 
       st.saveQueued("s1", first.key, "first, edited");
-      expect(prompt).toHaveBeenCalledExactlyOnceWith("s1", "first, edited\n\nsecond", [firstFile.wire, secondFile.wire]);
-      expect(useStore.getState().queues.s1).toEqual([]);
+      expect(prompt).toHaveBeenCalledExactlyOnceWith("s1", "first, edited", [firstFile.wire]);
+      expect(useStore.getState().queues.s1).toMatchObject([{ text: "second", attachments: [secondFile] }]);
     } finally {
       prompt.mockRestore();
     }
@@ -346,20 +346,26 @@ describe("queue", () => {
     }
   });
 
-  it("leaves slash commands and subsequent messages in order", () => {
+  it("sends queued messages one at a time, in order", () => {
     const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
     try {
       const st = idleQueue();
       for (const text of ["first", "second", "/compact", "third"]) st.enqueue("s1", text, []);
       st.sendQueued("s1");
-      expect(prompt).toHaveBeenCalledExactlyOnceWith("s1", "first\n\nsecond", []);
-      expect(useStore.getState().queues.s1.map((item) => item.text)).toEqual(["/compact", "third"]);
+      expect(prompt).toHaveBeenCalledExactlyOnceWith("s1", "first", []);
+      expect(useStore.getState().queues.s1.map((item) => item.text)).toEqual(["second", "/compact", "third"]);
+      for (const text of ["second", "/compact", "third"]) {
+        event({ type: "turn_ended", session_id: "s1", stop_reason: "end_turn", error: null });
+        st.sendQueued("s1");
+        expect(prompt).toHaveBeenLastCalledWith("s1", text, []);
+      }
+      expect(prompt).toHaveBeenCalledTimes(4);
     } finally {
       prompt.mockRestore();
     }
   });
 
-  it("restores a failed batch ahead of messages added in flight", async () => {
+  it("restores a message that failed ahead of messages added in flight", async () => {
     const prompt = vi.spyOn(api, "prompt").mockRejectedValue(new Error("Unavailable"));
     try {
       const st = idleQueue();
@@ -378,8 +384,11 @@ describe("queue", () => {
     }
   });
 
-  it("holds follow-ups during foreground tools and sends one batch with attachments when they finish", async () => {
-    const steer = vi.spyOn(api, "steerPrompt").mockResolvedValue(true);
+  it("holds follow-ups during foreground tools and sends each on its own, one after the other, when they finish", async () => {
+    const steer = vi.spyOn(api, "steerPrompt").mockImplementation(async (_id, text) => {
+      event({ type: "update", session_id: "s1", update: { sessionUpdate: "plyfold_prompt_injected", prompt: [{ type: "text", text }] } });
+      return true;
+    });
     const prompt = vi.spyOn(api, "prompt").mockResolvedValue(undefined);
     try {
       const st = currentTurn();
@@ -391,7 +400,12 @@ describe("queue", () => {
       expect(steer).not.toHaveBeenCalled();
       event({ type: "update", session_id: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "read", status: "completed" } });
       st.sendQueued("s1", true);
-      expect(steer).toHaveBeenCalledExactlyOnceWith("s1", "first\n\nsecond", [file.wire]);
+      await vi.waitFor(() => expect(steer).toHaveBeenCalledTimes(2));
+      expect(steer.mock.calls).toEqual([
+        ["s1", "first", []],
+        ["s1", "second", [file.wire]],
+      ]);
+      expect(useStore.getState().sessions.s1.transcript.items.flatMap((i) => (i.kind === "user" ? [i.text] : []))).toEqual(["first", "second"]);
       expect(prompt).not.toHaveBeenCalled();
       expect(useStore.getState().sessions.s1.transcript.inTurn).toBe(true);
       await Promise.resolve();

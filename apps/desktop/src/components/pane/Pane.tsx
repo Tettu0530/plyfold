@@ -43,6 +43,7 @@ import { UltraStarting } from "./UltraStarting";
 import { PaneMenu } from "./PaneMenu";
 import { useKeys } from "@/state/keys";
 import { PlyfoldMark } from "../Logo";
+import { SessionModelFix } from "./ModelFix";
 import { ResumeBar } from "./ResumeBar";
 import { SessionSidePanel } from "./SessionSidePanel";
 import { SetupBar } from "./SetupBar";
@@ -263,7 +264,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const onShell = useCallback((command: string) => void runShell(id, command), [runShell, id]);
   const onCd = useCallback((path: string) => useStore.getState().changeFolder(id, path), [id]);
   const onApprovalMode = useCallback((mode: ApprovalMode) => void setApprovalMode(id, mode), [setApprovalMode, id]);
-  const onSet = useCallback((c: Category, v: string) => void setCategory(id, c, v), [setCategory, id]);
+  const onSet = useCallback((c: Category, v: string) => setCategory(id, c, v), [setCategory, id]);
   // The form that starts an Ultra Workflow, with the goal typed after /ultra-workflow; a new key each time it opens
   const [ultraGoal, setUltraGoal] = useState<{ goal: string; attachments: Attached[] } | null>(null);
   const [ultraKey, setUltraKey] = useState(0);
@@ -356,6 +357,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             <WorkflowQuestions sessionId={id} />
             <SetupBar sessionId={id} />
             <HandoffCard sessionId={id} />
+            <SessionModelFix id={id} />
             {ultraGoal !== null && <UltraWorkflowStart key={ultraKey} sessionId={id} {...ultraGoal} onClose={() => setUltraGoal(null)} />}
           </div>
 

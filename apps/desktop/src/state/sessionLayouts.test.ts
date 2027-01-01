@@ -115,6 +115,7 @@ describe("captureView", () => {
     expect(out.pages).toEqual({ "preview:1": { url: "http://localhost:3000", anchor: "a" } });
     expect(out.sidePanel).toEqual({ tab: "files" });
     expect(captureView(v, { tab: "sideChat" }, previews, 5).sidePanel).toBeNull();
+    expect(captureView(v, { tab: "git" }, previews, 5).sidePanel).toEqual({ tab: "git" });
   });
 });
 

@@ -87,7 +87,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Approval mode for a conversation or side chat (`Ask` by default).
+    /// Approval mode for a conversation (`Ask` by default).
     pub fn approval_mode(&self, id: &str) -> ApprovalMode {
         self.inner.approval_modes.lock().unwrap().get(id).copied().unwrap_or_default()
     }
@@ -377,9 +377,69 @@ fn push_components(rest: &mut Vec<std::ffi::OsString>, p: &Path) {
 }
 
 /// Whether there are paths and each is inside one of the roots
-fn inside(paths: &[PathBuf], roots: &[PathBuf]) -> bool {
+pub(crate) fn inside(paths: &[PathBuf], roots: &[PathBuf]) -> bool {
     let roots: Vec<PathBuf> = roots.iter().map(|r| resolved(r)).collect();
     !paths.is_empty() && paths.iter().all(|p| p.is_absolute() && roots.iter().any(|r| resolved(p).starts_with(r)))
+}
+
+/// Whether two paths lead to the same place
+pub(crate) fn same_place(a: &Path, b: &Path) -> bool {
+    resolved(a) == resolved(b)
+}
+
+/// The shell command a request is about, when its input says just that. Some agents (Codex) send the shell with it
+fn shell_command(v: &Value) -> Option<&str> {
+    const SAID_BESIDE: [&str; 10] =
+        ["command", "cwd", "workdir", "description", "timeout", "timeout_ms", "run_in_background", "reason", "justification", "parsed_cmd"];
+    // The rules are those of bash and zsh; on Windows only a tool with that name runs one
+    if cfg!(windows) && !tool_name(v).is_some_and(|name| name.eq_ignore_ascii_case("bash")) {
+        return None;
+    }
+    let input = v["toolCall"]["rawInput"].as_object()?;
+    if input.iter().any(|(key, value)| !value.is_null() && !SAID_BESIDE.contains(&key.as_str())) {
+        return None;
+    }
+    match &input.get("command")? {
+        Value::String(command) => Some(command),
+        Value::Array(argv) => match argv.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?.as_slice() {
+            [shell, "-lc" | "-c", command] if matches!(shell.rsplit('/').next(), Some("bash" | "zsh")) => Some(*command),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether a request runs a command that only reads inside `roots` (see read_commands). `from` holds the folders earlier
+/// commands may have left the agent's shell in, and learns of this one's
+fn reads_with_a_command(v: &Value, roots: &[PathBuf], prompts: &Path, from: &std::sync::Mutex<Vec<PathBuf>>) -> bool {
+    if effective_kind(v) != Some("execute") {
+        return false;
+    }
+    let (Some(command), Some(own)) = (shell_command(v), roots.first()) else { return false };
+    let own = resolved(own);
+    let readable: Vec<PathBuf> = roots.iter().cloned().chain([prompts.to_path_buf()]).collect();
+    let input = &v["toolCall"]["rawInput"];
+    let mut from = from.lock().unwrap();
+    let mut stays = true;
+    let start = match input["cwd"].as_str().or_else(|| input["workdir"].as_str()).filter(|dir| !dir.is_empty()) {
+        Some(dir) => {
+            let dir = resolved(&own.join(dir));
+            if !inside(std::slice::from_ref(&dir), &readable) {
+                return false;
+            }
+            // Started there for this command alone
+            stays = false;
+            vec![dir]
+        }
+        None => std::iter::once(own.clone()).chain(from.iter().cloned()).collect(),
+    };
+    let Some(ends) = crate::read_commands::only_reads(command, &start, &readable) else { return false };
+    for dir in ends {
+        if stays && dir != own && !from.contains(&dir) {
+            from.push(dir);
+        }
+    }
+    true
 }
 
 /// Whether a path is a repository's `.git` or in it, as written or where it leads. Hooks and settings there run programs
@@ -527,7 +587,8 @@ fn access_label(access: plyfold_store::Access) -> String {
 /// What a workflow's session may do without the person: reading inside its folders always, and anywhere with
 /// `FullAccess` up (its commands can read there already, so declining the read tool only got in the way); editing from
 /// `WorkspaceWrite`, only in the first of them (its own worktree; the repository after it is the person's) and not in its
-/// `.git`; commands and other tools only from `FullAccess`; everything with `Unrestricted`. `prompts` is the folder Plyfold writes its long prompts to
+/// `.git`; commands and other tools only from `FullAccess` (below it, only commands that read: see
+/// reads_with_a_command); everything with `Unrestricted`. `prompts` is the folder Plyfold writes its long prompts to
 /// when its own folder is the person's (see prompt_file): read at every level, never edited
 fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], prompts: &Path) -> bool {
     use plyfold_store::Access;
@@ -549,25 +610,6 @@ fn workflow_allows(access: plyfold_store::Access, v: &Value, roots: &[PathBuf], 
                 })
         }
         _ => access.runs_commands(),
-    }
-}
-
-/// Requests a side chat allows automatically in `ApprovalMode::Auto`.
-fn side_chat_auto_allows(v: &Value, read_roots: &[PathBuf], artifact_dir: &Path) -> bool {
-    if is_artifact_tool(v) {
-        return true;
-    }
-    match effective_kind(v) {
-        Some("fetch" | "think") => true,
-        Some("read" | "search") => {
-            let cwd = read_roots.first().map_or(artifact_dir, PathBuf::as_path);
-            read_locations(v, cwd).is_some_and(|paths| paths.is_empty() || inside(&paths, read_roots))
-        }
-        Some("edit" | "delete" | "move") => inside(&target_locations(v, artifact_dir), &[artifact_dir.to_path_buf()]),
-        // ACP agents run commands in their own environment. Command text does not prove
-        // that its executable, configuration, or inputs are safe to approve.
-        Some("execute") => false,
-        _ => CHAT_TOOLS.contains(&tool_name(v).unwrap_or_default()),
     }
 }
 
@@ -733,7 +775,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
         let roots: Vec<PathBuf> =
             inner.store.get_session(id).map(|rec| [rec.worktree_path, rec.repo_path].into_iter().flatten().map(PathBuf::from).collect()).unwrap_or_default();
         let prompts = crate::prompt_file::state_prompts(&inner.state_dir, id);
-        if (workflow_allows(access, &v, &roots, &prompts) || is_workflow_mailbox_tool(&v))
+        if (workflow_allows(access, &v, &roots, &prompts) || is_workflow_mailbox_tool(&v) || reads_with_a_command(&v, &roots, &prompts, &live.shell_dirs))
             && let Some(opt) = once.as_deref()
         {
             let _ = live.client.respond_permission(request_id, Some(opt)).await;
@@ -794,40 +836,21 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
             return;
         }
         Policy::SideChat => {
-            let artifact_dir = self_artifact_dir(inner, id);
-            // Side chats share the active worktree with the main session: never edit workspace files.
-            if matches!(effective_kind(&v), Some("edit" | "delete" | "move"))
-                && !inside(&target_locations(&v, &artifact_dir), std::slice::from_ref(&artifact_dir))
-            {
-                let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
-                inner.notice(
-                    id,
-                    plyfold_i18n::tr!(
-                        "サイドチャットでは作業フォルダーのファイルを変更しないため、断りました: {title}",
-                        "Declined, because a side chat does not edit workspace files: {title}",
-                        "侧边对话不会更改工作区文件，因此已拒绝：{title}",
-                        "Rechazado, porque un chat paralelo no edita archivos del espacio de trabajo: {title}",
-                        "Recusado, porque um chat paralelo não edita arquivos do espaço de trabalho: {title}",
-                        "Refusé, car un chat parallèle ne modifie pas les fichiers de l'espace de travail : {title}",
-                        "거부된 이유는, 사이드 채팅 기능이 작업 공간 파일을 편집할 수 없기 때문입니다: {title}",
-                        "Отказано, поскольку дополнительная обработка файлов рабочей области не требуется: {title}"
-                    ),
-                );
-                return;
-            }
-            let mut read_roots = Vec::new();
-            if let Ok(rec) = inner.store.get_session(id) {
-                if let Some(wt) = rec.worktree_path {
-                    read_roots.push(PathBuf::from(wt));
-                }
-                if let Some(repo) = rec.repo_path {
-                    read_roots.push(PathBuf::from(repo));
-                }
-            }
-            read_roots.push(artifact_dir.clone());
-            if side_chat_auto_allows(&v, &read_roots, &artifact_dir) {
-                auto_allow_once = once.clone();
-            }
+            let _ = live.client.respond_permission(request_id, reject_option().as_deref()).await;
+            inner.notice(
+                id,
+                plyfold_i18n::tr!(
+                    "サイドチャットは会話の内容だけで答えるため、断りました: {title}",
+                    "Declined, because a side chat answers from the conversation only: {title}",
+                    "侧边对话只根据对话内容回答，因此已拒绝：{title}",
+                    "Rechazado, porque un chat lateral responde solo a partir de la conversación: {title}",
+                    "Recusado, porque um chat lateral responde apenas com base na conversa: {title}",
+                    "Refusé, car un chat latéral répond uniquement à partir de la conversation : {title}",
+                    "사이드 채팅은 대화 내용만으로 답하므로 거부했습니다: {title}",
+                    "Отклонено: боковой чат отвечает только на основе разговора: {title}"
+                ),
+            );
+            return;
         }
         Policy::Chat => {
             let chat_roots = [inner.chat_dir(id), self_artifact_dir(inner, id)];
@@ -992,11 +1015,7 @@ mod policy_tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         let (roots, none) = ([root.clone()], base.join("none"));
         let out = base.join("elsewhere").display().to_string();
-        let allowed = |call: Value| {
-            let by_level = workflow_allows(Access::ReadOnly, &call, &roots, &none);
-            assert_eq!(by_level, side_chat_auto_allows(&call, &roots, &none), "{call}");
-            by_level
-        };
+        let allowed = |call: Value| workflow_allows(Access::ReadOnly, &call, &roots, &none);
         let read = |input: Value| json!({ "toolCall": { "kind": "read", "rawInput": input } });
         for key in ["file_path", "notebook_path", "absolute_path", "dir_path", "directory"] {
             assert!(!allowed(read(json!({ (key): out }))), "{key}");
@@ -1030,7 +1049,6 @@ mod policy_tests {
             let call = |kind: &str| json!({ "toolCall": { "kind": kind, "rawInput": { (key): value, "patch": "*** Update File: /elsewhere/a" } } });
             for kind in ["edit", "delete", "move"] {
                 assert!(!workflow_allows(Access::FullAccess, &call(kind), &roots, &root), "{kind} {key}");
-                assert!(!side_chat_auto_allows(&call(kind), &roots, &root), "{kind} {key}");
                 assert!(!chat_auto_allows(&call(kind), &roots), "{kind} {key}");
             }
             assert!(!chat_auto_allows(&call("read"), &roots), "read {key}");
@@ -1126,6 +1144,35 @@ mod policy_tests {
             let other = state_prompts(&state, "s2").join("1.md");
             assert_eq!(workflow_allows(access, &read(&other), &roots, &prompts), access == Access::FullAccess, "{access:?}");
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_command_that_only_reads_is_told_from_others() {
+        let base = std::env::temp_dir().join(format!("plyfold-command-read-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("work/src")).unwrap();
+        std::fs::write(base.join("work/a.txt"), "x").unwrap();
+        let (roots, none) = ([base.join("work")], base.join("none"));
+        let shell = std::sync::Mutex::new(Vec::new());
+        let reads =
+            |input: Value| reads_with_a_command(&json!({ "toolCall": { "name": "Bash", "kind": "execute", "rawInput": input } }), &roots, &none, &shell);
+        assert!(reads(json!({ "command": "cat a.txt | head -5", "description": "Read a file", "timeout": 1000 })));
+        assert!(!reads(json!({ "command": "rm a.txt" })));
+        assert!(!reads(json!({ "command": "cat a.txt", "env": { "PATH": "." } })), "what else it says is not known");
+        assert!(!reads(json!({ "command": "cat a.txt", "script": "rm a.txt" })));
+        assert!(!reads(json!({ "command": "cat a.txt", "cwd": "/etc" })));
+        assert!(!reads(json!({})));
+        #[cfg(unix)]
+        {
+            assert!(reads(json!({ "command": ["/bin/zsh", "-lc", "cat ../a.txt"], "workdir": base.join("work/src").display().to_string() })));
+            assert!(!reads(json!({ "command": ["python3", "-c", "cat a.txt"] })));
+        }
+        // The shell stays where a command left it, or went back: the next one has to be fine from both
+        assert!(shell.lock().unwrap().is_empty());
+        assert!(reads(json!({ "command": "cd src" })));
+        assert_eq!(shell.lock().unwrap().len(), 1);
+        assert!(!reads(json!({ "command": "cat ../a.txt" })));
+        assert!(reads(json!({ "command": "ls" })));
         let _ = std::fs::remove_dir_all(&base);
     }
 

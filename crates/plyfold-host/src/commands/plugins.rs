@@ -82,6 +82,17 @@ pub(crate) async fn provider_models(
     state.engine.provider_models(&provider, key, profile.as_deref()).await.map_err(err)
 }
 
+/// The models a custom endpoint lists, with a key typed in the form or the one saved with that address
+pub(crate) async fn endpoint_models(
+    state: &Host,
+    agent: String,
+    base_url: String,
+    key: Option<String>,
+    profile: Option<String>,
+) -> CmdResult<Vec<plyfold_core::plugins::ProviderModel>> {
+    state.engine.endpoint_models(&agent, &base_url, key, profile.as_deref()).await.map_err(err)
+}
+
 /// Unpack and check a `.plyfold-plugin` file, to show what it adds before installing it
 pub(crate) async fn preview_plugin_package(state: &Host, path: String) -> CmdResult<plyfold_core::plugins::PackagePreview> {
     blocking(state, move |e| e.preview_plugin_package(std::path::Path::new(&path))).await
