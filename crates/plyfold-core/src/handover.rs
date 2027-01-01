@@ -12,7 +12,7 @@ use tokio::sync::broadcast;
 use crate::launch::Resume;
 use crate::review::{cut_patch, file_list};
 use crate::rewind::is_rewind_context;
-use crate::{CoreError, Engine, EngineEvent, workspace_in_use};
+use crate::{CoreError, Engine, EngineEvent, workspace_in_use, workspace_in_use_except};
 
 /// How long the old agent may take to write its handover note
 const HANDOVER_WAIT: Duration = Duration::from_secs(180);
@@ -72,8 +72,14 @@ impl Engine {
         let agent = inner.known_agent(profile)?;
         let repo = src.repo_path.clone().ok_or_else(|| CoreError::NoWorkspace(id.into()))?;
         let cwd = src.worktree_path.clone().unwrap_or_else(|| repo.clone());
+        if workspace_in_use_except(inner, &cwd, Some(id)) {
+            return Err(CoreError::SharedWorkspace(id.into()));
+        }
 
         let summary = self.ask_summary(&src).await;
+        if workspace_in_use_except(inner, &cwd, Some(id)) {
+            return Err(CoreError::SharedWorkspace(id.into()));
+        }
         for side in inner.store.list_sessions()?.into_iter().filter(|s| s.side_of.as_deref() == Some(id)) {
             if side.chat && side.review {
                 self.close_session(&side.id).await?;
