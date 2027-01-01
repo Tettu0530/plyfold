@@ -226,6 +226,7 @@ export const api = {
   setupProgress: (id: string) => invoke<SetupProgress | null>("setup_progress", { id }),
   openFileInEditor: (path: string) => invoke<string>("open_file_in_editor", { path }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
+  saveMarkdownFile: (suggestedName: string, content: string) => invoke<boolean>("save_markdown_file", { suggestedName, content }),
   openArtifactView: (reference: string) => invoke<string>("open_artifact_view", { reference }),
   openArtifactLibrary: () => invoke<string>("open_artifact_library"),
   listArtifacts: () => invoke<{ title: string; kind: string; url: string; updated_at: string }[]>("list_artifacts"),

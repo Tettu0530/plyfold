@@ -37,4 +37,10 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   resume: "恢复",
   cleanUpWorktrees: "清理 worktree",
   rerunSetup: "重新运行准备",
+  exportMarkdown: "导出为 Markdown…",
+  exportTitle: "将「{title}」导出为 Markdown。工具和命令的输出可能包含密钥等敏感信息，默认省略",
+  exportWithoutOutput: "导出（不含命令输出）",
+  exportWithOutput: "导出（包含命令输出）",
+  exporting: "正在导出…",
+  exportEmpty: "还没有可导出的对话",
 };

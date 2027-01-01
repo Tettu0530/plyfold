@@ -38,6 +38,7 @@ const DESKTOP = new Set([
   "refresh_window_theme",
   "reveal_file",
   "reveal_path",
+  "save_markdown_file",
   "set_ui_lang",
   "take_opened_packages",
 ]);
@@ -81,6 +82,8 @@ const TEXTS = new Set([
   "reason",
   "body",
   "reference",
+  "content",
+  "suggestedName",
 ]);
 
 export function route(args: Args): { pc: string | null; args: Args } {

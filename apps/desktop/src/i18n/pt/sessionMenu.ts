@@ -38,4 +38,10 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   resume: "Retomar",
   cleanUpWorktrees: "Limpar worktrees",
   rerunSetup: "Executar preparação de novo",
+  exportMarkdown: "Exportar Markdown…",
+  exportTitle: "Exportar “{title}” como Markdown. A saída de ferramentas e comandos é omitida por padrão porque pode conter segredos.",
+  exportWithoutOutput: "Exportar sem saída de comandos",
+  exportWithOutput: "Exportar com saída de comandos",
+  exporting: "Exportando…",
+  exportEmpty: "Ainda não há conversa para exportar",
 };
