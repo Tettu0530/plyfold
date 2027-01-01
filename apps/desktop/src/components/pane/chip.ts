@@ -7,4 +7,5 @@ export const COMPOSER_PRIMARY_BUTTON =
 
 export const COMPOSER_TEXT_METRICS = "py-1 text-sm leading-5";
 export const COMPOSER_TEXT_WRAP = "wrap-anywhere whitespace-pre-wrap";
-export const SESSION_MENTION = "rounded-sm bg-accent text-accent-foreground underline decoration-muted-foreground underline-offset-2";
+/** Something named with @: a tinted block. The outline is a ring, which takes no room, so it fits behind typed text too */
+export const MENTION = "rounded-sm bg-command/15 py-px text-command ring-1 ring-command/35 ring-inset";

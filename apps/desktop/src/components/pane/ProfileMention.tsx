@@ -1,11 +1,12 @@
-// "@Codex" in a message, with the logo of the profile's agent
-import { Monitor } from "lucide-react";
+// "@Codex" in a message, with the logo of the profile's agent, and "@Fix-login", with that of the session's
+import { MessageSquare, Monitor } from "lucide-react";
 
 import { computerOf } from "@/lib/computerMark";
 import { useLinks, useProfilesOf } from "@/state/store/links";
+import { useStore } from "@/state/store";
 import { computerAddress, recipientMentions, recipientProfile, type SessionRecipient } from "@/lib/sessionAddress";
 import { ProviderLogo } from "../icons";
-import { ProfileToken } from "./ProfileToken";
+import { MarkedParts, MentionChip } from "./MentionChip";
 
 /** `typed`: over the input, where the width of the text must not change */
 export function ProfileMention({ name, text, typed = false }: { name: string; text: string; typed?: boolean }) {
@@ -14,22 +15,26 @@ export function ProfileMention({ name, text, typed = false }: { name: string; te
   const agent = useProfilesOf(name).find((p) => p.name === name)?.agent;
   // Only the computer was named
   if (computer && text === `@${computerAddress(computer)}`)
-    return <ProfileToken logo={(size) => <Monitor className={size} aria-hidden />} text={text} typed={typed} />;
-  return <ProfileToken logo={agent ? (size) => <ProviderLogo agent={agent} className={size} /> : undefined} text={text} typed={typed} />;
+    return <MentionChip icon={(size) => <Monitor className={size} aria-hidden />} text={text} typed={typed} />;
+  return <MentionChip icon={agent ? (size) => <ProviderLogo agent={agent} className={size} /> : undefined} text={text} typed={typed} />;
+}
+
+/** What stands for a session in front of its name: the logo of its agent */
+export const sessionIcon = (agent: string | undefined) => (size: string) =>
+  agent ? <ProviderLogo agent={agent} className={size} /> : <MessageSquare className={size} aria-hidden />;
+
+export function SessionChip({ id, text, typed = false }: { id: string; text: string; typed?: boolean }) {
+  const agent = useStore((s) => s.records[id]?.agent);
+  return <MentionChip icon={sessionIcon(agent)} text={text} typed={typed} />;
 }
 
 /** A message with the profiles it names marked */
 export function ProfileText({ text, profiles }: { text: string; profiles: readonly SessionRecipient[] }) {
   const tokens = recipientMentions(text, profiles)?.tokens ?? [];
   return (
-    <>
-      {tokens.map((token, i) => (
-        <span key={token.start}>
-          {text.slice(tokens[i - 1]?.end ?? 0, token.start)}
-          <ProfileMention name={recipientProfile(token) ?? ""} text={text.slice(token.start, token.end)} />
-        </span>
-      ))}
-      {text.slice(tokens[tokens.length - 1]?.end ?? 0)}
-    </>
+    <MarkedParts
+      text={text}
+      marks={tokens.map((token) => ({ ...token, node: <ProfileMention name={recipientProfile(token) ?? ""} text={text.slice(token.start, token.end)} /> }))}
+    />
   );
 }

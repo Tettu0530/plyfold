@@ -237,6 +237,7 @@ export const Segment = memo(
                               text={b.text}
                               recipient={b.recipient}
                               profiles={b.profiles}
+                              attachments={b.attachments}
                               commands={commands}
                               query={finding ? find.query : ""}
                               active={finding ? occurrenceIn(b.itemIndex) : null}

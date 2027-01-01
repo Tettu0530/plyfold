@@ -1,6 +1,8 @@
 // The person's own messages, and messages to and from other sessions
 
 import { plainOf } from "@/lib/computerMark";
+import type { AttachmentPreview } from "@/lib/attachments";
+import { sentMentions } from "@/lib/mention";
 import type { SlashCommand } from "@/lib/types";
 import { recipientMentions, recipientProfile, sessionAddress, type SessionPeer, type SessionRecipient } from "@/lib/sessionAddress";
 import { compactQuote, splitQuote } from "@/lib/quote";
@@ -12,63 +14,52 @@ import { isListedRecord, useStore } from "@/state/store";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { TranscriptItem } from "@/state/transcript";
 import { commandAt } from "./Slash";
-import { ProfileMention } from "./ProfileMention";
+import { FileChip, type Mark, MarkedParts, MentionLabel } from "./MentionChip";
+import { ProfileMention, sessionIcon } from "./ProfileMention";
 import { PromptBubble } from "./transcriptParts";
 import { Marked } from "./Marked";
-import { SESSION_MENTION } from "./chip";
+import { MENTION } from "./chip";
 import { agentName, StatusIcon, statusLabelKey } from "../icons";
 import { fullTime, hhmm } from "./TranscriptTime";
 import { isWorkflowSender } from "./workflowParts";
 import { WorkflowDone } from "./WorkflowCard";
 
-/** A sent message, with a slash command at its start in blue */
-function CommandText({ text, commands }: { text: string; commands: SlashCommand[] }) {
-  const command = commandAt(text, commands);
-  if (!command) return <>{text}</>;
-  const head = command.name.length + 1;
-  return (
-    <>
-      <span className="text-command">{text.slice(0, head)}</span>
-      {text.slice(head)}
-    </>
-  );
-}
-
-/** A message to another session or to profiles, with each mention of them in the text marked (a slash command still leads) */
+/** A sent message, with the slash command at its start in blue and what it names with @ as blocks */
 function MentionText({
   text,
   recipient,
   profiles,
+  attachments,
   commands,
 }: {
   text: string;
   recipient?: SessionPeer;
   profiles?: SessionRecipient[];
+  attachments: readonly AttachmentPreview[];
   commands: SlashCommand[];
 }) {
-  const tokens = recipientMentions(text, recipient ? [{ id: recipient.id, address: sessionAddress(recipient) }] : (profiles ?? []))?.tokens ?? [];
-  const parts: React.ReactNode[] = [];
-  let at = 0;
-  for (const token of tokens) {
-    const before = text.slice(at, token.start);
-    parts.push(at === 0 ? <CommandText key={`t${at}`} text={before} commands={commands} /> : before);
-    parts.push(
-      recipient ? (
-        <SessionMention key={`m${token.start}`} peer={recipient} />
-      ) : (
-        <ProfileMention key={`m${token.start}`} name={recipientProfile(token) ?? ""} text={text.slice(token.start, token.end)} />
-      ),
+  const marks: Mark[] = [];
+  const head = (commandAt(text, commands)?.name.length ?? -1) + 1;
+  if (head > 0) marks.push({ start: 0, end: head, node: <span className="text-command">{text.slice(0, head)}</span> });
+  for (const token of recipientMentions(text, recipient ? [{ id: recipient.id, address: sessionAddress(recipient) }] : (profiles ?? []))?.tokens ?? []) {
+    const node = recipient ? (
+      <SessionMention peer={recipient} />
+    ) : (
+      <ProfileMention name={recipientProfile(token) ?? ""} text={text.slice(token.start, token.end)} />
     );
-    at = token.end;
+    marks.push({ ...token, node });
   }
-  parts.push(at === 0 ? <CommandText key="rest" text={text} commands={commands} /> : text.slice(at));
-  return <>{parts}</>;
+  for (const file of sentMentions(text, attachments)) marks.push({ ...file, node: <FileChip skill={file.skill} text={text.slice(file.start, file.end)} /> });
+  return <MarkedParts text={text} marks={marks} />;
 }
+
+const NO_ATTACHMENTS: AttachmentPreview[] = [];
 
 export function UserPrompt({
   text,
   recipient,
   profiles,
+  attachments = NO_ATTACHMENTS,
   commands,
   query,
   active,
@@ -79,6 +70,7 @@ export function UserPrompt({
   text: string;
   recipient?: SessionPeer;
   profiles?: SessionRecipient[];
+  attachments?: readonly AttachmentPreview[];
   commands: SlashCommand[];
   query: string;
   active: number | null;
@@ -117,10 +109,8 @@ export function UserPrompt({
       <span data-said>
         {query ? (
           <Marked text={text} query={query} active={active} />
-        ) : mentioned || profiles ? (
-          <MentionText text={split ? split.rest : text} recipient={recipient} profiles={profiles} commands={commands} />
         ) : (
-          <CommandText text={split ? split.rest : text} commands={commands} />
+          <MentionText text={split ? split.rest : text} recipient={recipient} profiles={profiles} attachments={attachments} commands={commands} />
         )}
       </span>
     </PromptBubble>
@@ -135,11 +125,11 @@ function SessionMention({ peer, compact = false }: { peer: SessionPeer; compact?
     return r && isListedRecord(r) ? r : null;
   });
   const text = `@${sessionAddress(peer)}`;
-  const className = cn(SESSION_MENTION, compact ? "block max-w-[40%] shrink-0 truncate whitespace-nowrap" : "min-w-0 wrap-anywhere");
+  const className = cn(MENTION, "px-1", compact ? "block max-w-[40%] shrink-0 truncate whitespace-nowrap" : "min-w-0 box-decoration-clone wrap-anywhere");
   if (record === null) {
     return (
       <span data-session-mention className={className}>
-        {text}
+        <MentionLabel icon={sessionIcon(undefined)} text={text} />
       </span>
     );
   }
@@ -155,11 +145,11 @@ function SessionMention({ peer, compact = false }: { peer: SessionPeer; compact?
           className={cn(
             className,
             !compact && "inline",
-            "cursor-pointer text-left hover:bg-muted focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
+            "cursor-pointer text-left hover:bg-command/25 focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
           )}
           onClick={() => void useStore.getState().switchToSession(peer.id).catch(console.error)}
         >
-          {text}
+          <MentionLabel icon={sessionIcon(record.agent)} text={text} />
         </button>
       </TooltipTrigger>
       <TooltipContent side="top" className="flex max-w-80 flex-col gap-0.5">

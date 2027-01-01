@@ -6,6 +6,7 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- What a message names with `@` is a tinted block with an icon instead of underlined text: sessions, profiles and computers, and now files and skills too, both while writing and in sent messages.
 - While a conversation is being read, which takes a while for a long one on a linked computer, the session says so with a spinner instead of "No messages". When it cannot be read, it says that and offers to try again.
 
 ### Fixed

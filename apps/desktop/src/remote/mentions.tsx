@@ -1,12 +1,13 @@
 // "@" in a message: who and what can be named, the list to pick from, and how a named one looks
+import { MessageSquare } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { AgentLogo } from "@/components/agentLogo";
-import { SESSION_MENTION } from "@/components/pane/chip";
 import { FileKindIcon } from "@/components/pane/fileIcon";
-import { ProfileToken } from "@/components/pane/ProfileToken";
+import { FileChip, type Mark, MarkedParts, MentionChip } from "@/components/pane/MentionChip";
 import { useT } from "@/i18n";
-import { hasMention, queryPath } from "@/lib/mention";
+import type { AttachmentPreview } from "@/lib/attachments";
+import { hasMention, queryPath, sentMentions } from "@/lib/mention";
 import {
   profileAddresses,
   profileInstruction,
@@ -190,19 +191,23 @@ export function Mentioned({ named, profiles, sessions }: { named: Named; profile
   );
 }
 
-/** A sent message with its command and recipients marked */
+export const SessionChip = ({ text }: { text: string }) => <MentionChip icon={(size) => <MessageSquare className={size} />} text={text} />;
+
+/** A sent message with its command and what it names with @ marked */
 export function MarkedText({
   text,
   recipients,
+  attachments,
   commands,
   profiles,
 }: {
   text: string;
   recipients: readonly SessionRecipient[];
+  attachments: readonly AttachmentPreview[];
   commands: { name: string }[];
   profiles: Profile[];
 }) {
-  const marks: { start: number; end: number; node: React.ReactNode }[] = [];
+  const marks: Mark[] = [];
   const command = /^\/(\S+)(?=\s|$)/.exec(text);
   if (command && commands.some((c) => c.name === command[1])) {
     marks.push({ start: 0, end: command[0].length, node: <span className="text-command">{command[0]}</span> });
@@ -215,24 +220,12 @@ export function MarkedText({
       ...m,
       node:
         name === null ? (
-          <span className={SESSION_MENTION}>{shown}</span>
+          <SessionChip text={shown} />
         ) : (
-          <ProfileToken logo={agent ? (size) => <AgentLogo agent={agent} className={size} /> : undefined} text={shown} />
+          <MentionChip icon={agent ? (size) => <AgentLogo agent={agent} className={size} /> : undefined} text={shown} />
         ),
     });
   }
-  marks.sort((a, b) => a.start - b.start);
-  const parts: React.ReactNode[] = [];
-  let at = 0;
-  for (const mark of marks) {
-    if (mark.start < at) continue;
-    parts.push(text.slice(at, mark.start), <span key={mark.start}>{mark.node}</span>);
-    at = mark.end;
-  }
-  return (
-    <>
-      {parts}
-      {text.slice(at)}
-    </>
-  );
+  for (const f of sentMentions(text, attachments)) marks.push({ ...f, node: <FileChip skill={f.skill} text={text.slice(f.start, f.end)} /> });
+  return <MarkedParts text={text} marks={marks} />;
 }

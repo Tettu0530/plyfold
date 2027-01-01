@@ -52,7 +52,7 @@ import {
   useComputerChoice,
   type StartKind,
 } from "./DraftSetup";
-import { removeMention } from "@/lib/mention";
+import { removeMention, writtenMentions } from "@/lib/mention";
 
 /** Plyfold's own command in the draft: switches it to an Ultra Workflow, the text after it becoming the goal */
 const ULTRA_COMMAND = "ultra-workflow";
@@ -117,6 +117,8 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
   const sessionChoices = useMemo(() => listed.filter((r) => computerOf(r.id) === pc), [listed, pc]);
   // @-mentions search the repository the session will start in, and (for a conversation or coding session) the sessions
   // that can receive a message
+  const files = writtenMentions(text, att.items);
+  const layered = !!range || files.length > 0;
   const pickedMentions = useMemo(() => att.items.flatMap((a) => (a.mention ? [a.mention] : [])), [att.items]);
   const mention = useMention({
     root: draft?.repo ?? null,
@@ -366,7 +368,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                 }
               >
                 <div className="relative flex min-h-0 min-w-0 grow">
-                  {range && <CommandLayer text={text} head={0} ghost={null} textRef={textRef} recipients={range.tokens} />}
+                  {layered && <CommandLayer text={text} textRef={textRef} recipients={range?.tokens} files={files} />}
                   <textarea
                     ref={textRef}
                     aria-label={ultraMode ? t("subagent.wfGoal") : t("draft.firstPrompt")}
@@ -412,7 +414,7 @@ export function DraftPane({ index, id }: { index: number; id: string }) {
                       "relative min-h-14 w-full min-w-0 grow resize-none overflow-x-hidden bg-transparent outline-none placeholder:text-muted-foreground",
                       COMPOSER_TEXT_METRICS,
                       COMPOSER_TEXT_WRAP,
-                      range && "text-transparent caret-foreground",
+                      layered && "text-transparent caret-foreground",
                     )}
                   />
                 </div>

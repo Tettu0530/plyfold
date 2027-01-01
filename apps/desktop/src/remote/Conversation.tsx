@@ -3,7 +3,6 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 
 import { AgentLogo } from "@/components/agentLogo";
 import { ChildCard, sessionAsChild } from "@/components/pane/ChildCard";
-import { SESSION_MENTION } from "@/components/pane/chip";
 import { Working, workingLabel } from "@/components/pane/messageParts";
 import { useSaidSelection } from "@/components/pane/useSaidSelection";
 import { QuestionCall } from "@/components/pane/QuestionCall";
@@ -37,7 +36,7 @@ import type { Info, Log, RemoteSession, RemoteWorkflow, Waiting } from "./feed";
 import { Held } from "./Held";
 import { ManageRows, ManageSheet, useManages, type Managing } from "./manage";
 import { Markdown, openLink } from "./Markdown";
-import { MarkedText, useProfiles, type Profile } from "./mentions";
+import { MarkedText, SessionChip, useProfiles, type Profile } from "./mentions";
 import { useComputer, useGo } from "./computers";
 import { goBack } from "./nav";
 import { PhotoViewer, type Shown } from "./PhotoViewer";
@@ -578,7 +577,7 @@ function Taking({ text, onReply }: { text: string; onReply?: () => void }) {
 function Peer({ peer, className }: { peer: SessionPeer; className?: string }) {
   const go = useGo();
   const known = useContext(Sessions).has(peer.id);
-  const shown = <span className={SESSION_MENTION}>@{sessionAddress(peer)}</span>;
+  const shown = <SessionChip text={`@${sessionAddress(peer)}`} />;
   if (!known) return <span className={className}>{shown}</span>;
   return (
     <button type="button" onClick={() => go({ page: "session", session: peer.id })} className={className}>
@@ -697,7 +696,7 @@ function Said({
                   <span className={cn("min-w-0 grow", !quoteOpen && "line-clamp-3")}>{quoteOpen ? split.quote : compactQuote(split.quote)}</span>
                 </button>
               )}
-              <MarkedText text={split ? split.rest : text} recipients={recipients} commands={commands} profiles={profiles} />
+              <MarkedText text={split ? split.rest : text} recipients={recipients} attachments={attachments} commands={commands} profiles={profiles} />
             </PromptBubble>
           </Held>
         </div>

@@ -19,7 +19,7 @@ import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT } from "@/i18n";
 import { cdPath, cdTarget } from "@/lib/cdPath";
 import { besides, plainOf } from "@/lib/computerMark";
-import { removeMention } from "@/lib/mention";
+import { removeMention, writtenMentions } from "@/lib/mention";
 import { currentMode, modeChoices, ModelSelect, ModeSelect, option } from "./SessionOptions";
 import { ContextMeter, contextShare } from "./ContextMeter";
 import { MailList, QueueList } from "./WaitingMessages";
@@ -265,6 +265,9 @@ export const Composer = memo(function Composer({
     useStore.getState().insertTaken(insert.n);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insert?.n]);
+  const files = shellMode ? [] : writtenMentions(text, att.items);
+  // Something in the text is drawn in another way than the textarea can
+  const layered = !!command || shellMode || !!range || files.length > 0;
   const typed = (range ? text.slice(range.leadEnd) : text).trim();
   const canSend = !disabled && !sendingToSession && (shellMode ? !!typed : !!typed || att.items.length > 0);
   // Mid-turn with empty text, the send button becomes stop
@@ -427,9 +430,7 @@ export const Composer = memo(function Composer({
         }
       >
         <div className="relative flex min-h-0 min-w-0 grow">
-          {(command || shellMode || range) && (
-            <CommandLayer text={text} head={head} ghost={command ? ghost : null} textRef={textRef} recipients={range?.tokens ?? null} />
-          )}
+          {layered && <CommandLayer text={text} head={head} ghost={command ? ghost : null} textRef={textRef} recipients={range?.tokens} files={files} />}
           <textarea
             ref={textRef}
             aria-label={t("composer.message")}
@@ -483,7 +484,7 @@ export const Composer = memo(function Composer({
               COMPOSER_TEXT_METRICS,
               COMPOSER_TEXT_WRAP,
               // The layer behind draws the text while a command is recognised; the caret and selection stay here
-              (command || shellMode || range) && "text-transparent caret-foreground",
+              layered && "text-transparent caret-foreground",
             )}
           />
         </div>

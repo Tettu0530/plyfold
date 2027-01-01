@@ -91,3 +91,15 @@ it("folds a message from another session, and marks a slash command and a quoted
   expect(html).toMatch(/line-clamp-3">An answer<\/span>/);
   expect(html).toContain("Why?");
 });
+
+it("draws the files and skills named with @ in a sent message as blocks", () => {
+  const attachments = [
+    { kind: "file" as const, name: "auth.ts", path: "/repo/src/auth.ts" },
+    { kind: "file" as const, name: "SKILL.md", path: "/home/me/.claude/skills/review/SKILL.md" },
+  ];
+  const text = "Fix @src/auth.ts with @review";
+  const html = renderToStaticMarkup(<Transcript items={[{ kind: "user", text, attachments }]} info={null} streaming={false} />);
+  expect(html.match(/data-mention/g)).toHaveLength(2);
+  expect(html).toContain("lucide-file-text");
+  expect(html).toContain("lucide-book-open");
+});
