@@ -102,7 +102,7 @@ export function placeGroup(keys: string[], key: string, index: number): string[]
 
 /**
  * Sessions represented by tabs on screen or in views put away — including companion tabs (Git, Files, diffs,
- * terminals, subagents, Ultra Workflows) and preview tabs anchored to a session   t
+ * terminals, subagents, Ultra Workflows) and preview tabs anchored to a session
  */
 export function openSessionIds(
   open: Iterable<string>,
