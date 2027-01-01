@@ -1098,6 +1098,44 @@ async fn switching_to_a_mode_that_does_not_ask_allows_what_is_waiting() {
 }
 
 #[tokio::test]
+async fn switching_mode_keeps_awaiting_permission_while_blocking_form_is_pending() {
+    use plyfold_core::{Category, FormAnswer};
+
+    let base = tmp("mode-with-form");
+    let eng = engine(&base.join("state"), 60_000);
+    eng.enable_forms();
+    let mut rx = eng.subscribe();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
+
+    eng.prompt(&s.id, "form question with permission").await.unwrap();
+    let mut form_id = None;
+    let mut saw_perm = false;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while form_id.is_none() || !saw_perm {
+            match rx.recv().await.unwrap() {
+                EngineEvent::FormRequested { session_id, form_id: id, .. } if session_id == s.id => form_id = Some(id),
+                EngineEvent::PermissionRequested { session_id, .. } if session_id == s.id => saw_perm = true,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("both form and permission requests should arrive");
+    let form_id = form_id.unwrap();
+    assert_eq!(eng.store().get_session(&s.id).unwrap().status, Status::AwaitingPermission);
+
+    // Switching to acceptEdits resolves the pending edit permission, but the blocking form is still waiting
+    eng.set_by_category(&s.id, Category::Mode, "acceptEdits").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::PermissionResolved { session_id, option_id: Some(o), .. } if session_id == &s.id && o == "allow")).await;
+    assert_eq!(eng.store().get_session(&s.id).unwrap().status, Status::AwaitingPermission);
+
+    eng.answer_form(&s.id, &form_id, FormAnswer::Decline).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &s.id)).await;
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_prompt_from_outside_is_shown_and_what_waits_can_be_answered_once() {
     let base = tmp("outside");
     let eng = engine(&base.join("state"), 60_000);

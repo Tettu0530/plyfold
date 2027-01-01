@@ -254,6 +254,9 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
         }
         st.steering.lock().unwrap().remove(&sid);
         "end_turn"
+    } else if text == "form question with permission" {
+        let (form, perm) = tokio::join!(question(&st, &sid, false), permission_flow(&st, &sid, "edit", "write with permission"));
+        if form == "cancelled" || perm == "cancelled" { "cancelled" } else { "end_turn" }
     } else if text.starts_with("form question") {
         question(&st, &sid, text.ends_with("withdraw")).await
     } else if text.starts_with("antigravity question") {
