@@ -228,11 +228,7 @@ pub(crate) async fn file_patch(state: &Host, root: String, rel: String) -> CmdRe
 
 /// Completion for the repository picker (dirs.rs)
 pub(crate) async fn complete_dirs(_: &Host, input: String) -> CmdResult<Vec<dirs::DirCandidate>> {
-    let found = tokio::task::spawn_blocking(move || {
-        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
-        dirs::complete(&input, &home)
-    })
-    .await;
+    let found = tokio::task::spawn_blocking(move || dirs::complete(&input, &super::github::home())).await;
     Ok(found.unwrap_or_default())
 }
 
