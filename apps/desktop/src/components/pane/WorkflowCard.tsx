@@ -533,7 +533,7 @@ export function WorkflowCall({ tool, parentId }: { tool: ToolCall; parentId?: st
       </div>
     );
   }
-  return <WorkflowCard workflow={workflow} parentId={parentId} />;
+  return <WorkflowCard key={workflow.id} workflow={workflow} parentId={parentId} />;
 }
 
 /** A finished workflow's outcome in the transcript: what it returned, folded, and a way to its side panel */
