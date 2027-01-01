@@ -49,7 +49,7 @@ export function WorkflowPanelTab({ mainId, workflowId, sessionId }: { mainId: st
           </button>
         )}
         {/* An Ultra Workflow is followed in its own tab: here, how far it is and the way there */}
-        <WorkflowCard workflow={current} parentId={mainId} full={!current.ultra} onOpenAgent={openAgent} />
+        <WorkflowCard key={current.id} workflow={current} parentId={mainId} full={!current.ultra} onOpenAgent={openAgent} />
       </div>
     );
   }

@@ -13,25 +13,29 @@ import { ASK_FRAME } from "./askParts";
 import { newestPending, openWorkflowPanel } from "./WorkflowCard";
 import { GovernanceLimits } from "./WorkflowGovernance";
 import { OrchestratorProfile } from "./WorkflowPlan";
-import type { WorkflowAccess } from "@/lib/types";
+import type { WorkflowAccess, WorkflowRecord } from "@/lib/types";
 import { AccessPicker, CommandList, UltraGoal } from "./workflowParts";
 
 export function WorkflowApproval({ sessionId }: { sessionId: string }) {
-  const t = useT();
   const id = useStore((s) => newestPending(s, sessionId));
   const workflow = useStore((s) => (id ? s.workflows[id] : undefined));
+  if (!workflow) return null;
+  return <WorkflowApprovalCard key={workflow.id} sessionId={sessionId} workflow={workflow} />;
+}
+
+function WorkflowApprovalCard({ sessionId, workflow }: { sessionId: string; workflow: WorkflowRecord }) {
+  const t = useT();
   const [showScript, setShowScript] = useState(false);
   const [showInputs, setShowInputs] = useState(false);
   // The profile plyfold.agent uses when a call names none: the request's, else this session's
   const defaultProfile = useStore((s) => {
-    const name = (id && s.workflows[id]?.profile) || s.records[sessionId]?.profile || null;
+    const name = workflow.profile || s.records[sessionId]?.profile || null;
     return name ? s.profiles.find((p) => p.name === name)?.label || name : null;
   });
   const [access, setAccess] = useState<WorkflowAccess | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const focusAllow = useCallback((button: HTMLButtonElement | null) => button?.focus({ preventScroll: true }), []);
-  if (!workflow) return null;
   // An Ultra Workflow has a goal and an orchestrator instead of a script
   const ultra = workflow.ultra ?? null;
 
