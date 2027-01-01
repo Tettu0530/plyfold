@@ -208,6 +208,31 @@ fn a_snapshot_carries_uncommitted_work_into_a_new_worktree() {
 }
 
 #[test]
+fn a_snapshot_has_a_change_made_in_the_instant_the_index_was_written() {
+    let root = tmp("snapshot-same-instant");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    init_repo(&repo);
+    let wt = Worktrees::new(root.join("trees")).create(&repo, "first", None).unwrap();
+    // Only the size and the time of a file tell git that it changed, and here both stay the same
+    git(&wt.path, &["config", "core.trustctime", "false"]).unwrap();
+    let index = git(&wt.path, &["rev-parse", "--path-format=absolute", "--git-path", "index"]).unwrap();
+    let instant = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    let at_that_instant = |path: &Path| std::fs::File::options().write(true).open(path).unwrap().set_modified(instant).unwrap();
+    let file = wt.path.join("a.txt");
+    at_that_instant(&file);
+    git(&wt.path, &["update-index", "--refresh"]).unwrap();
+    at_that_instant(Path::new(index.trim()));
+    let size = std::fs::metadata(&file).unwrap().len() as usize;
+    let changed = format!("{}\n", "x".repeat(size - 1));
+    std::fs::write(&file, &changed).unwrap();
+    at_that_instant(&file);
+
+    let commit = snapshot_commit(&wt).unwrap();
+    assert_eq!(git(&wt.path, &["show", &format!("{commit}:a.txt")]).unwrap(), changed);
+}
+
+#[test]
 fn combining_selected_files_preserves_candidate_indexes_and_binary_content() {
     let root = tmp("combine-selection");
     let repo = root.join("repo");

@@ -130,7 +130,7 @@ export function withSessionsOf(s: Pick<State, "sessions">, pc: string, records: 
   for (const record of records) {
     const before = sessions[record.id];
     sessions[record.id] = before
-      ? { ...before, record, info: null, permissions: [], forms: [], transcript: emptyTranscript(), historyLoaded: false }
+      ? { ...before, record, info: null, permissions: [], forms: [], transcript: emptyTranscript(), historyLoaded: false, historyError: null }
       : newView(record);
   }
   return { sessions, gone };

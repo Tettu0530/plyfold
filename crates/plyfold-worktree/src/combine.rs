@@ -342,8 +342,13 @@ pub(crate) fn folder_tree(dir: &Path) -> Result<String, WorktreeError> {
         cmd.env("GIT_INDEX_FILE", &index);
         cmd
     };
-    match std::fs::copy(Path::new(original.trim_end_matches(['\r', '\n'])), &index) {
-        Ok(_) => {}
+    let original = Path::new(original.trim_end_matches(['\r', '\n']));
+    // Read before the copy: an older time only makes git look at more files
+    let written = std::fs::metadata(original).and_then(|m| m.modified());
+    match std::fs::copy(original, &index) {
+        // Git reads a file again when it is not older than the index, as it may have changed in the same instant.
+        // A copy that looks newer would hide such a change
+        Ok(_) => std::fs::File::options().write(true).open(&index)?.set_modified(written?)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             output(with_index().args(["read-tree", "HEAD"]), "read-tree")?;
         }

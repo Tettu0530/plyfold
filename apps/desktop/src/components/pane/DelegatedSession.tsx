@@ -20,6 +20,7 @@ import { useNow } from "./useNow";
 import { Composer } from "./Composer";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionForms } from "./QuestionForms";
+import { useReading } from "./ReadingMessages";
 import { Transcript } from "./Transcript";
 
 const EMPTY: never[] = [];
@@ -80,8 +81,9 @@ export function DelegatedSessionView({
   const onSet = useCallback((c: Category, v: string) => setCategory(sessionId, c, v), [sessionId, setCategory]);
 
   useEffect(() => {
-    void loadSession(sessionId);
+    void loadSession(sessionId).catch(console.error);
   }, [sessionId]);
+  const reading = useReading(sessionId);
 
   if (!record || !view || !line) return <p className="p-4 text-xs text-muted-foreground">{t("subagent.missing")}</p>;
   const busy = isBusyStatus(record.status);
@@ -104,6 +106,7 @@ export function DelegatedSessionView({
         info={view.info}
         streaming={record.status === "working"}
         busy={view.transcript.inTurn}
+        reading={reading}
         compact
         base={record.worktree_path ?? record.repo_path ?? undefined}
         sessionId={sessionId}

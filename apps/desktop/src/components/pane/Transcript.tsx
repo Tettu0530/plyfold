@@ -15,6 +15,7 @@ import type { Attached } from "@/lib/attachments";
 import { Working, workingLabel } from "./MessageActions";
 import { WindowToolText } from "./ToolCall";
 import { ToolText } from "./ToolCalls";
+import { type Reading, ReadingMessages } from "./ReadingMessages";
 import { type State, useStore } from "@/state/store";
 import { useHeldSelector, useVisible } from "@/lib/visibility";
 import { dayOf } from "./TranscriptTime";
@@ -71,6 +72,7 @@ export function Transcript({
   sessionId,
   liveSessionId = sessionId,
   quiet = false,
+  reading = null,
 }: {
   items: TranscriptItem[];
   info: SessionDetails | null;
@@ -101,6 +103,8 @@ export function Transcript({
   liveSessionId?: string;
   /** The main agent's message has ended and nothing has come since (see SessionView.quiet) */
   quiet?: boolean;
+  /** The conversation is not read yet (see useReading) */
+  reading?: Reading | null;
 }) {
   const tr = useT();
   const items = useMemo(() => (startingPrompt ? [...savedItems, startingPrompt] : savedItems), [savedItems, startingPrompt]);
@@ -473,7 +477,8 @@ export function Transcript({
           compact ? "px-3" : "px-[max(1.25rem,calc((100%_-_52rem)/2))]",
         )}
       >
-        {items.length === 0 && !startup && <p className="m-auto text-xs text-muted-foreground">{tr("transcript.empty")}</p>}
+        {reading && !startup && <ReadingMessages reading={reading} alone={items.length === 0} />}
+        {items.length === 0 && !startup && !reading && <p className="m-auto text-xs text-muted-foreground">{tr("transcript.empty")}</p>}
         <ToolText.Provider value={WindowToolText}>
           <TurnChangesContext.Provider value={openTurnChanges}>
             <LazyContext.Provider value={lazy}>
