@@ -335,6 +335,7 @@ impl Engine {
             let ended = r
                 .as_ref()
                 .is_ok_and(|t| serde_json::to_value(t.response.stop_reason).ok().and_then(|v| v.as_str().map(str::to_string)).as_deref() == Some("end_turn"));
+            let closed = matches!(r, Err(plyfold_acp::AcpError::Closed(_)));
             match r {
                 Ok(turn) => {
                     finish_turn(&inner, &id, &live, &turn.raw["usage"]);
@@ -362,7 +363,10 @@ impl Engine {
             if live.closing.load(Ordering::SeqCst) {
                 return;
             }
-            inner.set_status(&id, SessionStatus::Idle);
+            // Keep the Error status pump sets when the agent exits mid-turn
+            if !closed && inner.live(&id).is_ok_and(|registered| Arc::ptr_eq(&registered, &live)) {
+                inner.set_status(&id, SessionStatus::Idle);
+            }
             // Counted after the session is idle again (the trees were read at the turn's end)
             if let (Some(dir), Some(before), Some(after)) = (turn_dir, before, after)
                 && before != after

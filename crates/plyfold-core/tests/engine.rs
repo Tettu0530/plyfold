@@ -4349,3 +4349,79 @@ async fn an_ultra_workflow_wakes_its_orchestrator_when_a_task_ends() {
     assert!(log_holds(&eng, &orch, &["news while your turn was over", "echo: silent then answer slowly"]).await, "the wake-up carries the result");
     eng.close_session(&parent.id).await.unwrap();
 }
+
+#[tokio::test]
+async fn an_agent_exiting_mid_turn_leaves_the_session_in_error() {
+    let root = tmp("exit-mid-turn");
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_repo(&repo);
+    let pidfile = root.join("agent.pid");
+    let toml = format!(
+        r#"
+[agents.mock]
+command = '{mock_path}'
+env = {{ MOCK_PID_FILE = '{pidfile}' }}
+"#,
+        mock_path = mock_agent().display(),
+        pidfile = pidfile.display(),
+    );
+    let eng = Engine::open(EngineOptions {
+        state_dir: root.join("state"),
+        data_dir: None,
+        config: Config::from_toml(&toml).unwrap(),
+        secrets: Arc::new(MemoryStore::default()),
+        stall_after: Duration::from_millis(60_000),
+    })
+    .unwrap();
+    let s = eng
+        .start_session(StartSession { profile: "mock".into(), title: "Crash".into(), repo: repo.clone(), worktree: false, ..Default::default() })
+        .await
+        .unwrap();
+    let mut rx = eng.subscribe();
+    eng.prompt(&s.id, "hang").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { session_id, update } if session_id == &s.id && update["content"]["text"] == "working forever..."))
+        .await;
+
+    let pid: u32 = std::fs::read_to_string(&pidfile).expect("the mock agent wrote its pid").trim().parse().unwrap();
+    #[cfg(unix)]
+    assert!(Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap().success());
+    #[cfg(windows)]
+    assert!(Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status().unwrap().success());
+
+    let mut statuses = Vec::new();
+    let mut turn_ended = false;
+    let mut saw_error = false;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !turn_ended || !saw_error {
+            match rx.recv().await.unwrap() {
+                EngineEvent::TurnEnded { session_id, error, .. } if session_id == s.id => {
+                    assert!(error.is_some(), "expected a turn error when the agent exited");
+                    turn_ended = true;
+                }
+                EngineEvent::Status { session_id, status } if session_id == s.id => {
+                    statuses.push(status);
+                    if status == Status::Error {
+                        saw_error = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("turn end and error status should both arrive");
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    while let Ok(ev) = rx.try_recv() {
+        if let EngineEvent::Status { session_id, status } = ev
+            && session_id == s.id
+        {
+            statuses.push(status);
+        }
+    }
+
+    assert!(!eng.is_running(&s.id));
+    assert_eq!(eng.store().get_session(&s.id).unwrap().status, Status::Error);
+    assert!(!statuses.contains(&Status::Idle), "unexpected Idle status after mid-turn exit: {statuses:?}");
+}
