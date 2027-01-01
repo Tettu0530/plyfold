@@ -84,6 +84,8 @@ export interface SessionView {
   forms: AgentForm[];
   /** Whether the conversation has been loaded from the log */
   historyLoaded: boolean;
+  /** Why the conversation could not be read, until it is read again */
+  historyError?: string | null;
   /** The conversation from before the context was reset is loaded too */
   whole?: boolean;
   lastError: string | null;

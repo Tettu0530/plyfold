@@ -87,9 +87,17 @@ export async function reloadTranscript(id: string, whole: boolean) {
   });
 }
 
+function setHistoryError(id: string, error: string | null) {
+  storeApi.setState((s) => {
+    const v = s.sessions[id];
+    return v && (v.historyError ?? null) !== error ? { sessions: { ...s.sessions, [id]: { ...v, historyError: error } } } : s;
+  });
+}
+
 export function loadSession(id: string): Promise<void> {
   const pending = sessionLoads.get(id);
   if (pending) return pending;
+  setHistoryError(id, null);
   const load = readSession(id).finally(() => sessionLoads.delete(id));
   sessionLoads.set(id, load);
   return load;
@@ -100,7 +108,11 @@ async function readSession(id: string) {
   if (!v) return;
   touchLoadedSession(id);
   // The log, the agent's details and the approval mode are read at the same time: each fills in its own part
-  await Promise.all([readHistory(id, v), readInfo(id, v), readApprovalMode(id, v)]);
+  const history = readHistory(id, v).catch((e: unknown) => {
+    setHistoryError(id, String(e));
+    throw e;
+  });
+  await Promise.all([history, readInfo(id, v), readApprovalMode(id, v)]);
 }
 
 async function readHistory(id: string, v: SessionView) {
@@ -125,7 +137,7 @@ async function readHistory(id: string, v: SessionView) {
         transcript.items.push(...liveResults.values());
       }
       transcript = reconcilePendingForms(transcript, st.sessions[id].forms);
-      const sessions = { ...st.sessions, [id]: { ...st.sessions[id], transcript, historyLoaded: true, commands } };
+      const sessions = { ...st.sessions, [id]: { ...st.sessions[id], transcript, historyLoaded: true, historyError: null, commands } };
       let subagents = st.subagents;
       let subagentsByParent = st.subagentsByParent;
       if (restored.subagents.length) {

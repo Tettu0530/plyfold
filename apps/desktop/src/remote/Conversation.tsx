@@ -44,7 +44,8 @@ import { PhotoViewer, type Shown } from "./PhotoViewer";
 import { urlOf } from "./send";
 import { shares, shareText } from "./share";
 import { profileName } from "./status";
-import { IconButton, Loading, Sheet, SheetRow, TopBar } from "./ui";
+import { Spinner } from "@/components/icons";
+import { IconButton, Sheet, SheetRow, TopBar } from "./ui";
 import { Sessions, WorkflowRow, WorkflowSheet } from "./Workflows";
 
 type Block = ReturnType<typeof groupTools>[number];
@@ -278,7 +279,13 @@ function Body(props: Props & { onDetails: () => void; onWorkflow: (id: string) =
   }, [blocks]);
   const openChanges = useMemo(() => (session.folder ? () => go({ page: "changes", session: session.id }) : null), [session.folder, session.id, go]);
 
-  if (!blocks || !items) return <Loading />;
+  if (!blocks || !items)
+    return (
+      <div role="status" className="flex grow items-center justify-center gap-2 px-4 py-10 text-muted-foreground">
+        <Spinner className="size-4" aria-hidden />
+        {t("transcript.reading")}
+      </div>
+    );
   const start = Math.min(first ?? Infinity, Math.max(0, blocks.length - PAGE));
   const earlier = () => {
     const el = scroller.current;

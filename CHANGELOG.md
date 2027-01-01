@@ -4,6 +4,15 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- While a conversation is being read, which takes a while for a long one on a linked computer, the session says so with a spinner instead of "No messages". When it cannot be read, it says that and offers to try again.
+
+### Fixed
+
+- The access chosen for one workflow is no longer carried over to the next one that waits for approval.
+- A session whose agent exits in the middle of a turn stays marked as an error instead of idle.
+
 ## [0.35.0] - 2027-01-01
 
 Projects you can arrange, one button for a session's side panel, and models chosen without starting the CLI.

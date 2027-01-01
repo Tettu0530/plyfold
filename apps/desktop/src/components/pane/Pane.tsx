@@ -2,7 +2,7 @@ import { computerOf } from "@/lib/computerMark";
 import { useProfilesToAsk } from "@/state/store/links";
 import { isStopped } from "@/lib/types";
 import { GitFork, History, X } from "lucide-react";
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import type { ApprovalMode, Category } from "@/lib/types";
@@ -22,7 +22,6 @@ import {
   isPreview,
   isSubagent,
   isUltra,
-  loadSession,
   subagentPaneOf,
   useStore,
 } from "@/state/store";
@@ -35,6 +34,7 @@ import { PermissionCard } from "./PermissionCard";
 import { HandoffCard } from "./HandoffCard";
 import { UltraWorkflowStart } from "./UltraWorkflowStart";
 import { UltraStrip } from "./UltraStrip";
+import { useReading } from "./ReadingMessages";
 import { WorkflowApproval } from "./WorkflowApproval";
 import { QuestionForms } from "./QuestionForms";
 import { WorkflowQuestions } from "./WorkflowQuestion";
@@ -196,11 +196,8 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   // A tab behind another keeps what it last showed and skips stream updates until it is selected again
   const view = useStore(useHeldSelector((s: State) => (id ? s.sessions[id] : undefined)));
   const selected = useContext(PaneVisibleContext);
-  const historyLoaded = view?.historyLoaded;
   // History is read when the tab is first selected, not for every tab restored behind another
-  useEffect(() => {
-    if (selected && historyLoaded === false) void loadSession(id).catch(console.error);
-  }, [selected, historyLoaded, id]);
+  const reading = useReading(id, selected);
   const focused = useStore((s) => s.focusedPane === index);
   const {
     focusPane,
@@ -317,6 +314,7 @@ function SessionPane({ index, id }: { index: number; id: string }) {
             info={view.info}
             streaming={r.status === "working"}
             quiet={!!view.quiet}
+            reading={reading}
             startup={startup}
             startingPrompt={view.startingPrompt}
             busy={view.transcript.inTurn || !!startup}
