@@ -6,10 +6,12 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- What a message names with `@` is a block with an icon, in the color of its kind, instead of underlined text: sessions, profiles and computers, and now files and skills too, both while writing and in sent messages.
 - While a conversation is being read, which takes a while for a long one on a linked computer, the session says so with a spinner instead of "No messages". When it cannot be read, it says that and offers to try again.
 
 ### Fixed
 
+- `/cd` takes full Windows paths such as `D:\work\app`, paths pasted in quotes or with escaped spaces, `~` alone and `/`, instead of looking for them in the session's folder. On a linked computer, it suggests that computer's folders.
 - The access chosen for one workflow is no longer carried over to the next one that waits for approval.
 - A session whose agent exits in the middle of a turn stays marked as an error instead of idle.
 - Handing a session over is refused before anything is closed when another running session uses the same folder. The session and its side chat stay open, and no handover note is asked for.

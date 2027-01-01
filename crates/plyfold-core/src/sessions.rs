@@ -421,7 +421,7 @@ impl Engine {
         if rec.chat || rec.side_of.is_some() || rec.worktree_path.is_some() || rec.repo_path.is_none() {
             return Err(CoreError::FolderFixed);
         }
-        let dir = std::fs::canonicalize(path).ok().filter(|d| d.is_dir()).ok_or_else(|| CoreError::NoFolder(path.into()))?;
+        let dir = plyfold_worktree::plain_canonical(Path::new(path)).filter(|d| d.is_dir()).ok_or_else(|| CoreError::NoFolder(path.into()))?;
         let dir = dir.to_string_lossy().into_owned();
         if rec.repo_path.as_deref() == Some(dir.as_str()) {
             return Ok(rec);

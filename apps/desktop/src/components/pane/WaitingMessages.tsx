@@ -10,9 +10,9 @@ import { splitQuote } from "@/lib/quote";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type Attached, fromPath } from "@/lib/attachments";
-import { hasMention } from "@/lib/mention";
+import { hasMention, writtenMentions } from "@/lib/mention";
 import { isImeKey } from "@/lib/keys";
-import { COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP, SESSION_MENTION } from "./chip";
+import { COMPOSER_TEXT_METRICS, COMPOSER_TEXT_WRAP, MENTION } from "./chip";
 import { ProfileText } from "./ProfileMention";
 import { useAutoGrow } from "./autoGrow";
 import { MentionMenu, useMention } from "./Mention";
@@ -115,7 +115,7 @@ function QueueRow({
             className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")}
             aria-hidden
           />
-          {handoff && <span className={cn(SESSION_MENTION, "max-w-[40%] shrink-0 truncate")}>@{sessionAddress(handoff.peer)}</span>}
+          {handoff && <span className={cn(MENTION.agent, "px-1.5 max-w-[40%] shrink-0 truncate")}>@{sessionAddress(handoff.peer)}</span>}
           {replied && <Reply className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
           <span className="min-w-0 truncate">{task ? <ProfileText text={line} profiles={task.profiles} /> : line}</span>
           {q.attachments.length > 0 && (
@@ -230,7 +230,7 @@ function MailRow({ scope, mail, busy }: { scope: string; mail: PendingMail; busy
             aria-hidden
           />
           <Kind className="size-3.5 shrink-0 text-muted-foreground" aria-label={t(mail.reply ? "composer.mailReply" : "composer.mailRequest")} />
-          <span className={cn(SESSION_MENTION, "max-w-[40%] shrink-0 truncate")}>@{sessionAddress(mail.from)}</span>
+          <span className={cn(MENTION.agent, "px-1.5 max-w-[40%] shrink-0 truncate")}>@{sessionAddress(mail.from)}</span>
           <span className="min-w-0 truncate text-muted-foreground">{mail.text.split("\n", 1)[0]}</span>
         </button>
         <RowAction
@@ -281,6 +281,8 @@ function QueueEdit({
   const tokens = picked.length ? (recipientMentions(text, picked)?.tokens ?? null) : null;
   const recipients = picked.filter((r) => tokens?.some((token) => token.address === r.address));
   const attachments = attached.filter((a) => !a.mention || hasMention(text, a.mention));
+  const files = writtenMentions(text, attachments);
+  const layered = !!tokens || files.length > 0;
   const mention = useMention({
     root,
     agent,
@@ -310,7 +312,7 @@ function QueueEdit({
     <div ref={boxRef} className="min-w-0 grow">
       <MentionMenu m={mention} boxRef={boxRef} />
       <div className="relative flex min-w-0">
-        {tokens && <CommandLayer text={text} head={0} ghost={null} textRef={ref} recipients={tokens} />}
+        {layered && <CommandLayer text={text} textRef={ref} recipients={tokens} files={files} />}
         <textarea
           ref={ref}
           aria-label={t("composer.editQueued")}
@@ -345,7 +347,7 @@ function QueueEdit({
             "relative w-full min-w-0 grow resize-none overflow-x-hidden bg-transparent outline-none",
             COMPOSER_TEXT_METRICS,
             COMPOSER_TEXT_WRAP,
-            tokens && "text-transparent caret-foreground",
+            layered && "text-transparent caret-foreground",
           )}
         />
       </div>

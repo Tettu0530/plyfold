@@ -8,7 +8,8 @@
 @custom-variant dark (&:is(.dark *));
 
 /* shadcn/ui tokens + Plyfold's status colors, one set per theme (themes.css). Rules live in .claude/skills/no-ai-slop-ui.
-   --command is a slash command recognised in the composer (the one non-state color: it tells you the line runs a command) */
+   --command is a slash command recognised in the composer (the line runs a command), and a file named with @; --mention-* are the other things a
+   message names with @. They are the only non-state colors */
 :root {
   --radius: 0.625rem;
 }
@@ -46,6 +47,9 @@
   --color-scrim: var(--scrim);
   --color-working: var(--state-working);
   --color-command: var(--command);
+  --color-mention-agent: var(--mention-agent);
+  --color-mention-computer: var(--mention-computer);
+  --color-mention-skill: var(--mention-skill);
   --color-permission: var(--state-permission);
   --color-stalled: var(--state-stalled);
   --color-error: var(--state-error);

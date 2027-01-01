@@ -95,3 +95,24 @@ it("takes text put into the box once, also when the box is shown again", () => {
   expect(shown()).toBe("From the PR\n\nMore");
   host.remove();
 });
+
+it("moves to the full path typed after /cd, and sends nothing", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const moved: string[] = [];
+  const sent: string[] = [];
+  const onCd = async (path: string) => (moved.push(path), null);
+  for (const typed of ["/cd D:\\work\\other", '/cd "/Users/me/My App"', "/cd src"]) {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    await act(async () => root.render(composer({ root: "/repo", onCd, onSend: (text) => void sent.push(text) })));
+    const field = host.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, typed);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("composer.send")}"]`)!.click());
+    act(() => root.unmount());
+  }
+  expect(moved).toEqual(["D:\\work\\other", "/Users/me/My App", "/repo/src"]);
+  expect(sent).toEqual([]);
+});

@@ -2940,7 +2940,7 @@ async fn a_session_in_a_folder_moves_to_another_and_keeps_its_conversation() {
 
     assert!(matches!(eng.change_folder(&s.id, &base.join("missing").to_string_lossy()).await, Err(plyfold_core::CoreError::NoFolder(_))));
     let moved = eng.change_folder(&s.id, &other.to_string_lossy()).await.unwrap();
-    assert_eq!(moved.repo_path.as_deref(), Some(std::fs::canonicalize(&other).unwrap().to_string_lossy().as_ref()));
+    assert_eq!(moved.repo_path.as_deref(), Some(plyfold_worktree::plain_canonical(&other).unwrap().to_string_lossy().as_ref()));
     assert!(moved.worktree_path.is_none());
     assert!(eng.is_running(&s.id));
     // The same conversation, reopened with session/load

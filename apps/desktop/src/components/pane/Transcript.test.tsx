@@ -67,13 +67,13 @@ it("shows a message to another session with its mention where it was written, or
   const recipient = { id: "s-nowaki", title: "Nowaki" };
   const item = (text: string) => ({ kind: "user" as const, text, attachments: [], at: 0, recipient });
   const inline = renderToStaticMarkup(<Transcript items={[item("Ship it. Tell @Nowaki if anything breaks")]} info={null} streaming={false} />);
-  expect(inline.match(/data-session-mention/g)).toHaveLength(1);
-  expect(inline.indexOf("data-session-mention")).toBeGreaterThan(inline.indexOf("Ship it."));
+  expect(inline.match(/data-session-mention="/g)).toHaveLength(1);
+  expect(inline.indexOf('data-session-mention="')).toBeGreaterThan(inline.indexOf("Ship it."));
   expect(inline).not.toContain("Tell @Nowaki");
 
   const leading = renderToStaticMarkup(<Transcript items={[item("Ship it")]} info={null} streaming={false} />);
-  expect(leading.match(/data-session-mention/g)).toHaveLength(1);
-  expect(leading.indexOf("data-session-mention")).toBeLessThan(leading.indexOf("Ship it"));
+  expect(leading.match(/data-session-mention="/g)).toHaveLength(1);
+  expect(leading.indexOf('data-session-mention="')).toBeLessThan(leading.indexOf("Ship it"));
 });
 
 it("folds a message from another session, and marks a slash command and a quoted answer in the person's own", () => {
@@ -90,4 +90,16 @@ it("folds a message from another session, and marks a slash command and a quoted
   expect(html).toContain('<span class="text-command">/review</span> now');
   expect(html).toMatch(/line-clamp-3">An answer<\/span>/);
   expect(html).toContain("Why?");
+});
+
+it("draws the files and skills named with @ in a sent message as blocks", () => {
+  const attachments = [
+    { kind: "file" as const, name: "auth.ts", path: "/repo/src/auth.ts" },
+    { kind: "file" as const, name: "SKILL.md", path: "/home/me/.claude/skills/review/SKILL.md" },
+  ];
+  const text = "Fix @src/auth.ts with @review";
+  const html = renderToStaticMarkup(<Transcript items={[{ kind: "user", text, attachments }]} info={null} streaming={false} />);
+  expect(html.match(/data-mention="/g)).toHaveLength(2);
+  expect(html).toContain("lucide-file-text");
+  expect(html).toContain("lucide-book-open");
 });

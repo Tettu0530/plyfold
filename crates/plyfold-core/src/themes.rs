@@ -60,7 +60,7 @@ use Fallback::{Faded, Own, Required, Same};
 
 /// Every color a theme can set: its name in the manifest, the custom property, and the fallback. A color follows only
 /// ones above it
-const COLORS: [(&str, &str, Fallback); 28] = [
+const COLORS: [(&str, &str, Fallback); 31] = [
     ("background", "--background", Required),
     ("foreground", "--foreground", Required),
     ("card", "--card", Required),
@@ -88,6 +88,9 @@ const COLORS: [(&str, &str, Fallback); 28] = [
     ("syntax_parameter", "--syntax-token-parameter", Same("foreground")),
     ("syntax_punctuation", "--syntax-token-punctuation", Same("muted_foreground")),
     // Not for a theme to set
+    ("", "--mention-agent", Own("#b9a2ff", "#5b21b6")),
+    ("", "--mention-computer", Own("#3ad4e6", "#0b5568")),
+    ("", "--mention-skill", Own("#f792c9", "#9d174d")),
     ("", "--shadow-color", Own("#00000073", "#00000024")),
     ("", "--scrim", Own("#00000073", "#00000033")),
 ];
