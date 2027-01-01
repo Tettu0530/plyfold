@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import type { SessionRecord } from "@/lib/types";
-import { CHAT_GROUP, groupNameOf, groupsOf, hiddenBySuspendFilter, orderGroups, pinnedOf, placeGroup, placeIn, stepGroup, withoutHidden } from "./sidebarOrder";
+import { preset } from "./layout";
+import {
+  CHAT_GROUP,
+  groupNameOf,
+  groupsOf,
+  hiddenBySuspendFilter,
+  openSessionIds,
+  orderGroups,
+  pinnedOf,
+  placeGroup,
+  placeIn,
+  stepGroup,
+  withoutHidden,
+} from "./sidebarOrder";
 
 const rec = (id: string, over: Partial<SessionRecord> = {}): SessionRecord =>
   ({ id, repo_path: "/r/a", updated_at: 0, pinned_at: null, sort_rank: null, chat: false, ...over }) as SessionRecord;
@@ -77,5 +90,55 @@ describe("hiding suspended sessions", () => {
     expect(stepGroup(["a", "b", "c"], "b", -1, ["c", "hidden", "a"])).toEqual(["b", "a", "c", "hidden"]);
     expect(stepGroup(["a", "b", "c"], "b", 1)).toEqual(["a", "c", "b"]);
     expect(stepGroup(["a", "b"], "a", -1)).toEqual(["a", "b"]);
+  });
+
+  it("keeps suspended and hidden-project sessions in sight when only their companion or preview tabs are open", () => {
+    const known = new Set(["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "asleep"]);
+    const isSession = (id: string) => known.has(id);
+    const open = [
+      "git:s1",
+      "files:s2",
+      "diff:working:s3",
+      "terminal:s4#1",
+      "subagent:s5:child",
+      "ultra:s6:w1",
+      "preview:p1",
+      "preview:orphan",
+      "terminal:~#1",
+      "draft:1",
+    ];
+    const previews = {
+      "preview:p1": { anchor: "s7:dev" },
+      "preview:orphan": { anchor: "gone:dev" },
+    };
+    const viewTabs = [
+      { view: null },
+      {
+        view: {
+          layout: preset(1),
+          panes: ["diff:working:s8", null, null, null],
+          paneTabs: { 0: ["diff:working:s8", "preview:p2"] },
+          focusedPane: 0,
+          sidePanel: null,
+          pages: { "preview:p2": { url: "http://localhost:3000", anchor: "s9" } },
+          at: 1,
+        },
+      },
+    ];
+
+    const inSight = openSessionIds(open, previews, viewTabs, isSession);
+    expect([...inSight].sort()).toEqual(["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9"]);
+
+    const list = [
+      rec("s1", { status: "suspended" }),
+      rec("s7", { status: "suspended" }),
+      rec("s8", { status: "suspended" }),
+      rec("s9", { status: "suspended" }),
+      rec("asleep", { status: "suspended" }),
+    ];
+    expect([...hiddenBySuspendFilter(list, inSight)]).toEqual(["asleep"]);
+
+    const groups = groupsOf(list, "recent");
+    expect(withoutHidden(groups, ["/r/a"], inSight).map(([k, rows]) => [k, rows.map((r) => r.id).sort()])).toEqual([["/r/a", ["s1", "s7", "s8", "s9"]]]);
   });
 });

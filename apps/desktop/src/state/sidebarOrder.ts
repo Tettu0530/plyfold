@@ -1,6 +1,7 @@
 // How the sidebar lists sessions: a pinned section on top (across repositories), then one group per repository.
 // Pure functions, so the order can be tested without the UI.
 import type { SessionRecord } from "@/lib/types";
+import { shownTabs, tabOwner, type SessionLayout } from "./sessionLayouts";
 
 /** Group key for everyday conversations (no repository path can contain a NUL) */
 export const CHAT_GROUP = "\0chat";
@@ -97,6 +98,29 @@ export function placeGroup(keys: string[], key: string, index: number): string[]
   const others = keys.filter((k) => k !== key);
   others.splice(Math.max(0, Math.min(index, others.length)), 0, key);
   return others;
+}
+
+/**
+ * Sessions represented by tabs on screen or in views put away — including companion tabs (Git, Files, diffs,
+ * terminals, subagents, Ultra Workflows) and preview tabs anchored to a session   t
+ */
+export function openSessionIds(
+  open: Iterable<string>,
+  previews: Record<string, { anchor: string }>,
+  viewTabs: readonly { view?: SessionLayout | null }[],
+  isSession: (id: string) => boolean = () => true,
+): Set<string> {
+  const out = new Set<string>();
+  const add = (tabId: string, pages: Record<string, { anchor: string }>) => {
+    const owner = tabOwner(tabId, pages, isSession);
+    if (owner) out.add(owner);
+  };
+  for (const id of open) add(id, previews);
+  for (const v of viewTabs) {
+    if (!v.view) continue;
+    for (const id of shownTabs(v.view)) add(id, v.view.pages);
+  }
+  return out;
 }
 
 /**

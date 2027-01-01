@@ -30,7 +30,7 @@ import { useLinks, useLinkStanding } from "@/state/store/links";
 import { showComputer, useShownComputer } from "@/state/shownComputer";
 import { type ComputerNews, ComputerSwitcher } from "./ComputerSwitcher";
 import { cn } from "@/lib/utils";
-import { shownTabs } from "@/state/sessionLayouts";
+import { tabOwner } from "@/state/sessionLayouts";
 import {
   SIDEBAR_DEFAULT,
   SIDEBAR_MIN,
@@ -55,10 +55,21 @@ import { SessionGitIcon } from "./SessionGitIcon";
 import { focusAndSelect, PLAIN_TEXT } from "@/lib/fields";
 import { isImeKey } from "@/lib/keys";
 import { startDrag } from "./pane/dnd";
-import { ultraPaneOf, ultraTargetOf } from "@/state/paneIds";
+import { ultraPaneOf } from "@/state/paneIds";
 import { standsForUltra, ultraRunsOf } from "@/state/store/ultraRuns";
 import { openNewProject, startIn } from "@/state/newProject";
-import { CHAT_GROUP, groupNameOf, groupsOf, hiddenBySuspendFilter, pinnedOf, PINNED_ZONE, stepGroup, withoutHidden, zoneOfGroup } from "@/state/sidebarOrder";
+import {
+  CHAT_GROUP,
+  groupNameOf,
+  groupsOf,
+  hiddenBySuspendFilter,
+  openSessionIds,
+  pinnedOf,
+  PINNED_ZONE,
+  stepGroup,
+  withoutHidden,
+  zoneOfGroup,
+} from "@/state/sidebarOrder";
 import { downloadPercent, downloadUpdate, showUpdatePrompt, useUpdate } from "@/state/update";
 
 export function Sidebar() {
@@ -112,21 +123,26 @@ export function Sidebar() {
   useEffect(() => {
     if (cameFrom.current === focusedTab) return;
     cameFrom.current = focusedTab;
-    const id = focusedTab && (ultraTargetOf(focusedTab)?.sessionId ?? focusedTab);
-    if (id && useStore.getState().records[id]) showComputer(computerOf(id));
+    const state = useStore.getState();
+    const id = focusedTab && tabOwner(focusedTab, state.previews, (k) => !!state.records[k]);
+    if (id && state.records[id]) showComputer(computerOf(id));
   }, [focusedTab]);
   const newsOf = (of: string | null): ComputerNews => {
     const theirs = everywhere.filter((r) => computerOf(r.id) === of);
     if (theirs.some((r) => r.status === "awaiting_permission")) return "waiting";
     return theirs.some((r) => unread[r.id]) ? "unread" : null;
   };
+  const previews = useStore((s) => s.previews);
   const viewTabs = useStore((s) => s.viewTabs);
   const open = useMemo(() => new Set(openTabs({ panes, paneTabs, layout })), [panes, paneTabs, layout]);
   // Sessions in a view put away count as open: their rows stay
   const inSight = useMemo(() => {
-    const busyUltra = listed.flatMap((r) => (ultraRunsOf(ultraRuns, r.id).some((u) => u.status === "running" || u.status === "pending") ? [r.id] : []));
-    return new Set([...[...open, ...viewTabs.flatMap((v) => (v.view ? shownTabs(v.view) : []))].map((id) => ultraTargetOf(id)?.sessionId ?? id), ...busyUltra]);
-  }, [listed, ultraRuns, open, viewTabs]);
+    const ids = openSessionIds(open, previews, viewTabs, (id) => !!records[id]);
+    for (const r of listed) {
+      if (ultraRunsOf(ultraRuns, r.id).some((u) => u.status === "running" || u.status === "pending")) ids.add(r.id);
+    }
+    return ids;
+  }, [listed, ultraRuns, open, previews, viewTabs, records]);
   const hidden = useMemo(() => (hideSuspended ? hiddenBySuspendFilter(listed, inSight) : null), [hideSuspended, listed, inSight]);
   const hiddenGroups = useStore((s) => s.settings.sidebar_hidden_groups) ?? NO_GROUPS;
   const hiddenKey = hidden ? [...hidden].join("\0") : "";
