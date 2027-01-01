@@ -55,6 +55,19 @@ describe("parsePatch", () => {
     );
     expect(named.map((file) => file.path)).toEqual(["a file", "café"]);
   });
+  it("handles CRLF line endings in patch headers and hunk lines", () => {
+    const crlf = parsePatch(PATCH.replace(/\n/g, "\r\n"));
+    expect(crlf.map((f) => [f.path, f.status])).toEqual([
+      ["src/a.rs", "modified"],
+      ["notes.md", "added"],
+      ["gone.txt", "deleted"],
+    ]);
+    expect(crlf[0].lines[2]).toMatchObject({ kind: "del", old: 11, new: null, text: "old one" });
+    expect(crlf[0].lines[3]).toMatchObject({ kind: "add", old: null, new: 11, text: "new one" });
+
+    const quotedCrlf = parsePatch(["diff --git a/from b/to", String.raw`rename to "caf\303\251"`, String.raw`+++ "b/caf\303\251"`].join("\r\n"));
+    expect(quotedCrlf[0].path).toBe("café");
+  });
   it("pairs deletions with additions side by side", () => {
     const rows = toSplit(files[0].lines);
     expect(rows.map((r) => [r.left?.text ?? null, r.right?.text ?? null])).toEqual([
