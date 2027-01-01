@@ -154,9 +154,7 @@ impl Engine {
                 count
             ),
         );
-        if live.in_turn.load(Ordering::SeqCst) && live.permissions.lock().unwrap().is_empty() {
-            self.inner.set_status(id, SessionStatus::Working);
-        }
+        elicitation::continue_if_ready(&self.inner, id, &live);
         Ok(())
     }
 }
