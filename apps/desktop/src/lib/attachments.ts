@@ -71,13 +71,21 @@ export function fromWire(wire: AttachmentWire): Attached {
   return { key: `a${++seq}`, wire, preview };
 }
 
+function safeDecodeUriPath(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 /** Rebuild previews from sent session/prompt blocks (when rebuilding a conversation from the log) */
 /** Previews of a prompt's attachments. With the log `event` the prompt came from, images are referred to, not copied */
 export function previewsOfPrompt(blocks: unknown[], event?: number, session?: string): AttachmentPreview[] {
   const out: AttachmentPreview[] = [];
   for (const [index, b] of blocks.entries()) {
-    const o = b as { type?: string; data?: string; mimeType?: string; uri?: string; name?: string };
-    const path = o.uri?.startsWith("file://") ? besides(session, decodeURIComponent(o.uri.slice("file://".length))) : undefined;
+    const o = b as { type?: string; data?: string; mimeType?: string; uri?: string; name?: string } | null | undefined;
+    const path = o?.uri?.startsWith("file://") ? besides(session, safeDecodeUriPath(o.uri.slice("file://".length))) : undefined;
     if (o?.type === "image" && typeof o.data === "string") {
       const name = path ? baseName(path) : "image";
       out.push(
