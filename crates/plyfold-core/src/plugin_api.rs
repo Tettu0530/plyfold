@@ -124,6 +124,7 @@ impl Engine {
         }
         let answer = live.quiet.lock().unwrap().take().unwrap_or_default();
         live.in_turn.store(false, std::sync::atomic::Ordering::SeqCst);
+        live.stalled.store(false, std::sync::atomic::Ordering::SeqCst);
         live.watchdog_changed.notify_one();
         drop(starting);
         match result {

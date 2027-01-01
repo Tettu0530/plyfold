@@ -309,6 +309,7 @@ impl Engine {
                 // An accepted input belongs to this turn's transcript and any retry of the turn.
                 let mut followups = live.turn_followups.lock().await;
                 live.in_turn.store(false, Ordering::SeqCst);
+                live.stalled.store(false, Ordering::SeqCst);
                 live.watchdog_changed.notify_one();
                 std::mem::take(&mut *followups)
             };
@@ -545,6 +546,7 @@ pub(crate) fn autonomous_turn(inner: &Arc<Inner>, id: &str, live: &Live, update:
                 *current = None;
             }
             live.in_turn.store(false, Ordering::SeqCst);
+            live.stalled.store(false, Ordering::SeqCst);
             live.watchdog_changed.notify_one();
             finish_turn(inner, id, live, &Value::Null);
             let (stop_reason, error) = match state {
