@@ -47,7 +47,7 @@ export function parsePatch(patch: string): FilePatch[] {
   let newNo = 0;
   let inHunk = false;
 
-  for (const line of patch.split("\n")) {
+  for (const line of patch.split(/\r?\n/)) {
     if (line.startsWith("diff --git ")) {
       // Placeholder name (replaced once --- / +++ arrive)
       const m = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
