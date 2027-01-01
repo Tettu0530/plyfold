@@ -1211,7 +1211,8 @@ mod tests {
     #[test]
     fn looking_around_passes() {
         let (_keep, work) = folder("pass");
-        let here = work.display();
+        // With `/` on Windows too: the shell takes an unquoted `\` away
+        let here = work.display().to_string().replace('\\', "/");
         for command in [
             // The one that was declined
             "git ls-files | grep -v -E '\\.(png|jpg|svg|woff2?|mp4|webm)$' | head -100; for f in lib/contact.ts migrations/* routes/_middleware.ts wrangler.jsonc; do echo \"=== $f\"; cat -n \"$f\"; done",
