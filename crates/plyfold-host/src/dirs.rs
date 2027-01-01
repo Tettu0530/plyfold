@@ -19,16 +19,23 @@ pub struct DirCandidate {
 }
 
 pub(crate) fn expand(input: &str, home: &Path) -> PathBuf {
+    if home.as_os_str().is_empty() {
+        return PathBuf::from(input);
+    }
     if input == "~" {
         return home.to_path_buf();
     }
-    match input.strip_prefix("~/") {
+    let rest = input.strip_prefix("~/").or_else(|| cfg!(windows).then(|| input.strip_prefix("~\\")).flatten());
+    match rest {
         Some(rest) => home.join(rest),
         None => PathBuf::from(input),
     }
 }
 
 pub(crate) fn shorten(path: &Path, home: &Path) -> String {
+    if home.as_os_str().is_empty() {
+        return path.to_string_lossy().into_owned();
+    }
     match path.strip_prefix(home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
         Ok(rest) => format!("~/{}", rest.to_string_lossy()),
@@ -46,7 +53,7 @@ pub fn complete(input: &str, home: &Path) -> Vec<DirCandidate> {
         return Vec::new();
     }
     let full = expand(input, home);
-    let (parent, stem) = if input.ends_with('/') || input == "~" {
+    let (parent, stem) = if input.ends_with('/') || input.ends_with(std::path::MAIN_SEPARATOR) || input == "~" {
         (full, String::new())
     } else {
         let stem = full.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -119,5 +126,14 @@ mod tests {
         assert!(complete("~/", &home).iter().all(|c| !c.name.starts_with('.')));
         assert_eq!(complete("~/.c", &home)[0].name, ".config");
         assert!(complete("", &home).is_empty());
+    }
+
+    #[test]
+    fn empty_home_does_not_expand_or_shorten_with_tilde() {
+        let empty = Path::new("");
+        assert_eq!(expand("~", empty), PathBuf::from("~"));
+        assert_eq!(expand("~/projects", empty), PathBuf::from("~/projects"));
+        assert_eq!(shorten(Path::new("projects"), empty), "projects");
+        assert!(complete("~/", empty).is_empty());
     }
 }
