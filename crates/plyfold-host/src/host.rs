@@ -202,8 +202,12 @@ pub fn err<E: std::fmt::Display>(e: E) -> String {
 }
 
 pub fn expand_home(p: &str) -> String {
-    match p.strip_prefix("~/") {
-        Some(rest) => std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).map_or_else(|_| p.to_owned(), |home| format!("{home}/{rest}")),
+    let home = || std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE"));
+    if p == "~" {
+        return home().unwrap_or_else(|_| p.to_owned());
+    }
+    match p.strip_prefix("~/").or_else(|| cfg!(windows).then(|| p.strip_prefix("~\\")).flatten()) {
+        Some(rest) => home().map_or_else(|_| p.to_owned(), |home| format!("{home}/{rest}")),
         None => p.to_string(),
     }
 }
@@ -251,4 +255,20 @@ pub(crate) async fn empty() -> (Arc<Host>, tempfile::TempDir) {
     let options =
         HostOptions { state_dir: dir.path().to_path_buf(), secrets: Arc::new(plyfold_profile::MemoryStore::default()), window: Arc::new(NoWindow), tauri: "" };
     (Host::open(options).await.unwrap(), dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expand_home;
+
+    #[test]
+    fn the_home_folder_is_found_with_and_without_a_path_after_it() {
+        let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap();
+        assert_eq!(expand_home("~"), home);
+        assert_eq!(expand_home("~/app"), format!("{home}/app"));
+        assert_eq!(expand_home("~other"), "~other");
+        assert_eq!(expand_home("/srv/app"), "/srv/app");
+        #[cfg(windows)]
+        assert_eq!(expand_home("~\\app"), format!("{home}/app"));
+    }
 }

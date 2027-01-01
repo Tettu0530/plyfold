@@ -17,6 +17,8 @@ import { api, inTauri } from "@/lib/api";
 import { mergeCommands, pluginCommandAt, usePluginCommands } from "@/state/plugins";
 import { recipientMentions, type SessionRecipient } from "@/lib/sessionAddress";
 import { useT } from "@/i18n";
+import { cdPath, cdTarget } from "@/lib/cdPath";
+import { besides, plainOf } from "@/lib/computerMark";
 import { removeMention } from "@/lib/mention";
 import { currentMode, modeChoices, ModelSelect, ModeSelect, option } from "./SessionOptions";
 import { ContextMeter, contextShare } from "./ContextMeter";
@@ -198,7 +200,7 @@ export const Composer = memo(function Composer({
         )
       : merged;
   }, [commands, info?.commands, pluginCommands, cdCommand, ultraCommand, contextCommands]);
-  // Folders for what is typed after /cd, relative to the session's folder unless it starts with / or ~
+  // Folders for what is typed after /cd, relative to the session's folder unless it is a full path
   const cdQuery = cdCommand && !shellMode ? (/^\/cd\s+(\S*)$/.exec(text)?.[1] ?? null) : null;
   const [dirs, setDirs] = useState<string[]>([]);
   useEffect(() => {
@@ -207,11 +209,11 @@ export const Composer = memo(function Composer({
       return;
     }
     let live = true;
-    const input = cdQuery === "" ? `${root ?? "~"}/` : /^[/~]/.test(cdQuery) ? cdQuery : `${root ?? "~"}/${cdQuery}`;
+    const input = besides(root, cdPath(cdQuery, root));
     const timer = setTimeout(() => {
       void api
         .completeDirs(input)
-        .then((found) => live && setDirs(found.map((d) => `${d.path}/`)))
+        .then((found) => live && setDirs(found.map((d) => `${plainOf(d.path)}/`)))
         .catch(() => live && setDirs([]));
     }, 80);
     return () => {
@@ -278,9 +280,7 @@ export const Composer = memo(function Composer({
     // /cd moves the session; nothing is sent to the agent
     const cd = cdCommand ? /^\/cd(?:\s+([\s\S]*))?$/.exec(typed) : null;
     if (cd && onCd) {
-      const target = (cd[1] ?? "").trim().replace(/\/+$/, "") || "~";
-      const path = /^[/~]/.test(target) ? target : `${root ?? "~"}/${target}`;
-      const error = await onCd(path);
+      const error = await onCd(cdTarget(cd[1] ?? "", root));
       if (error) {
         setRecipientError(error);
         return;
