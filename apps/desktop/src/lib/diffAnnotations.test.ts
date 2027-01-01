@@ -32,6 +32,33 @@ it("starts a new range across a hunk boundary", () => {
   });
 });
 
+it("does not form a range or slice from the end when the target line is absent", () => {
+  // Multi-line patch: target=-1 and first>=0 previously produced lines.slice(-1, first+1) === []
+  // and erroneously treated sameHunk as true, widening the range to [origin, number].
+  expect(diffAnchor(lines, "base:tree", path, "new", 999, 2)).toEqual({
+    path,
+    revision: "base:tree",
+    side: "new",
+    start: 999,
+    end: 999,
+    excerpt: "",
+  });
+
+  // Two-line patch (hunk + 1 line): lines.slice(-1, 2) previously matched the unrelated trailing line.
+  const [{ lines: shortLines }] = parsePatch(`diff --git a/b.txt b/b.txt
+@@ -1 +1 @@
++only
+`);
+  expect(diffAnchor(shortLines, "base:tree", "b.txt", "new", 999, 1)).toEqual({
+    path: "b.txt",
+    revision: "base:tree",
+    side: "new",
+    start: 999,
+    end: 999,
+    excerpt: "",
+  });
+});
+
 it("gives a diff's revision from what is shown and its patch", () => {
   const patch = "diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-one\n+two\n";
   expect(diffRevision("working", patch)).toBe(diffRevision("working", patch));

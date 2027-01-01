@@ -19,13 +19,16 @@ export interface DiffComment extends DiffAnchor {
 
 export function diffAnchor(lines: PatchLine[], revision: string, path: string, side: DiffSide, number: number, origin: number): DiffAnchor {
   const target = lines.findIndex((line) => line[side] === number);
+  if (target < 0) {
+    return { revision, path, side, start: number, end: number, excerpt: "" };
+  }
   const first = lines.findIndex((line) => line[side] === origin);
-  const span = lines.slice(Math.min(first, target), Math.max(first, target) + 1);
+  const span = first >= 0 ? lines.slice(Math.min(first, target), Math.max(first, target) + 1) : [];
   // A range can only refer to lines visible together on one side of a hunk.
   const sameHunk = first >= 0 && !span.some((line) => line.kind === "hunk");
   const start = sameHunk ? Math.min(number, origin) : number;
   const end = sameHunk ? Math.max(number, origin) : number;
-  const excerpt = (sameHunk ? span : lines.slice(target, target + 1))
+  const excerpt = (sameHunk ? span : [lines[target]])
     .filter((line) => line[side] !== null)
     .map((line) => line.text)
     .join("\n")
