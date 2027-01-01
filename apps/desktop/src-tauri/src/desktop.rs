@@ -56,12 +56,15 @@ pub(crate) fn open_file_in_editor(state: State<'_, AppState>, path: String) -> C
     plyfold_worktree::ops::open_path_in_editor(&p, &editor).map_err(err)
 }
 
+fn is_allowed_external_url(url: &str) -> bool {
+    !url.chars().any(char::is_control) && ["http://", "https://", "mailto:"].iter().any(|p| url.get(..p.len()).is_some_and(|head| head.eq_ignore_ascii_case(p)))
+}
+
 /// Open a link from the conversation in the default browser (opening it in the WebView would navigate the app away).
 /// Only http / https / mailto are allowed
 #[tauri::command]
 pub(crate) fn open_url(url: String) -> CmdResult<()> {
-    let ok = ["http://", "https://", "mailto:"].iter().any(|p| url.starts_with(p));
-    if !ok || url.chars().any(char::is_control) {
+    if !is_allowed_external_url(&url) {
         return Err(plyfold_i18n::tr!(
             "このリンクは開けません",
             "This link cannot be opened",
@@ -169,4 +172,41 @@ pub(crate) fn opened_packages(app: &AppHandle, paths: impl IntoIterator<Item = P
     }
     OPENED_PACKAGES.lock().unwrap_or_else(|e| e.into_inner()).extend(found);
     let _ = app.emit("plugin-package-opened", ());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_allowed_external_url;
+
+    #[test]
+    fn allows_http_https_and_mailto_case_insensitively() {
+        for url in [
+            "http://example.com",
+            "https://example.com/path?a=1",
+            "mailto:user@example.com",
+            "HTTP://EXAMPLE.COM",
+            "HTTPS://example.com",
+            "Http://example.com",
+            "Mailto:user@example.com",
+        ] {
+            assert!(is_allowed_external_url(url), "expected allowed: {url}");
+        }
+    }
+
+    #[test]
+    fn rejects_other_schemes_multibyte_prefixes_and_control_chars() {
+        for url in [
+            "",
+            "http",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "ftp://example.com",
+            "日本語://example.com",
+            "https://example.com/\nfoo",
+            "https://example.com/\0",
+        ] {
+            assert!(!is_allowed_external_url(url), "expected rejected: {url}");
+        }
+    }
 }
