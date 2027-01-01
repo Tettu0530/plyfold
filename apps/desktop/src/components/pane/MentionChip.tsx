@@ -5,7 +5,7 @@ import { BookOpen, FileText } from "lucide-react";
 import { Fragment } from "react";
 
 import { cn } from "@/lib/utils";
-import { MENTION } from "./chip";
+import { MENTION, type MentionKind } from "./chip";
 
 type Icon = (className: string) => React.ReactNode;
 
@@ -26,10 +26,10 @@ export function MentionLabel({ icon, text, typed = false }: { icon?: Icon; text:
 }
 
 /** `icon`: none for something that is gone. `typed`: over the input, where the width of the text must not change */
-export function MentionChip({ icon, text, typed = false }: { icon?: Icon; text: string; typed?: boolean }) {
+export function MentionChip({ kind, icon, text, typed = false }: { kind: MentionKind; icon?: Icon; text: string; typed?: boolean }) {
   return (
     // Over the input the margin and the padding cancel out
-    <span data-mention className={cn(MENTION, typed ? "-mx-0.5 px-0.5" : "box-decoration-clone px-1")}>
+    <span data-mention className={cn(MENTION[kind], typed ? "-mx-[3px] px-[3px]" : "box-decoration-clone px-1.5")}>
       <MentionLabel icon={icon} text={text} typed={typed} />
     </span>
   );
@@ -38,7 +38,7 @@ export function MentionChip({ icon, text, typed = false }: { icon?: Icon; text: 
 /** A file named with @, or a skill (its SKILL.md is what goes along) */
 export function FileChip({ text, skill, typed }: { text: string; skill: boolean; typed?: boolean }) {
   const Kind = skill ? BookOpen : FileText;
-  return <MentionChip icon={(size) => <Kind className={size} />} text={text} typed={typed} />;
+  return <MentionChip kind={skill ? "skill" : "file"} icon={(size) => <Kind className={size} />} text={text} typed={typed} />;
 }
 
 export interface Mark {

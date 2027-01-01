@@ -293,7 +293,7 @@ export function PromptBubble({
       <div
         id={id}
         lang={lang}
-        className="overflow-hidden leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
+        className="overflow-hidden leading-relaxed has-[[data-mention],[data-session-mention]]:leading-[24px] whitespace-pre-wrap [overflow-wrap:anywhere] select-text"
         style={expanded || revealing ? undefined : { maxHeight: `${PROMPT_PREVIEW_LINES}lh` }}
       >
         <div ref={content}>{children}</div>

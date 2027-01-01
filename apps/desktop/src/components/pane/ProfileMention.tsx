@@ -15,8 +15,8 @@ export function ProfileMention({ name, text, typed = false }: { name: string; te
   const agent = useProfilesOf(name).find((p) => p.name === name)?.agent;
   // Only the computer was named
   if (computer && text === `@${computerAddress(computer)}`)
-    return <MentionChip icon={(size) => <Monitor className={size} aria-hidden />} text={text} typed={typed} />;
-  return <MentionChip icon={agent ? (size) => <ProviderLogo agent={agent} className={size} /> : undefined} text={text} typed={typed} />;
+    return <MentionChip kind="computer" icon={(size) => <Monitor className={size} aria-hidden />} text={text} typed={typed} />;
+  return <MentionChip kind="agent" icon={agent ? (size) => <ProviderLogo agent={agent} className={size} /> : undefined} text={text} typed={typed} />;
 }
 
 /** What stands for a session in front of its name: the logo of its agent */
@@ -25,7 +25,7 @@ export const sessionIcon = (agent: string | undefined) => (size: string) =>
 
 export function SessionChip({ id, text, typed = false }: { id: string; text: string; typed?: boolean }) {
   const agent = useStore((s) => s.records[id]?.agent);
-  return <MentionChip icon={sessionIcon(agent)} text={text} typed={typed} />;
+  return <MentionChip kind="agent" icon={sessionIcon(agent)} text={text} typed={typed} />;
 }
 
 /** A message with the profiles it names marked */

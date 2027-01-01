@@ -52,7 +52,18 @@ describe("themes", () => {
   it("keeps text readable on every surface", () => {
     for (const { id } of THEMES) {
       const v = values(id);
-      const text = ["foreground", "muted-foreground", "command", "state-working", "state-permission", "state-stalled", "state-error"];
+      const text = [
+        "foreground",
+        "muted-foreground",
+        "command",
+        "mention-agent",
+        "mention-computer",
+        "mention-skill",
+        "state-working",
+        "state-permission",
+        "state-stalled",
+        "state-error",
+      ];
       for (const name of text)
         for (const surface of ["background", "card", "popover", "muted"])
           expect(contrast(v[name], v[surface]), `${id}: ${name} on ${surface}`).toBeGreaterThanOrEqual(4.5);

@@ -191,7 +191,7 @@ export function Mentioned({ named, profiles, sessions }: { named: Named; profile
   );
 }
 
-export const SessionChip = ({ text }: { text: string }) => <MentionChip icon={(size) => <MessageSquare className={size} />} text={text} />;
+export const SessionChip = ({ text }: { text: string }) => <MentionChip kind="agent" icon={(size) => <MessageSquare className={size} />} text={text} />;
 
 /** A sent message with its command and what it names with @ marked */
 export function MarkedText({
@@ -222,7 +222,7 @@ export function MarkedText({
         name === null ? (
           <SessionChip text={shown} />
         ) : (
-          <MentionChip icon={agent ? (size) => <AgentLogo agent={agent} className={size} /> : undefined} text={shown} />
+          <MentionChip kind="agent" icon={agent ? (size) => <AgentLogo agent={agent} className={size} /> : undefined} text={shown} />
         ),
     });
   }

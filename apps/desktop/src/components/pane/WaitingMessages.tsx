@@ -115,7 +115,7 @@ function QueueRow({
             className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")}
             aria-hidden
           />
-          {handoff && <span className={cn(MENTION, "px-1 max-w-[40%] shrink-0 truncate")}>@{sessionAddress(handoff.peer)}</span>}
+          {handoff && <span className={cn(MENTION.agent, "px-1.5 max-w-[40%] shrink-0 truncate")}>@{sessionAddress(handoff.peer)}</span>}
           {replied && <Reply className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
           <span className="min-w-0 truncate">{task ? <ProfileText text={line} profiles={task.profiles} /> : line}</span>
           {q.attachments.length > 0 && (
@@ -230,7 +230,7 @@ function MailRow({ scope, mail, busy }: { scope: string; mail: PendingMail; busy
             aria-hidden
           />
           <Kind className="size-3.5 shrink-0 text-muted-foreground" aria-label={t(mail.reply ? "composer.mailReply" : "composer.mailRequest")} />
-          <span className={cn(MENTION, "px-1 max-w-[40%] shrink-0 truncate")}>@{sessionAddress(mail.from)}</span>
+          <span className={cn(MENTION.agent, "px-1.5 max-w-[40%] shrink-0 truncate")}>@{sessionAddress(mail.from)}</span>
           <span className="min-w-0 truncate text-muted-foreground">{mail.text.split("\n", 1)[0]}</span>
         </button>
         <RowAction

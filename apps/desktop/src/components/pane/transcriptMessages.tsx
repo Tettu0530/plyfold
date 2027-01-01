@@ -125,7 +125,11 @@ function SessionMention({ peer, compact = false }: { peer: SessionPeer; compact?
     return r && isListedRecord(r) ? r : null;
   });
   const text = `@${sessionAddress(peer)}`;
-  const className = cn(MENTION, "px-1", compact ? "block max-w-[40%] shrink-0 truncate whitespace-nowrap" : "min-w-0 box-decoration-clone wrap-anywhere");
+  const className = cn(
+    MENTION.agent,
+    "px-1.5",
+    compact ? "block max-w-[40%] shrink-0 truncate whitespace-nowrap" : "min-w-0 box-decoration-clone wrap-anywhere",
+  );
   if (record === null) {
     return (
       <span data-session-mention className={className}>
@@ -144,8 +148,9 @@ function SessionMention({ peer, compact = false }: { peer: SessionPeer; compact?
           aria-label={label}
           className={cn(
             className,
-            !compact && "inline",
-            "cursor-pointer text-left hover:bg-command/25 focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
+            // A button is as tall as its line, unlike the blocks in running text
+            !compact && "inline py-0 leading-5",
+            "cursor-pointer text-left hover:bg-mention-agent/20 focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring",
           )}
           onClick={() => void useStore.getState().switchToSession(peer.id).catch(console.error)}
         >
