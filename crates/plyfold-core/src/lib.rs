@@ -414,9 +414,14 @@ impl Engine {
 
 /// True when a running session already uses this directory
 fn workspace_in_use(inner: &Inner, dir: &str) -> bool {
+    workspace_in_use_except(inner, dir, None)
+}
+
+/// True when a running session other than `except` already uses this directory
+fn workspace_in_use_except(inner: &Inner, dir: &str, except: Option<&str>) -> bool {
     let running: Vec<String> = inner.live.lock().unwrap().keys().cloned().collect();
     // Side chats are read-only, so they never count as another agent editing the directory
-    running.into_iter().any(|other| {
+    running.into_iter().filter(|other| Some(other.as_str()) != except).any(|other| {
         inner.store.get_session(&other).ok().filter(|r| r.side_of.is_none()).and_then(|r| r.worktree_path.or(r.repo_path)).is_some_and(|path| path == dir)
     })
 }
