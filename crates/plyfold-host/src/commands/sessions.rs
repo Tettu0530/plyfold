@@ -370,6 +370,10 @@ pub(crate) async fn cancel_subagent(state: &Host, id: String, subagent_id: Strin
     state.engine.cancel_subagent(&id, &subagent_id).await.map_err(err)
 }
 
+pub(crate) async fn background_command(state: &Host, id: String, tool_call_id: String) -> CmdResult<()> {
+    state.engine.background_command(&id, &tool_call_id).await.map_err(err)
+}
+
 pub(crate) async fn answer_form(state: &Host, id: String, form_id: String, answer: plyfold_core::FormAnswer) -> CmdResult<()> {
     state.engine.answer_form(&id, &form_id, answer).await.map_err(err)
 }

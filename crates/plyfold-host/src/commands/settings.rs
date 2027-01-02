@@ -74,6 +74,8 @@ pub struct AppSettings {
     pub(crate) subagents_via_plyfold: bool,
     /// Stop the agent of a session idle this many minutes to free memory (0: never); the next prompt reopens it
     pub(crate) suspend_after_minutes: u32,
+    /// The longest time Claude Code may give one command, in hours
+    pub(crate) command_hours: u32,
     /// How a Markdown file opens in the file view: "preview" / "edit" (rich editor) / "source" (plain text)
     pub(crate) markdown_mode: String,
     /// Plyfold Remote: let paired phones view the sessions
@@ -116,6 +118,7 @@ impl Default for AppSettings {
             resume_after_limit: true,
             subagents_via_plyfold: true,
             suspend_after_minutes: 15,
+            command_hours: 24,
             markdown_mode: "preview".into(),
             remote: false,
             clone_dir: String::new(),
@@ -140,6 +143,14 @@ const MAX_STALL_SECONDS: u64 = 9999 * 60;
 /// How long a session may sit idle before its agent is stopped (None: never)
 pub(crate) fn suspend_after(settings: &AppSettings) -> Option<Duration> {
     (settings.suspend_after_minutes > 0).then(|| Duration::from_secs(u64::from(settings.suspend_after_minutes) * 60))
+}
+
+/// Claude Code stops a command after two hours at most by itself (ten minutes outside the background)
+const OWN_COMMAND_HOURS: u32 = 2;
+
+/// The longest time a command may be given (None: leave it to Claude Code)
+pub(crate) fn command_limit(settings: &AppSettings) -> Option<Duration> {
+    (settings.command_hours > OWN_COMMAND_HOURS).then(|| Duration::from_secs(u64::from(settings.command_hours) * 3600))
 }
 
 pub(crate) fn load_settings(path: &std::path::Path) -> AppSettings {
@@ -238,6 +249,7 @@ pub(crate) fn save_settings(state: &Host, settings: AppSettings) -> CmdResult<()
         || !matches!(settings.quota_summary_window.as_str(), "five_hour" | "week" | "lower" | "both")
         || !(1..=99).contains(&settings.max_parallel)
         || settings.suspend_after_minutes > 24 * 60
+        || !(OWN_COMMAND_HOURS..=24 * 7).contains(&settings.command_hours)
         || !valid_clone_dir(&settings.clone_dir)
     {
         return Err(plyfold_i18n::tr!(
@@ -273,6 +285,7 @@ pub(crate) fn save_settings(state: &Host, settings: AppSettings) -> CmdResult<()
     state.engine.set_resume_after_limit(settings.resume_after_limit);
     state.engine.set_subagents_via_plyfold(settings.subagents_via_plyfold);
     state.engine.set_suspend_after(suspend_after(&settings));
+    state.engine.set_command_limit(command_limit(&settings));
     state.remote.set_enabled(settings.remote);
     let theme = settings.theme.clone();
     let before = std::mem::replace(&mut *state.settings.write().unwrap(), settings).theme;
@@ -285,6 +298,14 @@ pub(crate) fn save_settings(state: &Host, settings: AppSettings) -> CmdResult<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_may_run_for_a_day_unless_set_to_claude_codes_own_limit() {
+        let mut settings = AppSettings::default();
+        assert_eq!(command_limit(&settings), Some(Duration::from_secs(24 * 3600)));
+        settings.command_hours = 2;
+        assert_eq!(command_limit(&settings), None);
+    }
 
     #[test]
     fn a_theme_is_the_apps_own_or_named_after_a_plugin() {

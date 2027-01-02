@@ -247,6 +247,7 @@ commands! {
     sync sessions::drop_mail(session, mail);
     async sessions::cancel(id);
     async sessions::cancel_subagent(id, subagent_id);
+    async sessions::background_command(id, tool_call_id);
     async sessions::answer_form(id, form_id, answer);
     async sessions::respond_permission(id, permission_id, option_id);
     async sessions::set_by_category(id, category, value);

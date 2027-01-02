@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
 use plyfold_acp::schema::McpServer;
@@ -122,6 +122,10 @@ impl Engine {
                 resolved.spawn.env_set.push(("PORT".into(), port.to_string()));
                 resolved.spawn.env_set.push(("PLYFOLD_PORT".into(), port.to_string()));
             }
+            if resolved.agent == "claude" {
+                let limit = inner.command_limit_ms.load(Ordering::SeqCst);
+                allow_long_commands(limit, std::env::var_os(COMMAND_LIMIT).is_some(), &mut resolved.spawn.env_set);
+            }
             let policy = inner.store.get_session(id).map(|r| Policy::of(&r)).unwrap_or(Policy::Coding);
             if policy == Policy::SideChat {
                 side_tools::take_tools_away(&resolved.agent, &mut resolved.spawn.env_set);
@@ -195,6 +199,7 @@ impl Engine {
                 dropped_turn: Mutex::new(None),
                 tasks: Mutex::new(HashSet::new()),
                 tool_calls: Mutex::new(HashMap::new()),
+                running_tools: Mutex::new(HashSet::new()),
                 shell_dirs: Mutex::new(Vec::new()),
                 policy,
                 mailbox_token: Mutex::new(None),
@@ -413,6 +418,9 @@ impl Engine {
             live.ready.store(true, Ordering::SeqCst);
             inner.live.lock().unwrap().insert(id.to_string(), live.clone());
             emit_info(&inner, id, &live);
+            if claude {
+                tokio::spawn(ask_for_background(Arc::downgrade(&inner), id.to_string(), live.clone()));
+            }
             tokio::spawn(watchdog(inner.clone(), id.to_string(), live));
             Ok(())
         }
@@ -441,6 +449,27 @@ impl Engine {
             }
         }
     }
+}
+
+/// Claude Code's variable for the longest time the agent may give a command, in the foreground and the background
+const COMMAND_LIMIT: &str = "BASH_MAX_TIMEOUT_MS";
+
+/// Raise that limit, unless the profile or the person's environment already sets one
+fn allow_long_commands(limit_ms: u64, set_outside: bool, env: &mut Vec<(String, String)>) {
+    if limit_ms > 0 && !set_outside && !env.iter().any(|(k, _)| k == COMMAND_LIMIT) {
+        env.push((COMMAND_LIMIT.into(), limit_ms.to_string()));
+    }
+}
+
+/// Whether this agent can send a running command to the background. It does not advertise that, so ask about a call
+/// that does not exist: an agent that can answers that nothing was sent
+async fn ask_for_background(inner: Weak<Inner>, id: String, live: Arc<Live>) {
+    if !matches!(live.client.background(&live.sid(), "plyfold-none").await, Ok(Some(_))) {
+        return;
+    }
+    let Some(inner) = inner.upgrade() else { return };
+    live.info.lock().unwrap().supports_background = true;
+    emit_info(&inner, &id, &live);
 }
 
 /// What a session shows when its agent starts: the command line and the variables set for it (secrets masked)
@@ -516,6 +545,21 @@ pub(crate) fn release_mailbox(inner: &Inner, id: &str, live: &Live) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_limit_set_elsewhere_stays() {
+        let day = ("BASH_MAX_TIMEOUT_MS".to_string(), "86400000".to_string());
+        let mut env = vec![];
+        allow_long_commands(0, false, &mut env);
+        allow_long_commands(86_400_000, true, &mut env);
+        assert!(env.is_empty());
+        allow_long_commands(86_400_000, false, &mut env);
+        assert_eq!(env, [day]);
+        let mut own = vec![("BASH_MAX_TIMEOUT_MS".to_string(), "1".to_string())];
+        allow_long_commands(86_400_000, false, &mut own);
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].1, "1");
+    }
 
     #[test]
     fn the_launch_notice_shows_the_command_and_its_variables() {

@@ -261,6 +261,7 @@ impl Engine {
             return Err(CoreError::Busy(id.into()));
         }
         copy_prompted(&inner, id, &live);
+        live.running_tools.lock().unwrap().clear();
         live.touch();
         live.stalled.store(false, Ordering::SeqCst);
         let clock = TurnClock::new();
@@ -524,6 +525,7 @@ pub(crate) fn autonomous_turn(inner: &Arc<Inner>, id: &str, live: &Live, update:
             if live.in_turn.swap(true, Ordering::SeqCst) {
                 return;
             }
+            live.running_tools.lock().unwrap().clear();
             *live.autonomous_turn.lock().unwrap() = Some(task.to_string());
             let clock = TurnClock::new();
             live.info.lock().unwrap().live = Some(clock.live());

@@ -175,6 +175,11 @@ impl Engine {
         }
     }
 
+    /// The longest time Claude Code may give one command (None: its own limits). Used from the next start of an agent
+    pub fn set_command_limit(&self, limit: Option<Duration>) {
+        self.inner.command_limit_ms.store(limit.map_or(0, |d| d.as_millis() as u64), Ordering::SeqCst);
+    }
+
     /// Suspend sessions left idle this long, freeing their agents (None: never). See suspend_idle_sessions
     pub fn set_suspend_after(&self, after: Option<Duration>) {
         self.inner.suspend_after_ms.store(after.map_or(0, |d| d.as_millis() as u64), Ordering::SeqCst);

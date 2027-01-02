@@ -136,6 +136,8 @@ pub struct SessionInfo {
     /// Slash commands the agent offers
     pub commands: Vec<SlashCommand>,
     pub supports_steering: bool,
+    /// A running command can be sent to the background (asked of the agent right after it starts)
+    pub supports_background: bool,
     /// The mode stays as Plyfold set it (see `options::mode_locked`); set when the info is read or sent
     pub mode_locked: bool,
 }

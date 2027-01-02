@@ -1,6 +1,6 @@
 // The tool calls between two answers, in one frame. Click a row to reveal the command and its result (progressive
 // disclosure). No store here: the phone's page (src/remote) draws them too
-import { Activity, Check, ChevronRight, CircleX, FileText, Globe, Pencil, Search, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
+import { Activity, Check, ChevronRight, CircleX, FileText, ListEnd, Globe, Pencil, Search, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useMemo, useState } from "react";
 
 import { useT } from "@/i18n";
@@ -22,6 +22,9 @@ export const ToolText = createContext<{ Markdown: React.ComponentType<{ text: st
   Markdown: ({ text }) => <p className="m-0 whitespace-pre-wrap">{text}</p>,
   openLink: (href) => void window.open(href, "_blank", "noopener"),
 });
+
+/** Sends a running command to the background, where the agent can do that (null elsewhere, and on the phone) */
+export const ToBackground = createContext<((toolCallId: string) => Promise<void>) | null>(null);
 
 export const TOOL_ICONS: Record<string, typeof FileText> = {
   read: FileText,
@@ -218,8 +221,33 @@ function Detail({ t, query, active }: { t: ToolCall; query?: string; active?: nu
   );
 }
 
+function BackgroundButton({ id, send, onError }: { id: string; send: (toolCallId: string) => Promise<void>; onError: (e: string | null) => void }) {
+  const tr = useT();
+  const [sending, setSending] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={sending}
+      aria-label={tr("transcript.toBackground")}
+      title={tr("transcript.toBackground")}
+      onClick={() => {
+        setSending(true);
+        onError(null);
+        send(id)
+          .catch((e: unknown) => onError(String(e)))
+          .finally(() => setSending(false));
+      }}
+      className="mr-2 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+    >
+      <ListEnd className="size-4" aria-hidden />
+    </button>
+  );
+}
+
 const ToolRow = memo(function ToolRow({ t, itemIndex, query, active }: { t: ToolCall; itemIndex: number; query?: string; active: number | null }) {
   const tr = useT();
+  const toBackground = useContext(ToBackground);
+  const [error, setError] = useState<string | null>(null);
   const [expanded, setOpen] = useState(false);
   // The match may be in the command under the row, which is closed until then
   const current = active != null;
@@ -243,11 +271,21 @@ const ToolRow = memo(function ToolRow({ t, itemIndex, query, active }: { t: Tool
         titleClassName={t.note ? "text-xs" : undefined}
         markedTitle={markTitle ? <Marked text={title} query={query} active={active} /> : undefined}
         status={<Status t={t} />}
+        action={
+          toBackground && t.toolKind === "execute" && t.status === "in_progress" ? (
+            <BackgroundButton id={t.id} send={toBackground} onError={setError} />
+          ) : undefined
+        }
         open={open}
         onToggle={hasDetail ? () => setOpen(!open) : undefined}
       >
         <Detail t={t} query={query} active={active} />
       </ToolDisclosure>
+      {error && (
+        <p role="alert" className="m-0 px-3 pb-2 text-xs text-error">
+          {error}
+        </p>
+      )}
     </div>
   );
 });
@@ -258,6 +296,7 @@ export function ToolDisclosure({
   markedTitle,
   titleClassName = "font-mono text-xs",
   status,
+  action,
   open,
   onToggle,
   children,
@@ -267,30 +306,35 @@ export function ToolDisclosure({
   markedTitle?: React.ReactNode;
   titleClassName?: string;
   status: React.ReactNode;
+  /** A button of its own at the end of the row */
+  action?: React.ReactNode;
   open: boolean;
   onToggle?: () => void;
   children: React.ReactNode;
 }) {
   return (
     <>
-      <button
-        type="button"
-        aria-expanded={onToggle ? open : undefined}
-        disabled={!onToggle}
-        onClick={onToggle}
-        className={cn("flex h-9 w-full items-center gap-3 px-3 text-left pointer-coarse:h-10", onToggle && "hover:bg-accent/50")}
-      >
-        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        <span className={cn("min-w-0 grow truncate", titleClassName)} title={title}>
-          {markedTitle ?? title}
-        </span>
-        <span className="flex shrink-0">{status}</span>
-        {onToggle && (
-          <span style={{ rotate: `${open ? 90 : 0}deg` }} className="flex text-muted-foreground">
-            <ChevronRight className="size-3.5" aria-hidden />
+      <div className="flex items-center">
+        <button
+          type="button"
+          aria-expanded={onToggle ? open : undefined}
+          disabled={!onToggle}
+          onClick={onToggle}
+          className={cn("flex h-9 min-w-0 grow items-center gap-3 px-3 text-left pointer-coarse:h-10", onToggle && "hover:bg-accent/50")}
+        >
+          <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className={cn("min-w-0 grow truncate", titleClassName)} title={title}>
+            {markedTitle ?? title}
           </span>
-        )}
-      </button>
+          <span className="flex shrink-0">{status}</span>
+          {onToggle && (
+            <span style={{ rotate: `${open ? 90 : 0}deg` }} className="flex text-muted-foreground">
+              <ChevronRight className="size-3.5" aria-hidden />
+            </span>
+          )}
+        </button>
+        {action}
+      </div>
 
       {open && (
         <div

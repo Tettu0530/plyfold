@@ -48,6 +48,7 @@ export const transcript = {
   toolGroupPermission: "許可待ち",
   toolGroupFailed: "失敗 {count}",
   toolRunning: "実行中",
+  toBackground: "バックグラウンドに移す",
   exitCode: "終了コード",
   toolFailed: "失敗",
   toolDone: "完了",

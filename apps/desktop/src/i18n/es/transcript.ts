@@ -50,6 +50,7 @@ export const transcript: Record<keyof typeof source, string> = {
   toolGroupPermission: "Esperando permiso",
   toolGroupFailed: "{count, plural, one {# fallida} other {# fallidas}}",
   toolRunning: "Ejecutando",
+  toBackground: "Pasar a segundo plano",
   exitCode: "Código de salida",
   toolFailed: "Fallido",
   toolDone: "Listo",

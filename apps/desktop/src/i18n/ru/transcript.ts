@@ -50,6 +50,7 @@ export const transcript: Record<keyof typeof source, string> = {
   toolGroupPermission: "Ожидаю разрешения",
   toolGroupFailed: "С ошибкой: {count}",
   toolRunning: "Выполняется",
+  toBackground: "Перевести в фон",
   exitCode: "Код выхода",
   toolFailed: "Сбой",
   toolDone: "Готово",

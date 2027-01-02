@@ -4,6 +4,8 @@
 //! - `permission` : asks for permission before writing a file. If allowed, writes `mock-output.txt` and returns a diff
 //! - `hang`       : does not finish until session/cancel arrives
 //! - `silent`     : stays silent for 3 seconds, then answers (for testing stall detection)
+//! - `long command then hang`: runs a command that says nothing for 600 ms, then stays silent until cancelled
+//! - `command to background`: runs a command until it is sent to the background (with `MOCK_BACKGROUND=1`)
 //! - `mock-turns: [..]` on a line : scripts the session's next turns (fail or answer with a given text)
 //! - otherwise    : answers `echo: <prompt>`
 //!
@@ -34,6 +36,8 @@ struct State {
     pending: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
     cancelled: Mutex<HashSet<String>>,
     steering: Mutex<HashMap<String, oneshot::Sender<String>>>,
+    /// The command each session could send to the background: its toolCallId
+    foreground: Mutex<HashMap<String, (String, oneshot::Sender<()>)>>,
     cwds: Mutex<HashMap<String, PathBuf>>,
     seq: AtomicU64,
     /// sessionId → (configId → value)
@@ -300,6 +304,24 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
             }
         } else {
             outcome
+        }
+    } else if text == "command to background" {
+        let (tx, rx) = oneshot::channel();
+        st.foreground.lock().unwrap().insert(sid.clone(), ("bg-1".into(), tx));
+        st.update(&sid, json!({"sessionUpdate": "tool_call", "toolCallId": "bg-1", "title": "npm test", "kind": "execute", "status": "in_progress"}));
+        let _ = rx.await;
+        st.update(&sid, json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg-1", "status": "completed"}));
+        "end_turn"
+    } else if text == "long command then hang" {
+        // A command that says nothing for a while, then silence of the agent's own until cancelled
+        st.update(&sid, json!({"sessionUpdate": "tool_call", "toolCallId": "long-1", "title": "npm test", "kind": "execute", "status": "pending"}));
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        st.update(&sid, json!({"sessionUpdate": "tool_call_update", "toolCallId": "long-1", "status": "completed"}));
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if st.is_cancelled(&sid) {
+                break "cancelled";
+            }
         }
     } else if text.split_whitespace().any(|word| word == "hang") || std::env::var("MOCK_HANG").as_deref() == Ok("1") {
         // "claim-mode NAME hang": report a mode nobody chose
@@ -906,6 +928,15 @@ fn handle_request(st: &Arc<State>, id: Value, method: &str, params: Value) {
             } else {
                 reply(json!({"outcome": "promptRequired", "reason": "noRunningTurn"}));
             }
+        }
+        "_session/async_task/background" if std::env::var("MOCK_BACKGROUND").as_deref() == Ok("1") => {
+            let sid = params["sessionId"].as_str().unwrap_or_default();
+            let mut foreground = st.foreground.lock().unwrap();
+            let found = foreground.get(sid).is_some_and(|(id, _)| params["toolCallId"] == id.as_str());
+            if found && let Some((_, tx)) = foreground.remove(sid) {
+                let _ = tx.send(());
+            }
+            reply(json!({"backgrounded": found}));
         }
         "session/set_config_option" => {
             let sid = params["sessionId"].as_str().unwrap_or_default().to_string();

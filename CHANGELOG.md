@@ -4,9 +4,16 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- Settings → Sessions → Longest time for a command: how long Claude Code may let one command run, 24 hours unless you change it. Claude Code alone stops a background command after two hours at most, and other commands after ten minutes. The agent still chooses the time for each command. A `BASH_MAX_TIMEOUT_MS` of your own stays as it is.
+- A running command can be moved to the background with a button on its row, so the agent can carry on. The button appears only when the agent supports this, which no released version of Claude Code's adapter does yet.
+
 ### Fixed
 
 - A web address directly followed by full-width punctuation, or in bold and directly followed by Japanese or Chinese text, ends where it should. The text after it is no longer part of the link, and the bold is kept.
+- A session is no longer marked as stalled while a command or another tool runs, however long it takes. The time set for it counts only when the agent itself is silent.
+- Setting a limit again after "No limit" for stalled sessions brings back the time that was set before, not two minutes.
 
 ## [0.35.1] - 2027-01-01
 

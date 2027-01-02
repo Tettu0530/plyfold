@@ -117,6 +117,7 @@ impl Engine {
             return Err(CoreError::Busy(session.into()));
         }
         crate::turn::copy_prompted(&self.inner, session, &live);
+        live.running_tools.lock().unwrap().clear();
         *live.quiet.lock().unwrap() = Some(String::new());
         let result = tokio::time::timeout(wait, live.client.prompt_blocks(&live.sid(), blocks)).await;
         if let Ok(Ok(turn)) = &result {

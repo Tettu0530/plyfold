@@ -29,6 +29,8 @@ const KEY_LOGIN: &str = "gemini-api-key";
 const GEMINI_KEY: &str = "GEMINI_API_KEY";
 const STEERING_METHOD: &str = "_session/steering";
 const STEERING_TIMEOUT: Duration = Duration::from_secs(30);
+/// Claude Code's Ctrl+B. The adapter has no release with it yet (agentclientprotocol/claude-agent-acp#1529)
+const BACKGROUND_METHOD: &str = "_session/async_task/background";
 
 /// Optional client capabilities negotiated during `initialize`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -325,6 +327,15 @@ impl AcpClient {
             Outcome::Injected => Some(barrier),
             Outcome::PromptRequired => None,
         })
+    }
+
+    /// Let a running command go on in the background. False when no such command runs, None when the agent cannot do it
+    pub async fn background(&self, session_id: &str, tool_call_id: &str) -> Result<Option<bool>, AcpError> {
+        let params = json!({ "sessionId": session_id, "toolCallId": tool_call_id });
+        match self.conn.request_with_barrier(BACKGROUND_METHOD, params, Some(STEERING_TIMEOUT)).await {
+            Err(e) if e.rpc_code() == Some(AcpError::METHOD_NOT_FOUND) => Ok(None),
+            result => Ok(Some(result?.0["backgrounded"].as_bool().unwrap_or(false))),
+        }
     }
 
     pub async fn cancel(&self, session_id: &str) -> Result<(), AcpError> {

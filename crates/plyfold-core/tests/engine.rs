@@ -55,6 +55,10 @@ command = '{mock_path}'
 command = '{mock_path}'
 env = {{ MOCK_LIST_TOOLS = "1" }}
 
+[agents.mock-claude]
+command = '{mock_path}'
+env = {{ MOCK_AGENT_NAME = "@agentclientprotocol/claude-agent-acp", MOCK_BACKGROUND = "1" }}
+
 [agents.agy-cli]
 command = '{mock_path}'
 env = {{ MOCK_AGENT_NAME = "Antigravity ACP Server" }}
@@ -1347,6 +1351,48 @@ async fn stall_detection_and_recovery() {
     wait_for(&mut rx, |e| is_status(e, Status::Working)).await; // recovers once something arrives
     wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { .. })).await;
     eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_running_command_is_not_a_stall() {
+    let base = tmp("stall-command");
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
+    eng.prompt(&s.id, "long command then hang").await.unwrap();
+    // The short limit starts with the command: a slow machine may take longer than that to get there
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["toolCallId"] == "long-1")).await;
+    eng.set_stall_after(Duration::from_millis(150));
+    // The command runs four times as long as the limit
+    let done = |e: &EngineEvent| matches!(e, EngineEvent::Update { update, .. } if update["status"] == "completed");
+    let first = wait_for(&mut rx, |e| done(e) || is_status(e, Status::Stalled)).await;
+    assert!(done(&first), "marked as stalled while its command ran");
+    // The silence after it counts
+    tokio::time::timeout(Duration::from_secs(2), wait_for(&mut rx, |e| is_status(e, Status::Stalled))).await.expect("the agent's own silence is a stall");
+    eng.cancel(&s.id).await.unwrap();
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_running_command_goes_to_the_background() {
+    let base = tmp("background-command");
+    let eng = engine(&base.join("state"), 60_000);
+    let mut rx = eng.subscribe();
+    let start = |profile: &str| StartSession { profile: profile.into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() };
+    let s = eng.start_session(start("mock-claude")).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Info { info, .. } if info.supports_background)).await;
+    eng.prompt(&s.id, "command to background").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["toolCallId"] == "bg-1")).await;
+    assert!(matches!(eng.background_command(&s.id, "another").await, Err(plyfold_core::CoreError::NotBackgrounded)));
+    eng.background_command(&s.id, "bg-1").await.unwrap();
+    wait_for(&mut rx, |e| is_status(e, Status::Idle)).await;
+    assert!(matches!(eng.background_command(&s.id, "bg-1").await, Err(plyfold_core::CoreError::NotBackgrounded)), "it has ended");
+
+    let other = eng.start_session(start("mock")).await.unwrap();
+    assert!(!eng.session_info(&other.id).unwrap().supports_background);
+    eng.close_session(&s.id).await.unwrap();
+    eng.close_session(&other.id).await.unwrap();
 }
 
 #[tokio::test]

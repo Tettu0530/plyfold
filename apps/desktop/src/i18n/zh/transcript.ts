@@ -50,6 +50,7 @@ export const transcript: Record<keyof typeof source, string> = {
   toolGroupPermission: "等待授权",
   toolGroupFailed: "失败 {count}",
   toolRunning: "运行中",
+  toBackground: "移到后台",
   exitCode: "退出码",
   toolFailed: "失败",
   toolDone: "完成",
