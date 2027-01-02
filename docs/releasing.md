@@ -13,14 +13,14 @@ Every release also gets `SHA256SUMS.txt`, which `install.sh` and `install.ps1` (
 
 ## Updates from inside the app
 
-Installed copies check `https://github.com/Tettu0530/plyfold/releases/download/updater/latest.json` a little after they start and every six hours (Settings → Info checks on demand). The Release workflow signs the update files (`.app.tar.gz` for macOS, the NSIS `-setup.exe` for Windows, the AppImage for Linux) and replaces `latest.json` in the release tagged `updater` once a version is published. The app installs an update only when its signature matches the public key in `tauri.conf.json`. After a verified download, Plyfold asks whether to restart and apply the update. If you choose Later, reopen the prompt from the sidebar or Settings → Info while the app is running.
+Installed copies check `https://github.com/Tettu0530/plyfold/releases/download/updater/latest.json` a little after they start and every six hours (Settings → Info checks on demand). The Release workflow signs the update files (`.app.tar.gz` for macOS, the NSIS `-setup.exe` for Windows, the AppImage and `.deb` for Linux) and replaces `latest.json` in the release tagged `updater` once a version is published. The app installs an update only when its signature matches the public key in `tauri.conf.json`. After a verified download, Plyfold asks whether to restart and apply the update. If you choose Later, reopen the prompt from the sidebar or Settings → Info while the app is running.
 
 The signing key is kept out of the repository:
 
 - `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, empty if the key has none) are repository secrets. Without them the installers are still built, but no update files, and the feed stays as it was
 - Keep a copy of the private key somewhere safe. If it is lost, installed copies can no longer update themselves: a new key means a new public key, which only a manually installed version carries
 
-The `.deb` and Plyfold Server are not updated from inside the app; `install.sh` updates them.
+Plyfold Server is not updated from inside the app; `install.sh` updates it.
 
 ## Steps
 

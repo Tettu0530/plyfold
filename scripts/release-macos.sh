@@ -26,7 +26,8 @@ BUNDLE="$WORK/target/universal-apple-darwin/release/bundle"
 CONF="$SRC/apps/desktop/src-tauri/tauri.conf.json"
 MAC="Plyfold_${VERSION}_universal.app.tar.gz"
 WIN="Plyfold_${VERSION}_x64-setup.exe"
-LINUX="Plyfold_${VERSION}_amd64.AppImage"
+LINUX_APPIMAGE="Plyfold_${VERSION}_amd64.AppImage"
+LINUX_DEB="Plyfold_${VERSION}_amd64.deb"
 
 release_run() {
   if [ -n "${PLYFOLD_RELEASE_RUN:-}" ]; then echo "$PLYFOLD_RELEASE_RUN"; return; fi
@@ -95,16 +96,17 @@ sign() {
   echo "ready in $OUT; next: scripts/release-macos.sh publish $VERSION"
 }
 
-# The eleven files of a release, each update file signed for this version, and the packed app the same as the built one
+# The twelve files of a release, each update file signed for this version, and the packed app the same as the built one
 check_files() {
   local want have
-  want=$(printf '%s\n' "$MAC" "$MAC.sig" "$WIN" "$WIN.sig" "$LINUX" "$LINUX.sig" "Plyfold_${VERSION}_universal.dmg" \
-    "Plyfold_${VERSION}_x64_en-US.msi" "Plyfold_${VERSION}_amd64.deb" \
+  want=$(printf '%s\n' "$MAC" "$MAC.sig" "$WIN" "$WIN.sig" "$LINUX_APPIMAGE" "$LINUX_APPIMAGE.sig" \
+    "$LINUX_DEB" "$LINUX_DEB.sig" "Plyfold_${VERSION}_universal.dmg" \
+    "Plyfold_${VERSION}_x64_en-US.msi" \
     "plyfold-server_${VERSION}_linux_x64.tar.gz" "plyfold-server_${VERSION}_linux_arm64.tar.gz" | sort)
   have=$(find "$OUT" -type f ! -name SHA256SUMS.txt -exec basename {} \; | sort)
   [ "$want" = "$have" ] || fail "unexpected files in $OUT:
 $(diff <(echo "$want") <(echo "$have") || true)"
-  node "$CHECK" "$CONF" "$VERSION" "$OUT/$MAC" "$OUT/$WIN" "$OUT/$LINUX" || fail "a signature is wrong"
+  node "$CHECK" "$CONF" "$VERSION" "$OUT/$MAC" "$OUT/$WIN" "$OUT/$LINUX_APPIMAGE" "$OUT/$LINUX_DEB" || fail "a signature is wrong"
   rm -rf "$WORK/unpacked"
   mkdir "$WORK/unpacked"
   tar xzf "$OUT/$MAC" -C "$WORK/unpacked"
@@ -126,8 +128,9 @@ publish() {
   [ -s "$WORK/notes.md" ] || fail "CHANGELOG.md has no section for $VERSION"
   cat "$SRC/.github/release-install.md" >> "$WORK/notes.md"
   jq -n --arg version "$VERSION" --arg notes "https://github.com/$GH_REPO/releases/tag/$TAG" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    --argjson mac "$(feed_entry "$MAC")" --argjson win "$(feed_entry "$WIN")" --argjson linux "$(feed_entry "$LINUX")" \
-    '{version: $version, notes: $notes, pub_date: $date, platforms: {"darwin-aarch64": $mac, "darwin-x86_64": $mac, "windows-x86_64": $win, "linux-x86_64": $linux}}' \
+    --argjson mac "$(feed_entry "$MAC")" --argjson win "$(feed_entry "$WIN")" \
+    --argjson linux_appimage "$(feed_entry "$LINUX_APPIMAGE")" --argjson linux_deb "$(feed_entry "$LINUX_DEB")" \
+    '{version: $version, notes: $notes, pub_date: $date, platforms: {"darwin-aarch64": $mac, "darwin-x86_64": $mac, "windows-x86_64": $win, "linux-x86_64": $linux_appimage, "linux-x86_64-appimage": $linux_appimage, "linux-x86_64-deb": $linux_deb}}' \
     > "$WORK/latest.json"
 
   local run
