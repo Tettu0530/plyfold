@@ -60,11 +60,11 @@ pub enum AcpError {
     Rpc { code: i64, message: String, data: Option<Value> },
     #[error("{}", plyfold_i18n::tr!("{} が {} 秒でタイムアウトしました", "{} timed out after {} seconds", "{} 在 {} 秒后超时", "{} agotó el tiempo de espera tras {} segundos", "{} expirou após {} segundos", "{} a expiré après {} secondes", "{0}은 {1}초 후에 시간 초과되었습니다", "{0} зашло в течение {1} секунд", .method, .secs))]
     Timeout { method: String, secs: u64 },
-    #[error("{}", plyfold_i18n::tr!("エージェントとの接続が切れました: {}", "Lost the connection to the agent: {}", "与智能体的连接已断开：{}", "Se perdió la conexión con el agente: {}", "A conexão com o agente foi perdida: {}", "Connexion avec l'agent perdue : {}", "에이전트와의 연결이 끊겼습니다: {0}", "Перерыв в связи с агентом: {0}", .0))]
+    #[error("{}", plyfold_i18n::tr!("エージェントとの接続が切断されました: {}", "Lost the connection to the agent: {}", "与智能体的连接已断开：{}", "Se perdió la conexión con el agente: {}", "A conexão com o agente foi perdida: {}", "Connexion avec l'agent perdue : {}", "에이전트와의 연결이 끊겼습니다: {0}", "Перерыв в связи с агентом: {0}", .0))]
     Closed(String),
     #[error("{}", plyfold_i18n::tr!("エージェントを起動できません（{}）: {}", "Cannot start the agent ({}): {}", "无法启动智能体（{}）：{}", "No se puede iniciar el agente ({}): {}", "Não é possível iniciar o agente ({}): {}", "Impossible de démarrer l'agent ({}) : {}", "에이전트({})를 시작할 수 없습니다: {}", "Не удалось запустить агента ({}): {}", .command, .source))]
     Spawn { command: String, source: std::io::Error },
-    #[error("{}", plyfold_i18n::tr!("応答の形式が想定と違います（{}）: {}", "Unexpected response format ({}): {}", "响应格式与预期不符（{}）：{}", "Formato de respuesta inesperado ({}): {}", "Formato de resposta inesperado ({}): {}", "Format de réponse inattendu ({}) : {}", "예상치 못한 응답 형식({0}): {1}", "Неожиданный формат ответа ({0}): {1}", .method, .source))]
+    #[error("{}", plyfold_i18n::tr!("応答の形式が不正です（{}）: {}", "Unexpected response format ({}): {}", "响应格式与预期不符（{}）：{}", "Formato de respuesta inesperado ({}): {}", "Formato de resposta inesperado ({}): {}", "Format de réponse inattendu ({}) : {}", "예상치 못한 응답 형식({0}): {1}", "Неожиданный формат ответа ({0}): {1}", .method, .source))]
     Decode { method: String, source: serde_json::Error },
     #[error("{}", plyfold_i18n::tr!("書き込みに失敗しました: {}", "Write failed: {}", "写入失败：{}", "Error de escritura: {}", "Falha na gravação: {}", "Échec de l'écriture : {}", "실패했습니다: {0}", "Ошибка при записи: {0}", .0))]
     Io(#[from] std::io::Error),
@@ -203,7 +203,7 @@ impl Connection {
                         Ok(LineRead::TooLong) => {
                             tracing::warn!("the agent sent a line over {} MiB; closing the connection", MAX_FRAME >> 20);
                             tail.lock().unwrap().push_back(plyfold_i18n::tr!(
-                                "（エージェントが {} MiB を超える 1 行を送ったので、接続を閉じました）",
+                                "（エージェントが {} MiB を超える行を送信したため、接続を切断しました）",
                                 "(the agent sent a line over {} MiB, so the connection was closed)",
                                 "（智能体发送了超过 {} MiB 的一行，因此已关闭连接）",
                                 "(el agente envió una línea de más de {} MiB, por lo que se cerró la conexión)",

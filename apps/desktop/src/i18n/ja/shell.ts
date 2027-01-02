@@ -4,5 +4,5 @@ export const shell = {
   stopped: "停止",
   exit: "終了コード {code}",
   sendOn: "エージェントに送信",
-  truncated: "出力が長いため、途中以降を省略しました",
+  truncated: "出力が長いため、以降を省略しました",
 } as const;

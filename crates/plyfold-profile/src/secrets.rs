@@ -120,7 +120,7 @@ fn unavailable_or(account: &str, e: &keyring::Error) -> ProfileError {
         return err(
             account,
             plyfold_i18n::tr!(
-                "キーを保存できません。GNOME キーリングや KWallet などの Secret Service が動いている必要があります",
+                "キーを保存できません。GNOME キーリングや KWallet などの Secret Service が実行されている必要があります",
                 "Cannot save the key: a Secret Service (GNOME Keyring, KWallet) needs to be running",
                 "无法保存密钥：需要运行 Secret Service（GNOME 密钥环、KWallet 等）",
                 "No se puede guardar la clave: debe estar en ejecución un Secret Service (GNOME Keyring, KWallet)",

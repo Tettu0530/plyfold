@@ -151,7 +151,7 @@ async fn a_worktree_removed_outside_plyfold_falls_back_to_the_repository() {
     assert_eq!(rec.worktree_path, None);
     assert_eq!(rec.repo_path, s.repo_path);
     assert!(eng.diff(&s.id).unwrap().files.is_empty());
-    assert!(eng.store().events(&s.id, None, 1000).unwrap().iter().any(|e| e.payload.contains("が見つからないので")));
+    assert!(eng.store().events(&s.id, None, 1000).unwrap().iter().any(|e| e.payload.contains("が見つからないため")));
     let changed = tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
             // The first one is from the start (the record with its worktree); the one after the fallback has none

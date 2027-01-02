@@ -159,7 +159,7 @@ impl Engine {
             inner.notice_err(
                 id,
                 plyfold_i18n::tr!(
-                    "このリポジトリの既定のレビュー担当を設定できません: {e}",
+                    "このリポジトリの既定のレビュアーを設定できません: {e}",
                     "Cannot set this repository's default reviewer: {e}",
                     "无法设置此仓库的默认审阅者：{e}",
                     "No se puede establecer el revisor predeterminado de este repositorio: {e}",
@@ -228,7 +228,7 @@ impl Engine {
         inner.notice(
             id,
             plyfold_i18n::tr!(
-                "準備スクリプトを実行しています",
+                "セットアップスクリプトを実行しています",
                 "Running the setup script",
                 "正在运行准备脚本",
                 "Ejecutando el script de configuración",
@@ -244,7 +244,7 @@ impl Engine {
         let run = tokio::task::spawn_blocking(move || repos::run_setup(&script, &wt, &repo, port, &log)).await;
         let note = match run {
             Ok(Ok(r)) if r.ok => plyfold_i18n::tr!(
-                "準備スクリプトが終わりました（{} 秒）",
+                "セットアップスクリプトが完了しました（{} 秒）",
                 "The setup script finished ({} s)",
                 "准备脚本已完成（{} 秒）",
                 "El script de configuración terminó ({} s)",
@@ -255,7 +255,7 @@ impl Engine {
                 r.elapsed.as_secs()
             ),
             Ok(Ok(r)) if r.timed_out => plyfold_i18n::tr!(
-                "準備スクリプトが 15 分で終わらなかったので止めました。最後の出力:\n{}",
+                "セットアップスクリプトが 15 分以内に完了しなかったため、停止しました。出力の末尾:\n{}",
                 "Stopped the setup script after 15 minutes. Last output:\n{}",
                 "准备脚本 15 分钟内未完成，已停止。最后的输出：\n{}",
                 "Se detuvo el script de configuración después de 15 minutos. Última salida:\n{}",
@@ -266,7 +266,7 @@ impl Engine {
                 r.tail
             ),
             Ok(Ok(r)) => plyfold_i18n::tr!(
-                "準備スクリプトが失敗しました。最後の出力:\n{}",
+                "セットアップスクリプトが失敗しました。出力の末尾:\n{}",
                 "The setup script failed. Last output:\n{}",
                 "准备脚本失败。最后的输出：\n{}",
                 "El script de configuración falló. Última salida:\n{}",
@@ -277,7 +277,7 @@ impl Engine {
                 r.tail
             ),
             Ok(Err(e)) => plyfold_i18n::tr!(
-                "準備スクリプトを実行できません: {e}",
+                "セットアップスクリプトを実行できません: {e}",
                 "Cannot run the setup script: {e}",
                 "无法运行准备脚本：{e}",
                 "No se puede ejecutar el script de configuración: {e}",
@@ -287,7 +287,7 @@ impl Engine {
                 "Невозможно запустить скрипт установки: {e}"
             ),
             Err(e) => plyfold_i18n::tr!(
-                "準備スクリプトを実行できません: {e}",
+                "セットアップスクリプトを実行できません: {e}",
                 "Cannot run the setup script: {e}",
                 "无法运行准备脚本：{e}",
                 "No se puede ejecutar el script de configuración: {e}",
@@ -375,7 +375,7 @@ impl Engine {
                 inner.notice(
                     &rec.id,
                     plyfold_i18n::tr!(
-                        "このエージェントには、操作の前に確認するモードが見つかりませんでした。会話でも、エージェントが確認せずにファイルを編集したりコマンドを実行したりすることがあります",
+                        "このエージェントには、操作前に確認するモードがありません。会話でも、エージェントが確認なしでファイルの編集やコマンドの実行を行う場合があります",
                         "This agent has no mode Plyfold knows to ask before acting, so even in a conversation it may edit files or run commands without asking",
                         "未找到此智能体在操作前确认的模式，因此即使在对话中，智能体也可能不经确认就编辑文件或执行命令",
                         "Este agente no tiene ningún modo que Plyfold reconozca para preguntar antes de actuar, por lo que incluso en una conversación puede editar archivos o ejecutar comandos sin preguntar",
@@ -455,7 +455,7 @@ impl Engine {
         inner.notice(
             id,
             plyfold_i18n::tr!(
-                "作業フォルダーを {dir} に移しました",
+                "作業ディレクトリを {dir} に変更しました",
                 "Moved the working folder to {dir}",
                 "已将工作文件夹移到 {dir}",
                 "Se movió la carpeta de trabajo a {dir}",

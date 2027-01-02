@@ -27,7 +27,7 @@ pub(crate) async fn read_image(_: &Host, path: String) -> CmdResult<String> {
     tokio::task::spawn_blocking(move || {
         let Some((bytes, mime)) = plyfold_core::attach::read_image_file(&p, 20 * 1024 * 1024).map_err(err)? else {
             return Err(plyfold_i18n::tr!(
-                "画像として読めません（画像でないか、20 MB を超えています）",
+                "画像として読み取れません（画像でないか、20 MB を超えています）",
                 "Cannot be read as an image (not an image, or over 20 MB)",
                 "无法作为图片读取（不是图片，或超过 20 MB）",
                 "No se puede leer como imagen (no es una imagen o supera los 20 MB)",
@@ -104,7 +104,7 @@ pub(crate) async fn write_text_file(
     let session = state.engine.store().get_session(&session_id).map_err(err)?;
     let Some(root) = session.worktree_path.or(session.repo_path).map(PathBuf::from) else {
         return Err(plyfold_i18n::tr!(
-            "このセッションには作業フォルダーがないため保存できません",
+            "このセッションには作業ディレクトリがないため、保存できません",
             "This session has no working folder, so the file cannot be saved",
             "此会话没有工作文件夹，无法保存",
             "Esta sesión no tiene carpeta de trabajo, así que no se puede guardar",

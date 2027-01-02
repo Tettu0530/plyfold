@@ -130,7 +130,7 @@ async fn fork_keeps_the_conversation_and_leaves_uncommitted_files_behind() {
 
     let copied = eng.store().events(&forked.id, None, 10_000).unwrap();
     assert!(copied.iter().any(|e| e.kind == EventKind::ForkOut && e.payload.contains("hello fork")));
-    assert!(copied.iter().any(|e| e.payload.contains("新しい worktree で分岐しました")));
+    assert!(copied.iter().any(|e| e.payload.contains("新しい worktree にフォークしました")));
     let turns = eng.store().usage_events(0).unwrap().into_iter().filter(|e| e.kind == EventKind::FrameOut).count();
     assert_eq!(turns, 2, "the copied prompt is not counted again");
 
@@ -139,7 +139,7 @@ async fn fork_keeps_the_conversation_and_leaves_uncommitted_files_behind() {
     assert_eq!(shared.worktree_path, src.worktree_path);
     assert_eq!(shared.branch, src.branch);
     assert!(matches!(eng.fork_session(&src.id, false).await, Err(CoreError::SharedWorkspace(_))));
-    assert!(eng.store().events(&shared.id, None, 100).unwrap().iter().any(|e| e.payload.contains("同じ作業場所で分岐しました")));
+    assert!(eng.store().events(&shared.id, None, 100).unwrap().iter().any(|e| e.payload.contains("同じワークスペースでフォークしました")));
 
     // Deleting, cleaning up or discarding one session must not wipe the worktree the other still uses
     std::fs::write(src_wt.join("keep.txt"), "shared\n").unwrap();

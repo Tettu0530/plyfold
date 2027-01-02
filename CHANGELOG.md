@@ -8,6 +8,11 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 - Settings → Sessions → Longest time for a command: how long Claude Code may let one command run, 24 hours unless you change it. Claude Code alone stops a background command after two hours at most, and other commands after ten minutes. The agent still chooses the time for each command. A `BASH_MAX_TIMEOUT_MS` of your own stays as it is.
 - A running command can be moved to the background with a button on its row, so the agent can carry on. The button appears only when the agent supports this, which no released version of Claude Code's adapter does yet.
+- A session's conversation can be exported as a Markdown file from its right-click menu. The output of tools and commands is left out unless you choose to include it, as it can contain secrets.
+
+### Changed
+
+- The Japanese texts of the app, the server and the command line use established technical terms, and the same term for the same thing everywhere.
 
 ### Fixed
 

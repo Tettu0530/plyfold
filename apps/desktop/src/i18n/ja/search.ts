@@ -12,7 +12,7 @@ export const search = {
   close: "検索を閉じる",
   label: "検索",
   placeholder: "セッション、ファイル、コマンドなどを検索",
-  noResults: "該当なし",
+  noResults: "一致する項目はありません",
   navigate: "移動",
   open: "開く",
   comparisons: "比較",

@@ -188,7 +188,7 @@ pub fn read_item(link: &Link) -> Result<Option<Item>, WorktreeError> {
 
 pub(crate) fn unreadable() -> WorktreeError {
     fail(plyfold_i18n::tr!(
-        "GitHub の応答を読めません",
+        "GitHub の応答を解析できません",
         "Cannot read GitHub's answer",
         "无法读取 GitHub 的响应",
         "No se puede leer la respuesta de GitHub",
@@ -246,7 +246,7 @@ pub struct Entry {
 pub fn list_repos() -> Result<Vec<RepoEntry>, WorktreeError> {
     let needs_gh = || {
         fail(plyfold_i18n::tr!(
-            "リポジトリの一覧には、GitHub CLI（gh）のログインが必要です。ターミナルで gh auth login を実行してください。リンクか「所有者/リポジトリ」の入力なら、ログインなしで使えます",
+            "リポジトリの一覧を表示するには、GitHub CLI（gh）へのログインが必要です。ターミナルで gh auth login を実行してください。リンクまたは「所有者/リポジトリ」を入力する場合、ログインは不要です",
             "Listing your repositories needs the GitHub CLI (gh) signed in: run gh auth login in a terminal. A link or owner/repository works without it",
             "列出仓库需要登录 GitHub CLI（gh）：请在终端运行 gh auth login。输入链接或“所有者/仓库”则无需登录",
             "Para ver tus repositorios hace falta iniciar sesión en GitHub CLI (gh): ejecuta gh auth login en una terminal. Un enlace o propietario/repositorio funciona sin ello",
@@ -348,7 +348,7 @@ pub fn clone(link: &Link, dest: &Path, stop: &AtomicBool, on_progress: impl FnMu
     let ssh = format!("git@github.com:{}/{}.git", link.owner, link.repo);
     clone_from(&[&https, &ssh], dest, stop, on_progress).map_err(|e| match e {
         WorktreeError::Git { stderr, .. } if needs_sign_in(&stderr) => fail(plyfold_i18n::tr!(
-            "{}/{} が見つからないか、読む権限がありません。非公開のリポジトリなら、ターミナルで gh auth login と gh auth setup-git を実行してから、もう一度試してください",
+            "{}/{} が見つからないか、読み取り権限がありません。非公開リポジトリの場合は、ターミナルで gh auth login と gh auth setup-git を実行してから、再試行してください",
             "{}/{} was not found, or you have no access to it. For a private repository, run gh auth login and gh auth setup-git in a terminal, then try again",
             "找不到 {}/{}，或没有读取权限。如果是私有仓库，请在终端运行 gh auth login 和 gh auth setup-git，然后重试",
             "No se encontró {}/{} o no tienes acceso. Si es un repositorio privado, ejecuta gh auth login y gh auth setup-git en una terminal y vuelve a intentarlo",
@@ -383,7 +383,7 @@ fn clone_from(urls: &[&str], dest: &Path, stop: &AtomicBool, mut on_progress: im
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let taken = || {
         fail(plyfold_i18n::tr!(
-            "{} にはすでに別のものがあります",
+            "{} には、すでに別のファイルまたはフォルダーが存在します",
             "There is already something else at {}",
             "{} 处已有其他内容",
             "Ya hay otra cosa en {}",

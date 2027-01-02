@@ -35,7 +35,7 @@ impl Engine {
         }
         let t = src.title.clone();
         let title = plyfold_i18n::tr!(
-            "「{t}」の分岐",
+            "「{t}」のフォーク",
             "Fork of {t}",
             "「{t}」的分叉",
             "Bifurcación de {t}",
@@ -85,7 +85,7 @@ impl Engine {
         self.launch(&rec.id, &src.profile, &cwd, Resume::Fork(acp)).await?;
         let note = if new_worktree {
             plyfold_i18n::tr!(
-                "新しい worktree で分岐しました（未コミットの変更は含みません）",
+                "新しい worktree にフォークしました（未コミットの変更は含まれません）",
                 "Forked into a new worktree (uncommitted changes are not included)",
                 "已在新 worktree 中分叉（不含未提交的更改）",
                 "Bifurcado en un nuevo worktree (los cambios sin confirmar no están incluidos)",
@@ -96,7 +96,7 @@ impl Engine {
             )
         } else {
             plyfold_i18n::tr!(
-                "同じ作業場所で分岐しました",
+                "同じワークスペースでフォークしました",
                 "Forked in this workspace",
                 "已在同一工作区中分叉",
                 "Bifurcado en este espacio de trabajo",

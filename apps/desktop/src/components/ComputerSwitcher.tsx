@@ -41,7 +41,7 @@ export function ComputerSwitcher({ computers, shown, news }: { computers: Linked
           className="flex h-7 min-w-0 grow items-center gap-1.5 rounded-lg px-2 text-foreground hover:bg-accent data-[state=open]:bg-accent"
         >
           <Monitor className={cn("size-3.5 shrink-0", why && "text-muted-foreground")} aria-hidden />
-          <span className={cn("min-w-0 truncate font-medium", why && "text-muted-foreground")}>{name}</span>
+          <span className={cn("min-w-0 truncate font-medium", why && "text-muted-foreground")}>{current ? name : t("sidebar.thisComputerShort")}</span>
           <NewsMark news={elsewhere.includes("waiting") ? "waiting" : elsewhere.includes("unread") ? "unread" : null} elsewhere />
           <ChevronsUpDown className="ml-auto size-3 shrink-0 text-muted-foreground" aria-hidden />
         </button>

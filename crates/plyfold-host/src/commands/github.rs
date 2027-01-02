@@ -52,7 +52,7 @@ fn clone_folder(setting: &str) -> PathBuf {
 fn parse(link: &str) -> CmdResult<Link> {
     github::parse_link(link).ok_or_else(|| {
         plyfold_i18n::tr!(
-            "GitHub のリポジトリ、ブランチ、プルリクエスト、Issue のリンクを入れてください",
+            "GitHub のリポジトリ、ブランチ、プルリクエスト、Issue のいずれかのリンクを入力してください",
             "Enter a link to a GitHub repository, branch, pull request or issue",
             "请输入 GitHub 仓库、分支、拉取请求或 Issue 的链接",
             "Introduce un enlace a un repositorio, una rama, un pull request o un issue de GitHub",

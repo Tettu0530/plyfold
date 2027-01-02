@@ -19,7 +19,7 @@ fn go_to_tab_title() -> String {
 
 fn go_to_view_title() -> String {
     plyfold_i18n::tr!(
-        "画面に切り替え",
+        "ビューに切り替え",
         "Go to View",
         "切换到视图",
         "Ir a la vista",

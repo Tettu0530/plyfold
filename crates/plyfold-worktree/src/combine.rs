@@ -189,7 +189,7 @@ fn picked_patch(source: &Worktree, expected: &str, picks: &[Pick]) -> Result<Vec
     let selection = selection(source)?;
     let stale = || {
         WorktreeError::Op(plyfold_i18n::tr!(
-            "候補の変更が更新されました。ファイル一覧を読み直して選び直してください",
+            "候補の変更が更新されました。ファイル一覧を再読み込みし、再度選択してください",
             "The candidate changed. Reload its files and make the selection again",
             "候选的更改已更新，请重新加载文件并选择",
             "El candidato cambió. Recarga sus archivos y vuelve a hacer la selección",

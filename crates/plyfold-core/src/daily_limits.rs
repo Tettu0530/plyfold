@@ -21,7 +21,7 @@ impl DailyUsage {
         let tokens_used = usage.input.unwrap_or(0).saturating_add(usage.output.unwrap_or(0));
         if let Some(tokens) = limit.tokens.filter(|tokens| tokens_used >= *tokens) {
             return Some(CoreError::DailyLimit(plyfold_i18n::tr!(
-                "{profile} は日次トークン上限（{tokens}）に達しました。明日もう一度試すか、プロファイルで上限を変更してください",
+                "{profile} は日次トークン上限（{tokens}）に達しました。翌日に再試行するか、プロファイルで上限を変更してください",
                 "{profile} reached its daily limit of {tokens} tokens. Try again tomorrow or change the limit in Profiles",
                 "{profile} 已达到每日 {tokens} 个令牌的上限。请明天重试，或在配置文件中更改上限",
                 "{profile} alcanzó su límite diario de {tokens} tokens. Inténtalo de nuevo mañana o cambia el límite en Perfiles",
@@ -36,7 +36,7 @@ impl DailyUsage {
         {
             let (amount, currency) = (cost.amount, &cost.currency);
             return Some(CoreError::DailyLimit(plyfold_i18n::tr!(
-                "{profile} は日次費用上限（{currency} {amount}）に達しました。明日もう一度試すか、プロファイルで上限を変更してください",
+                "{profile} は日次コスト上限（{currency} {amount}）に達しました。翌日に再試行するか、プロファイルで上限を変更してください",
                 "{profile} reached its daily cost limit of {currency} {amount}. Try again tomorrow or change the limit in Profiles",
                 "{profile} 已达到每日费用上限 {currency} {amount}。请明天重试，或在配置文件中更改上限",
                 "{profile} alcanzó su límite diario de costo de {currency} {amount}. Inténtalo de nuevo mañana o cambia el límite en Perfiles",

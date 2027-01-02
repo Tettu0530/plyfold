@@ -116,7 +116,7 @@ pub fn conflict(dir: &Path) -> Option<Conflict> {
 pub fn abort(dir: &Path) -> Result<(), WorktreeError> {
     let Some(c) = conflict(dir) else {
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
-            "中止するマージやリベースはありません",
+            "中止対象のマージまたはリベースはありません",
             "No merge or rebase is in progress",
             "没有正在进行的合并或变基",
             "No hay ninguna fusión ni rebase en curso",
@@ -150,7 +150,7 @@ pub fn pull_rebase(dir: &Path, on_conflict: OnConflict) -> Result<Option<Stopped
     need_upstream(dir)?;
     if conflict(dir).is_some() {
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
-            "マージかリベースが途中で止まっています。先に終えるか中止してください",
+            "マージまたはリベースが途中で停止しています。先に完了または中止してください",
             "A merge or rebase is still in progress. Finish or abort it first",
             "有合并或变基尚未完成。请先完成或中止它",
             "Hay una fusión o un rebase en curso. Termínalo o cancélalo primero",
@@ -162,7 +162,7 @@ pub fn pull_rebase(dir: &Path, on_conflict: OnConflict) -> Result<Option<Stopped
     }
     if !git(dir, &["status", "--porcelain"])?.trim().is_empty() {
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
-            "コミットしていない変更があります。先にコミットしてください",
+            "未コミットの変更があります。先にコミットしてください",
             "There are uncommitted changes. Commit them first",
             "有未提交的更改。请先提交",
             "Hay cambios sin confirmar. Haz commit primero",
@@ -188,7 +188,7 @@ pub fn pull_rebase(dir: &Path, on_conflict: OnConflict) -> Result<Option<Stopped
     let _ = git(dir, &["rebase", "--abort"]);
     let files = conflict.files.join(", ");
     Err(WorktreeError::Op(plyfold_i18n::tr!(
-        "リモートの変更とぶつかったので、リベースを中止して元に戻しました。競合したファイル: {files}\n{output}",
+        "リモートの変更と競合したため、リベースを中止し、元の状態に戻しました。競合したファイル: {files}\n{output}",
         "The remote's changes conflict with this branch, so the rebase was aborted and the branch is as it was. Conflicted files: {files}\n{output}",
         "远程的更改与此分支冲突，因此已中止变基并恢复原状。冲突的文件：{files}\n{output}",
         "Los cambios del remoto entran en conflicto con esta rama, así que se canceló el rebase y la rama quedó como estaba. Archivos en conflicto: {files}\n{output}",
@@ -202,7 +202,7 @@ pub fn pull_rebase(dir: &Path, on_conflict: OnConflict) -> Result<Option<Stopped
 fn need_upstream(dir: &Path) -> Result<(), WorktreeError> {
     if git(dir, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).is_err() {
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
-            "このブランチはまだ push していないので、取ってくる先がありません",
+            "このブランチは push されていないため、リモートに取得元がありません",
             "This branch hasn't been pushed yet, so there is nothing to pull from",
             "此分支尚未推送，没有可拉取的来源",
             "Esta rama aún no se ha enviado con push, por lo que no hay nada de donde hacer pull",
@@ -330,7 +330,7 @@ fn run_network_keeping(
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(WorktreeError::Op(plyfold_i18n::tr!(
-                    "{program} {} が {} 秒たっても終わらないので止めました",
+                    "{program} {} が {} 秒以内に完了しなかったため、停止しました",
                     "Stopped {program} {} after {} seconds",
                     "{program} {} 超过 {} 秒未结束，已停止",
                     "Se detuvo {program} {} después de {} segundos",
@@ -544,7 +544,7 @@ pub fn recent_subjects(dir: &Path, count: usize) -> Vec<String> {
 fn need_origin(dir: &Path) -> Result<(), WorktreeError> {
     git(dir, &["remote", "get-url", "origin"]).map(|_| ()).map_err(|_| {
         WorktreeError::Op(plyfold_i18n::tr!(
-            "このリポジトリには origin がありません",
+            "このリポジトリには origin が設定されていません",
             "This repository has no origin remote",
             "此仓库没有 origin",
             "Este repositorio no tiene un remoto origin",
@@ -575,7 +575,7 @@ pub fn still_on(dir: &Path, shown: &str) -> Result<(), WorktreeError> {
     }
     let now = now.unwrap_or_else(|| "HEAD".into());
     Err(WorktreeError::Op(plyfold_i18n::tr!(
-        "ブランチが {shown} から {now} に変わっています。確認してからもう一度実行してください",
+        "ブランチが {shown} から {now} に変更されています。確認してから再実行してください",
         "The branch changed from {shown} to {now}. Check it, then try again",
         "分支已从 {shown} 变为 {now}。请确认后重试",
         "La rama cambió de {shown} a {now}. Compruébala y vuelve a intentarlo",
@@ -591,7 +591,7 @@ pub fn push(dir: &Path) -> Result<String, WorktreeError> {
     need_origin(dir)?;
     let branch = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).map(|s| s.trim().to_string()).map_err(|_| {
         WorktreeError::Op(plyfold_i18n::tr!(
-            "ブランチにいないので push できません",
+            "ブランチがチェックアウトされていないため、push できません",
             "Not on a branch, so there is nothing to push",
             "不在分支上，无法推送",
             "No estás en una rama, por lo que no hay nada que hacer push",
@@ -604,7 +604,7 @@ pub fn push(dir: &Path) -> Result<String, WorktreeError> {
     // A branch named like an option ("-f") would change what push does
     if branch.starts_with('-') {
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
-            "ブランチ名 {branch} は - で始まるので push しません",
+            "ブランチ名 {branch} は - で始まるため、push できません",
             "The branch {branch} starts with -, so it is not pushed",
             "分支 {branch} 以 - 开头，因此不推送",
             "La rama {branch} empieza con -, por lo que no se hace push",
@@ -623,7 +623,7 @@ pub fn pull(dir: &Path) -> Result<(), WorktreeError> {
     need_upstream(dir)?;
     run_network("git", dir, &["pull", "--quiet", "--ff-only"]).map(|_| ()).map_err(|e| {
         WorktreeError::Op(plyfold_i18n::tr!(
-            "fast-forward でマージできませんでした。手元とリモートの両方に新しいコミットがあるときは「同期」を使ってください。\n{e}",
+            "fast-forward でマージできませんでした。ローカルとリモートの両方に新しいコミットがある場合は、「同期」を使用してください。\n{e}",
             "Could not fast-forward. When both this branch and the remote have new commits, use Sync.\n{e}",
             "无法快进合并。本地和远程都有新的提交时，请使用“同步”。\n{e}",
             "No se pudo hacer fast-forward. Cuando esta rama y el remoto tienen commits nuevos, usa Sincronizar.\n{e}",
@@ -756,7 +756,7 @@ pub(crate) fn pull_request_by(gh: &str, dir: &Path, linked: Option<&str>) -> Res
             return Ok(None);
         }
         return Err(WorktreeError::Op(plyfold_i18n::tr!(
-            "gh（GitHub CLI）が見つかりません。gh を入れて gh auth login を実行してから、もう一度確認してください",
+            "gh（GitHub CLI）が見つかりません。gh をインストールして gh auth login を実行してから、再確認してください",
             "gh (GitHub CLI) was not found. Install gh, run gh auth login, then check again",
             "找不到 gh（GitHub CLI）。请安装 gh 并运行 gh auth login，然后重新检查",
             "No se encontró gh (GitHub CLI). Instala gh, ejecuta gh auth login y vuelve a comprobar",
@@ -784,7 +784,7 @@ pub(crate) fn pull_request_by(gh: &str, dir: &Path, linked: Option<&str>) -> Res
         return Err(signed_out);
     }
     Err(WorktreeError::Op(plyfold_i18n::tr!(
-        "PR を取得できませんでした。もう一度確認してください: {problem}",
+        "PR を取得できませんでした。再確認してください: {problem}",
         "Could not look up the PR. Check again: {problem}",
         "无法获取 PR，请重新检查：{problem}",
         "No se pudo consultar el PR. Vuelve a comprobar: {problem}",
@@ -800,7 +800,7 @@ pub(crate) fn pull_request_by(gh: &str, dir: &Path, linked: Option<&str>) -> Res
 pub(crate) fn signed_out(status: std::process::ExitStatus, problem: &str, host: &str) -> Option<WorktreeError> {
     (status.code() == Some(4) || problem.contains("gh auth login")).then(|| {
         WorktreeError::Op(plyfold_i18n::tr!(
-            "gh が {host} にログインしていません。ターミナルで gh auth login --hostname {host} を実行してから、もう一度確認してください",
+            "gh が {host} にログインしていません。ターミナルで gh auth login --hostname {host} を実行してから、再確認してください",
             "gh is not signed in to {host}. Run gh auth login --hostname {host} in a terminal, then check again",
             "gh 未登录 {host}。请在终端运行 gh auth login --hostname {host}，然后重新检查",
             "gh no ha iniciado sesión en {host}. Ejecuta gh auth login --hostname {host} en una terminal y vuelve a comprobar",

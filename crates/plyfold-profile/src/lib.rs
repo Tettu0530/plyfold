@@ -50,7 +50,7 @@ pub enum ProfileError {
     ))]
     UnknownAgent { profile: String, agent: String },
     #[error("{}", plyfold_i18n::tr!(
-        "エージェント '{}' は config_dir_env がないので isolate できません",
+        "エージェント '{}' には config_dir_env が設定されていないため、isolate を使用できません",
         "Agent '{}' has no config_dir_env, so it cannot be isolated",
         "智能体 '{}' 没有 config_dir_env，无法 isolate",
         "El agente '{}' no tiene config_dir_env, por lo que no se puede aislar",
@@ -60,7 +60,7 @@ pub enum ProfileError {
     ))]
     CannotIsolate(String),
     #[error("{}", plyfold_i18n::tr!(
-        "{} のパスはプロファイルのディレクトリの中に限ります: {}",
+        "{} には、プロファイルのディレクトリ内のパスのみ指定できます: {}",
         "{} paths must stay inside the profile directory: {}",
         "{} 的路径必须位于配置目录内：{}",
         "Las rutas de {} deben permanecer dentro del directorio del perfil: {}",
@@ -81,7 +81,7 @@ pub enum ProfileError {
     ))]
     BadKeySource(String),
     #[error("{}", plyfold_i18n::tr!(
-        "秘密の値を取得できません（{}）: {}",
+        "シークレットを取得できません（{}）: {}",
         "Cannot get the secret ({}): {}",
         "无法获取机密值（{}）：{}",
         "No se puede obtener el secreto ({}): {}",
@@ -92,7 +92,7 @@ pub enum ProfileError {
     ))]
     Secret { account: String, reason: String },
     #[error("{}", plyfold_i18n::tr!(
-        "設定ファイルを読めません: {}",
+        "設定ファイルを読み取れません: {}",
         "Cannot read the config file: {}",
         "无法读取设置文件：{}",
         "No se puede leer el archivo de configuración: {}",
@@ -209,7 +209,7 @@ impl DailyLimit {
             })
         {
             return Err(ProfileError::Form(plyfold_i18n::tr!(
-                "トークン上限は正の整数、費用上限は正の金額と USD などの3文字の通貨コードを指定してください",
+                "トークン上限には正の整数、コスト上限には正の金額と 3 文字の通貨コード（USD など）を指定してください",
                 "Use a positive whole number for tokens, and a positive amount and a three-letter currency code such as USD for cost",
                 "令牌上限须为正整数，费用上限须为正金额并指定 USD 等三字母货币代码",
                 "Usa un número entero positivo para los tokens, y un importe positivo con un código de moneda de tres letras como USD para el costo",
@@ -382,7 +382,7 @@ impl Config {
             let dir = expand_home(dir);
             if !dir.is_absolute() {
                 return Err(ProfileError::Form(plyfold_i18n::tr!(
-                    "設定ディレクトリは絶対パスか ~/ で始めてください",
+                    "設定ディレクトリには、絶対パスまたは ~/ で始まるパスを指定してください",
                     "The config directory must be an absolute path or start with ~/",
                     "设置目录必须是绝对路径或以 ~/ 开头",
                     "El directorio de configuración debe ser una ruta absoluta o empezar con ~/",
@@ -430,7 +430,7 @@ impl Config {
                 std::env::var(other).map_err(|_| ProfileError::Secret {
                     account: format!("env:{other}"),
                     reason: plyfold_i18n::tr!(
-                        "環境変数がありません",
+                        "環境変数が設定されていません",
                         "The environment variable is not set",
                         "环境变量未设置",
                         "La variable de entorno no está definida",
@@ -767,7 +767,7 @@ command = "git"
         for name in ["missing", "relative", "legacy", "docs"] {
             assert!(notes.contains(name), "{notes}");
         }
-        assert!(notes.contains("名前のない") || notes.contains("no name") || notes.contains("没有名称"), "{notes}");
+        assert!(notes.contains("名前が未設定") || notes.contains("no name") || notes.contains("没有名称"), "{notes}");
 
         let (no_http, skipped) = prepare_mcp(&resolved, false, false);
         assert!(no_http.iter().all(|s| !matches!(s, McpServer::Http(_))));

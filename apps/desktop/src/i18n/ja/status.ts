@@ -5,7 +5,7 @@ export const status = {
   working: "実行中",
   waitingSubagents: "サブエージェント待ち",
   answering: "回答中",
-  awaitingPermission: "確認待ち",
+  awaitingPermission: "権限確認待ち",
   awaitingAnswer: "回答待ち",
   stalled: "無応答",
   error: "エラー",

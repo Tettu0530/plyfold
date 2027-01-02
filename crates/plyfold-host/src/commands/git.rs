@@ -121,7 +121,7 @@ pub(crate) async fn merge(state: &Host, id: String, shown: Option<String>, compa
         let session = state.engine.store().get_session(&id).map_err(err)?;
         if record.taken_session.as_deref() != Some(id.as_str()) || session.run_group.as_deref() != Some(record.run_group.as_str()) {
             return Err(plyfold_i18n::tr!(
-                "採用するセッションが比較の記録と一致しません",
+                "採用対象のセッションが比較の記録と一致しません",
                 "The selected session does not match the comparison record",
                 "所选会话与比较记录不匹配",
                 "La sesión seleccionada no coincide con el registro de comparación",
@@ -146,7 +146,7 @@ pub(crate) async fn merge(state: &Host, id: String, shown: Option<String>, compa
             Ok(cleaned) => cleaned,
             Err(e) => {
                 let message = plyfold_i18n::tr!(
-                    "{target} にはマージしましたが、後片付けに失敗しました: {e}",
+                    "{target} にマージしましたが、クリーンアップに失敗しました: {e}",
                     "Merged into {target}, but cleanup failed: {e}",
                     "已合并到 {target}，但清理失败：{e}",
                     "Se fusionó en {target}, pero falló la limpieza: {e}",

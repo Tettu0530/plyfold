@@ -55,6 +55,8 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitChanges: "{count} 个文件有未提交的更改",
   gitAhead: "{count} 个提交尚未推送",
   thisComputer: "这台电脑",
+  // The same in the narrow switcher
+  thisComputerShort: "这台电脑",
   switchComputer: "当前显示的电脑：{name}",
   waitingElsewhere: "另一台电脑正在等待许可",
   unreadElsewhere: "另一台电脑有未读通知",

@@ -317,7 +317,7 @@ impl Engine {
                                         id,
                                         if in_worktree {
                                             plyfold_i18n::tr!(
-                                                "この CLI にあった会話を、新しい worktree で開きました（未コミットの変更は含みません）",
+                                                "この CLI の既存の会話を、新しい worktree で開きました（未コミットの変更は含まれません）",
                                                 "Opened a conversation this CLI already had, in a new worktree (uncommitted changes are not included)",
                                                 "已在新 worktree 中打开此 CLI 已有的对话（不含未提交的更改）",
                                                 "Se abrió una conversación que este CLI ya tenía, en un nuevo worktree (los cambios sin confirmar no están incluidos)",
@@ -326,7 +326,7 @@ impl Engine {
                                             )
                                         } else {
                                             plyfold_i18n::tr!(
-                                                "この CLI にあった会話を、このフォルダーのまま開きました",
+                                                "この CLI の既存の会話を、このフォルダーで開きました",
                                                 "Opened a conversation this CLI already had, in this folder",
                                                 "已在此文件夹中打开此 CLI 已有的对话",
                                                 "Se abrió una conversación que este CLI ya tenía, en esta carpeta",
@@ -349,7 +349,7 @@ impl Engine {
                             // The agent has no record of the conversation (e.g. it exited before saving). Continue in a new session
                             Err(AcpError::Rpc { code: -32002, .. }) => {
                                 fallback = Some(plyfold_i18n::tr!(
-                                    "エージェントの側にこの会話の記録が見つからないため、新しいセッションを作りました（文脈は引き継がれません。Plyfold の記録は残っています）",
+                                    "エージェント側にこの会話の記録が見つからないため、新しいセッションを作成しました（コンテキストは引き継がれません。Plyfold の記録は保持されています）",
                                     "The agent has no record of this conversation, so a new session was created (context is not carried over; Plyfold keeps its own record)",
                                     "智能体端找不到此对话的记录，因此新建了会话（上下文不会延续。Plyfold 的记录仍会保留）",
                                     "El agente no tiene registro de esta conversación, por lo que se creó una nueva sesión (el contexto no se conserva; Plyfold mantiene su propio registro)",
@@ -363,7 +363,7 @@ impl Engine {
                         return Err(CoreError::CannotResume);
                     } else {
                         fallback = Some(plyfold_i18n::tr!(
-                            "このエージェントは開き直しに対応していないため、新しいセッションを作りました（文脈は引き継がれません）",
+                            "このエージェントは会話の再読み込みに対応していないため、新しいセッションを作成しました（コンテキストは引き継がれません）",
                             "This agent cannot reopen sessions, so a new session was created (context is not carried over)",
                             "此智能体不支持重新打开会话，因此新建了会话（上下文不会延续）",
                             "Este agente no puede reabrir sesiones, por lo que se creó una nueva sesión (el contexto no se conserva)",
@@ -401,7 +401,7 @@ impl Engine {
                         inner.notice(
                             id,
                             plyfold_i18n::tr!(
-                                "stderr の最後:\n{}",
+                                "stderr の末尾:\n{}",
                                 "Last stderr output:\n{}",
                                 "stderr 的最后几行：\n{}",
                                 "Última salida de stderr:\n{}",

@@ -180,7 +180,7 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
     let name = form.name.trim();
     if name.is_empty() || name.len() > 40 || name.chars().any(char::is_whitespace) {
         return Err(ProfileError::Form(plyfold_i18n::tr!(
-            "MCP サーバーの名前は空白を入れず、40 文字までにしてください",
+            "MCP サーバーの名前は、空白を含めずに 40 文字以内で入力してください",
             "An MCP server name has no spaces and is at most 40 characters",
             "MCP 服务器的名称不能含空格，且不超过 40 个字符",
             "El nombre de un servidor MCP no debe tener espacios y debe tener como máximo 40 caracteres",
@@ -193,7 +193,7 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
     let names_ok = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
     if !names_ok {
         return Err(ProfileError::Form(plyfold_i18n::tr!(
-            "MCP サーバーの名前は英数字と . - _ だけにしてください",
+            "MCP サーバーの名前に使用できるのは、英数字と . - _ のみです",
             "Use only letters, digits, . - and _ in an MCP server name",
             "MCP 服务器的名称只能包含字母、数字、.、- 和 _",
             "Usa solo letras, dígitos, . - y _ en el nombre de un servidor MCP",
@@ -264,7 +264,7 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                     && val.contains('\0')
                 {
                     return Err(ProfileError::Form(plyfold_i18n::tr!(
-                        "MCP サーバー「{name}」の環境変数「{var}」の値に NUL 文字は使えません",
+                        "MCP サーバー「{name}」の環境変数「{var}」の値に NUL 文字は使用できません",
                         "Environment variable “{var}” for MCP server “{name}” cannot contain NUL characters",
                         "MCP 服务器“{name}”的环境变量“{var}”的值不能包含 NUL 字符",
                         "El valor de la variable de entorno “{var}” del servidor MCP “{name}” no puede contener caracteres NUL",
@@ -286,7 +286,7 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
             let url = form.url.trim();
             if !crate::mcp_url_ok(url) {
                 return Err(ProfileError::Form(plyfold_i18n::tr!(
-                    "MCP サーバー「{name}」の URL は https:// で始めてください（http:// はこの機械のサーバーだけ）",
+                    "MCP サーバー「{name}」の URL は https:// で始まる必要があります（http:// はローカルサーバーのみ）",
                     "The URL for MCP server “{name}” must start with https:// (http:// only for a server on this machine)",
                     "MCP 服务器“{name}”的 URL 必须以 https:// 开头（http:// 仅限本机的服务器）",
                     "La URL del servidor MCP “{name}” debe empezar con https:// (http:// solo para un servidor en esta máquina)",
@@ -305,7 +305,7 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                         let token = normalize_bearer_token(raw);
                         if token.is_empty() || !valid_http_header_value(token) {
                             return Err(ProfileError::Form(plyfold_i18n::tr!(
-                                "MCP サーバー「{name}」の Bearer トークンに改行や制御文字は使えません",
+                                "MCP サーバー「{name}」の Bearer トークンに改行や制御文字は使用できません",
                                 "The Bearer token for MCP server “{name}” cannot contain newlines or control characters",
                                 "MCP 服务器“{name}”的 Bearer 令牌不能包含换行符或控制字符",
                                 "El token Bearer del servidor MCP “{name}” no puede contener saltos de línea ni caracteres de control",
@@ -376,7 +376,7 @@ fn mcp_from_form(form: &McpForm) -> Result<McpServerDef, ProfileError> {
                             && !valid_http_header_value(val)
                         {
                             return Err(ProfileError::Form(plyfold_i18n::tr!(
-                                "MCP サーバー「{name}」のヘッダー「{hname}」の値に改行や制御文字は使えません",
+                                "MCP サーバー「{name}」のヘッダー「{hname}」の値に改行や制御文字は使用できません",
                                 "Header “{hname}” for MCP server “{name}” cannot contain newlines or control characters",
                                 "MCP 服务器“{name}”的请求头“{hname}”的值不能包含换行符或控制字符",
                                 "El valor del encabezado “{hname}” del servidor MCP “{name}” no puede contener saltos de línea ni caracteres de control",
@@ -442,7 +442,7 @@ pub fn sync_mcp_secrets(
                         let token = normalize_bearer_token(raw);
                         if token.is_empty() || !valid_http_header_value(token) {
                             return Err(ProfileError::Form(plyfold_i18n::tr!(
-                                "MCP サーバー「{new_server}」の Bearer トークンに改行や制御文字は使えません",
+                                "MCP サーバー「{new_server}」の Bearer トークンに改行や制御文字は使用できません",
                                 "The Bearer token for MCP server “{new_server}” cannot contain newlines or control characters",
                                 "MCP 服务器“{new_server}”的 Bearer 令牌不能包含换行符或控制字符",
                                 "El token Bearer del servidor MCP “{new_server}” no puede contener saltos de línea ni caracteres de control",
@@ -483,7 +483,7 @@ pub fn sync_mcp_secrets(
                         if let Some(val) = header.value.as_deref().filter(|s| !s.is_empty()) {
                             if !valid_http_header_value(val) {
                                 return Err(ProfileError::Form(plyfold_i18n::tr!(
-                                    "MCP サーバー「{new_server}」のヘッダー「{new_hname}」の値に改行や制御文字は使えません",
+                                    "MCP サーバー「{new_server}」のヘッダー「{new_hname}」の値に改行や制御文字は使用できません",
                                     "Header “{new_hname}” for MCP server “{new_server}” cannot contain newlines or control characters",
                                     "MCP 服务器“{new_server}”的请求头“{new_hname}”的值不能包含换行符或控制字符",
                                     "El valor del encabezado “{new_hname}” del servidor MCP “{new_server}” no puede contener saltos de línea ni caracteres de control",
