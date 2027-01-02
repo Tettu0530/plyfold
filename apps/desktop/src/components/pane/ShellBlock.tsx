@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { useStore } from "@/state/store";
 import type { ShellRun } from "@/state/transcript";
 import { Spinner } from "../icons";
+import { CopyButton } from "./messageParts";
 
 export function ShellBlock({ item, sessionId }: { item: ShellRun; sessionId?: string }) {
   const t = useT();
@@ -21,6 +22,7 @@ export function ShellBlock({ item, sessionId }: { item: ShellRun; sessionId?: st
         {running ? (
           <>
             <Spinner className="size-3.5 text-muted-foreground" />
+            <CopyButton text={item.command} label={t("transcript.copyCommand")} />
             <button
               type="button"
               aria-label={t("shell.stop")}
@@ -36,6 +38,7 @@ export function ShellBlock({ item, sessionId }: { item: ShellRun; sessionId?: st
             <span className={cn("shrink-0 font-mono", failed ? "text-error" : "text-muted-foreground")}>
               {item.code === null ? t("shell.stopped") : t("shell.exit", { code: item.code })}
             </span>
+            <CopyButton text={item.command} label={t("transcript.copyCommand")} />
             {sessionId && (
               <button
                 type="button"

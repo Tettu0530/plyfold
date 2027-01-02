@@ -67,6 +67,7 @@ export const transcript: Record<keyof typeof source, string> = {
   diffTooLarge: "This change is too large to show here. Open it in the Git pane.",
   openArtifact: "Open Artifact in a pane",
   copyCode: "Copy code",
+  copyCommand: "Copy command",
   image: "Image: {alt}",
   scrollToBottom: "Jump to latest",
   findPlaceholder: "Find in this conversation",
