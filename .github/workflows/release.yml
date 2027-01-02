@@ -90,6 +90,7 @@ jobs:
               target/release/bundle/appimage/*.AppImage
               target/release/bundle/appimage/*.AppImage.sig
               target/release/bundle/deb/*.deb
+              target/release/bundle/deb/*.deb.sig
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -310,8 +311,9 @@ jobs:
         run: |
           mac="Plyfold_${VERSION}_universal.app.tar.gz"
           win="Plyfold_${VERSION}_x64-setup.exe"
-          linux="Plyfold_${VERSION}_amd64.AppImage"
-          for f in "$mac" "$win" "$linux"; do
+          linux_appimage="Plyfold_${VERSION}_amd64.AppImage"
+          linux_deb="Plyfold_${VERSION}_amd64.deb"
+          for f in "$mac" "$win" "$linux_appimage" "$linux_deb"; do
             if [ ! -f "out/$f.sig" ]; then
               echo "::warning::No signature for $f (TAURI_SIGNING_PRIVATE_KEY not set?): the update feed is left as it was"
               exit 0
@@ -320,8 +322,9 @@ jobs:
           base="https://github.com/$REPO/releases/download/$TAG"
           entry() { jq -n --arg url "$base/$1" --rawfile sig "out/$1.sig" '{url: $url, signature: $sig}'; }
           jq -n --arg version "$VERSION" --arg notes "https://github.com/$REPO/releases/tag/$TAG" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --argjson mac "$(entry "$mac")" --argjson win "$(entry "$win")" --argjson linux "$(entry "$linux")" \
-            '{version: $version, notes: $notes, pub_date: $date, platforms: {"darwin-aarch64": $mac, "darwin-x86_64": $mac, "windows-x86_64": $win, "linux-x86_64": $linux}}' \
+            --argjson mac "$(entry "$mac")" --argjson win "$(entry "$win")" \
+            --argjson linux_appimage "$(entry "$linux_appimage")" --argjson linux_deb "$(entry "$linux_deb")" \
+            '{version: $version, notes: $notes, pub_date: $date, platforms: {"darwin-aarch64": $mac, "darwin-x86_64": $mac, "windows-x86_64": $win, "linux-x86_64": $linux_appimage, "linux-x86_64-appimage": $linux_appimage, "linux-x86_64-deb": $linux_deb}}' \
             > latest.json
           cat latest.json
           if ! gh release view updater >/dev/null 2>&1; then
