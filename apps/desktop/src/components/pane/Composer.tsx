@@ -20,6 +20,7 @@ import { useT } from "@/i18n";
 import { cdPath, cdTarget } from "@/lib/cdPath";
 import { besides, plainOf } from "@/lib/computerMark";
 import { removeMention, writtenMentions } from "@/lib/mention";
+import { canStepPromptHistory, extractPromptHistory, INITIAL_HISTORY_STATE, stepPromptHistory, type PromptHistoryState } from "@/lib/promptHistory";
 import { currentMode, modeChoices, ModelSelect, ModeSelect, option } from "./SessionOptions";
 import { ContextMeter, contextShare } from "./ContextMeter";
 import { MailList, QueueList } from "./WaitingMessages";
@@ -133,6 +134,11 @@ export const Composer = memo(function Composer({
   // Shell mode: typing "!" into an empty input turns it into a command line. The "!" itself is not kept
   const [shell, setShell] = useState(false);
   const shellMode = shell && !!onShell;
+  // Prompt history (↑/↓): recalls sent messages or local `!command` runs while keeping the unsent draft
+  const [history, setHistory] = useState<PromptHistoryState>(INITIAL_HISTORY_STATE);
+  const browsingHistory = history.index !== null;
+  const pendingCaret = useRef<number | null>(null);
+  useEffect(() => setHistory(INITIAL_HISTORY_STATE), [scope, shellMode]);
   // A chip added with @ and its "@path" in the text are kept together: removing either removes the other
   const att = useAttachments({
     scope,
@@ -157,11 +163,17 @@ export const Composer = memo(function Composer({
   const sendKey = useStore((s) => s.settings.send_key ?? "enter");
   const steer = useStore((s) => s.settings.steer_while_working !== false) && !!info?.supports_steering;
   const textRef = useAutoGrow(text);
+  useEffect(() => {
+    const pos = pendingCaret.current;
+    if (pos === null) return;
+    pendingCaret.current = null;
+    textRef.current?.setSelectionRange(pos, pos);
+  }, [text, history, textRef]);
   const pickedMentions = useMemo(() => att.items.flatMap((a) => (a.mention ? [a.mention] : [])), [att.items]);
   const mention = useMention({
     root: noAttachments ? null : root,
     agent,
-    text: shellMode || sendingToSession ? "" : text,
+    text: shellMode || sendingToSession || browsingHistory ? "" : text,
     setText: updateText,
     textRef,
     sessions: sessionRecipients,
@@ -246,7 +258,7 @@ export const Composer = memo(function Composer({
     },
     [onUltraWorkflow],
   );
-  const slash = useSlash({ commands: cmds, models, dirs, text: shellMode ? "" : text, setText, textRef, onRun: runLocal });
+  const slash = useSlash({ commands: cmds, models, dirs, text: shellMode || browsingHistory ? "" : text, setText, textRef, onRun: runLocal });
   // A whole command at the start is shown in blue, and its input hint faintly after "/name " (see CommandLayer)
   const command = shellMode ? null : commandAt(text, cmds);
   // In shell mode the command's name is coloured the same way
@@ -260,7 +272,10 @@ export const Composer = memo(function Composer({
   const insert = useStore((s) => (s.composerInsert?.scope === scope ? s.composerInsert : null));
   useEffect(() => {
     if (!insert || useStore.getState().composerInsert !== insert) return;
-    if (insert.text) setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${insert.text}` : insert.text));
+    if (insert.text) {
+      setHistory(INITIAL_HISTORY_STATE);
+      setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${insert.text}` : insert.text));
+    }
     textRef.current?.focus({ preventScroll: true });
     useStore.getState().insertTaken(insert.n);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -276,6 +291,7 @@ export const Composer = memo(function Composer({
     if (!canSend) return;
     if (shellMode) {
       onShell?.(text.trim());
+      setHistory(INITIAL_HISTORY_STATE);
       setText("");
       setShell(false);
       return;
@@ -288,6 +304,7 @@ export const Composer = memo(function Composer({
         setRecipientError(error);
         return;
       }
+      setHistory(INITIAL_HISTORY_STATE);
       updateText("");
       att.clear();
       return;
@@ -295,6 +312,7 @@ export const Composer = memo(function Composer({
     // /clear and /handoff are Plyfold's own, for every agent
     const own = /^\/(\S+)$/.exec(typed)?.[1];
     if (own && runContext(own)) {
+      setHistory(INITIAL_HISTORY_STATE);
       updateText("");
       att.clear();
       return;
@@ -303,6 +321,7 @@ export const Composer = memo(function Composer({
     const ultra = ultraCommand ? ULTRA_LINE.exec(typed) : null;
     if (ultra && onUltraWorkflow) {
       onUltraWorkflow((ultra[1] ?? "").trim(), att.items);
+      setHistory(INITIAL_HISTORY_STATE);
       updateText("");
       att.clear();
       return;
@@ -339,6 +358,7 @@ export const Composer = memo(function Composer({
       }
     } else onSend(lead + body, att.items);
     if (lead) setQuote(scope, null);
+    setHistory(INITIAL_HISTORY_STATE);
     updateText("");
     att.clear();
   };
@@ -441,6 +461,7 @@ export const Composer = memo(function Composer({
             placeholder={shellMode ? t("composer.shellPlaceholder") : placeholder}
             onChange={(e) => {
               const value = e.target.value;
+              if (browsingHistory) setHistory(INITIAL_HISTORY_STATE);
               if (onShell && !shell && text === "" && value.startsWith("!")) {
                 setShell(true);
                 setText(value.slice(1));
@@ -466,6 +487,35 @@ export const Composer = memo(function Composer({
                 // While working, esc interrupts (same as Claude Code)
                 e.preventDefault();
                 onStop();
+              } else if (e.key === "Escape" && browsingHistory && !isImeKey(e)) {
+                e.preventDefault();
+                pendingCaret.current = history.draft.length;
+                setHistory(INITIAL_HISTORY_STATE);
+                updateText(history.draft);
+              } else if (
+                (e.key === "ArrowUp" || e.key === "ArrowDown") &&
+                !sendingToSession &&
+                !isImeKey(e) &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.altKey &&
+                !e.shiftKey
+              ) {
+                const direction = e.key === "ArrowUp" ? "up" : "down";
+                const field = e.currentTarget;
+                if (canStepPromptHistory(text, field.selectionStart, field.selectionEnd, direction, browsingHistory)) {
+                  const session = useStore.getState().sessions[scope];
+                  const entries = session
+                    ? extractPromptHistory(session.transcript.items, shellMode ? "shell" : "user", shellMode ? undefined : session.startingPrompt)
+                    : [];
+                  const stepped = stepPromptHistory(entries, history, text, direction);
+                  if (stepped) {
+                    e.preventDefault();
+                    pendingCaret.current = stepped.caret;
+                    setHistory(stepped.state);
+                    updateText(stepped.text);
+                  }
+                }
               } else if (e.key === "Tab" && e.shiftKey && approvalMode && onApprovalMode) {
                 e.preventDefault();
                 onApprovalMode(approvalMode === "ask" ? "auto" : "ask");
