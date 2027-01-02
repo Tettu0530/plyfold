@@ -66,6 +66,7 @@ export const transcript = {
   diffTooLarge: "差分が大きいため、ここには表示できません。Git ペインで確認してください。",
   openArtifact: "Open Artifacts をペインで開く",
   copyCode: "コードをコピー",
+  copyCommand: "コマンドをコピー",
   image: "画像: {alt}",
   scrollToBottom: "最下部に移動",
   newBelow: "下に新しい出力があります",

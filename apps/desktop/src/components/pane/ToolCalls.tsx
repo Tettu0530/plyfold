@@ -11,6 +11,7 @@ import { summarizeTools, type ToolSummary } from "@/state/toolSummary";
 import { cn } from "@/lib/utils";
 import { type BackgroundTaskResult, type DiffPreview, type ToolCall } from "@/state/transcript";
 import { Marked } from "./Marked";
+import { CopyButton } from "./messageParts";
 import { Unified } from "../PatchLines";
 import { Spinner } from "../agentLogo";
 import { taskOutcomePresentation } from "../status";
@@ -237,7 +238,7 @@ function BackgroundButton({ id, send, onError }: { id: string; send: (toolCallId
           .catch((e: unknown) => onError(String(e)))
           .finally(() => setSending(false));
       }}
-      className="mr-2 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
     >
       <ListEnd className="size-4" aria-hidden />
     </button>
@@ -263,6 +264,9 @@ const ToolRow = memo(function ToolRow({ t, itemIndex, query, active }: { t: Tool
   // A short command is the title itself (it is not repeated below); longer ones are marked in the detail
   const showCommand = !!t.command && (t.command !== t.title || t.command.length > 60);
   const markTitle = !!query && !!t.command && !showCommand;
+  const copyCommand = t.command?.trim() ? <CopyButton text={t.command} label={tr("transcript.copyCommand")} /> : null;
+  const bgButton =
+    toBackground && t.toolKind === "execute" && t.status === "in_progress" ? <BackgroundButton id={t.id} send={toBackground} onError={setError} /> : null;
   return (
     <div data-find-item={itemIndex}>
       <ToolDisclosure
@@ -272,8 +276,11 @@ const ToolRow = memo(function ToolRow({ t, itemIndex, query, active }: { t: Tool
         markedTitle={markTitle ? <Marked text={title} query={query} active={active} /> : undefined}
         status={<Status t={t} />}
         action={
-          toBackground && t.toolKind === "execute" && t.status === "in_progress" ? (
-            <BackgroundButton id={t.id} send={toBackground} onError={setError} />
+          copyCommand || bgButton ? (
+            <span className="mr-1.5 flex shrink-0 items-center gap-0.5">
+              {copyCommand}
+              {bgButton}
+            </span>
           ) : undefined
         }
         open={open}

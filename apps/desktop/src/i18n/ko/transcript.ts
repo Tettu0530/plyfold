@@ -61,6 +61,7 @@ export const transcript: Record<keyof typeof source, string> = {
   diffTooLarge: "이 변경은 너무 커서 여기에 표시하지 않습니다. Git 패널에서 확인하세요.",
   openArtifact: "패널에서 Artifact를 열기",
   copyCode: "복사 코드",
+  copyCommand: "명령 복사",
   image: "이미지: {alt}",
   scrollToBottom: "최신 버전으로 이동",
   findPlaceholder: "이 대화에서 찾기",
