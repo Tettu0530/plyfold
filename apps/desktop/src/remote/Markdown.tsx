@@ -3,6 +3,7 @@ import { isValidElement, memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { remarkLinkEnd } from "@/lib/linkEnd";
 import { CodeBlock, InlineCode, plainText, TEXT_COMPONENTS } from "@/components/pane/markdownParts";
 
 const isWeb = (href: string) => /^https?:/i.test(href);
@@ -32,7 +33,7 @@ const components: Components = {
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="min-w-0 wrap-anywhere select-text">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkLinkEnd]} components={components}>
         {text}
       </ReactMarkdown>
     </div>

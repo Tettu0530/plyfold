@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- A web address directly followed by full-width punctuation, or in bold and directly followed by Japanese or Chinese text, ends where it should. The text after it is no longer part of the link, and the bold is kept.
+
 ## [0.35.1] - 2027-01-01
 
 Full paths in `/cd`, colored blocks for what a message names with `@`, and a round of fixes.

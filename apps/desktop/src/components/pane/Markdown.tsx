@@ -12,6 +12,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
+import { remarkLinkEnd } from "@/lib/linkEnd";
 import { useReducedMotion } from "@/lib/reducedMotion";
 
 import { useT, contentLang } from "@/i18n";
@@ -249,7 +250,7 @@ const urlTransform = (url: string, key: string) =>
     ? url
     : defaultUrlTransform(url);
 
-const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REMARK_PLUGINS = [remarkGfm, remarkLinkEnd, remarkMath];
 
 const LIST_ITEM_RE = /^(?:[-*+]|\d+[.)])\s/;
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
