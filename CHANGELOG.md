@@ -4,6 +4,10 @@ All notable changes to Plyfold are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.36.0] - 2027-01-02
+
+Long commands that are no longer taken for a stall or stopped after two hours, conversations as Markdown files, and clearer Japanese texts.
+
 ### Added
 
 - Settings → Sessions → Longest time for a command: how long Claude Code may let one command run, 24 hours unless you change it. Claude Code alone stops a background command after two hours at most, and other commands after ten minutes. The agent still chooses the time for each command. A `BASH_MAX_TIMEOUT_MS` of your own stays as it is.
@@ -1357,6 +1361,7 @@ The first release, for macOS (Apple Silicon) and Windows 10/11 (x64; new, please
 - Settings for display size, reduced motion, notifications, defaults for new sessions and more
 - Spring-based motion modelled on SwiftUI, with a fade-only mode for Reduce motion
 
+[0.36.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.36.0
 [0.35.1]: https://github.com/Tettu0530/plyfold/releases/tag/v0.35.1
 [0.35.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.35.0
 [0.34.0]: https://github.com/Tettu0530/plyfold/releases/tag/v0.34.0
