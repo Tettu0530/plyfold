@@ -20,7 +20,7 @@ pub fn file(name: &str) -> Option<Vec<u8>> {
 
 pub fn missing() -> String {
     tr!(
-        "このビルドにはスマートフォン用のページが入っていません。スマートフォンから使うには、--features page を付けてビルドしたものが必要です。ほかのパソコンの Plyfold からは使えます。",
+        "このビルドには、スマートフォン用のページが含まれていません。スマートフォンから接続するには、--features page を指定したビルドが必要です。ほかのコンピューターの Plyfold からは接続できます。",
         "This build does not have the page for phones. To use it from a phone, build it with --features page. Plyfold on another computer can use it.",
         "此构建不包含手机页面。要在手机上使用，请使用 --features page 构建。其他电脑上的 Plyfold 可以使用。",
         "Esta compilación no incluye la página para teléfonos. Para usarla desde un teléfono, compílala con --features page. Plyfold en otro equipo sí puede usarla.",

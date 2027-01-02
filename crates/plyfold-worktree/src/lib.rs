@@ -100,16 +100,16 @@ pub enum WorktreeError {
     Git { args: String, stderr: String },
     #[error("{}", plyfold_i18n::tr!("git を実行できません: {}", "Cannot run git: {}", "无法运行 git：{}", "No se puede ejecutar git: {}", "Não é possível executar git: {}", "Impossible d'exécuter git : {}", "git: {0}를 실행할 수 없습니다", "Невозможно запустить git: {0}", .0))]
     Io(#[from] std::io::Error),
-    #[error("{}", plyfold_i18n::tr!("{} は git リポジトリではありません", "{} is not a git repository", "{} 不是 git 仓库", "{} no es un repositorio git", "{} não é um repositório git", "{} n'est pas un dépôt git", "{0}은 Git 저장소가 아닙니다", "{0} не является репозиторием Git", .0.display()))]
+    #[error("{}", plyfold_i18n::tr!("{} は Git リポジトリではありません", "{} is not a git repository", "{} 不是 git 仓库", "{} no es un repositorio git", "{} não é um repositório git", "{} n'est pas un dépôt git", "{0}은 Git 저장소가 아닙니다", "{0} не является репозиторием Git", .0.display()))]
     NotARepo(PathBuf),
-    #[error("{}", plyfold_i18n::tr!("{} の Git の設定を読み取れません", "Cannot read the Git settings of {}", "无法读取 {} 的 Git 设置", "No se puede leer la configuración de Git de {}", "Não é possível ler as configurações do Git de {}", "Impossible de lire les réglages Git de {}", "{}의 Git 설정을 읽을 수 없습니다", "Не удаётся прочитать настройки Git в {}", .0.display()))]
+    #[error("{}", plyfold_i18n::tr!("{} の Git 設定を読み取れません", "Cannot read the Git settings of {}", "无法读取 {} 的 Git 设置", "No se puede leer la configuración de Git de {}", "Não é possível ler as configurações do Git de {}", "Impossible de lire les réglages Git de {}", "{}의 Git 설정을 읽을 수 없습니다", "Не удаётся прочитать настройки Git в {}", .0.display()))]
     Unreadable(PathBuf),
     #[error("{0}")]
     Op(String),
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "このリポジトリにはコミットがないため worktree を作れません。worktree をオフにして、リポジトリで直接作業してください",
+            "このリポジトリにはコミットがないため、worktree を作成できません。worktree を無効にし、リポジトリで直接作業してください",
             "This repository has no commits, so Plyfold cannot create a worktree. Turn off the worktree option to work directly in the repository",
             "此仓库尚无提交记录，无法创建 worktree。请关闭 worktree 选项，直接在仓库中工作",
             "Este repositorio no tiene commits, por lo que Plyfold no puede crear un worktree. Desactiva la opción worktree para trabajar directamente en el repositorio",
@@ -253,7 +253,7 @@ pub fn current_branch(dir: &Path) -> Option<String> {
 pub fn verify(wt: &Worktree) -> Result<(), WorktreeError> {
     let tampered = |why: &str| {
         WorktreeError::Op(plyfold_i18n::tr!(
-            "worktree {} の .git が書き換えられているので、git を実行しません（{why}）",
+            "worktree {} の .git が変更されているため、git を実行できません（{why}）",
             "The .git of the worktree {} has been changed, so Plyfold does not run git in it ({why})",
             "worktree {} 的 .git 已被更改，因此不在其中运行 git（{why}）",
             "El archivo .git del worktree {} ha sido modificado, por lo que Plyfold no ejecutará git en él ({why})",

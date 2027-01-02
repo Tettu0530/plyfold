@@ -121,7 +121,7 @@ pub(crate) struct PendingSetup {
 /// "To run it again, choose Rerun setup in the session menu."
 fn rerun_hint() -> String {
     plyfold_i18n::tr!(
-        "セッションのメニューの「準備を再実行」でやり直せます。",
+        "セッションメニューの「セットアップを再実行」で再試行できます。",
         "To run it again, choose Rerun setup in the session menu.",
         "可在会话菜单中选择“重新运行准备”再次运行。",
         "Para volver a ejecutarla, elige Volver a ejecutar la preparación en el menú de la sesión.",
@@ -222,7 +222,7 @@ impl Inner {
                 self.notice_warn(
                     id,
                     plyfold_i18n::tr!(
-                        ".plyfold.yaml を読めないので、準備コマンドは実行していません: {e}",
+                        ".plyfold.yaml を読み取れないため、セットアップコマンドは実行されていません: {e}",
                         "Cannot read .plyfold.yaml, so its setup commands did not run: {e}",
                         "无法读取 .plyfold.yaml，因此未运行其中的准备命令：{e}",
                         "No se puede leer .plyfold.yaml, así que sus comandos de preparación no se ejecutaron: {e}",
@@ -240,7 +240,7 @@ impl Inner {
                     self.notice_warn(
                         id,
                         plyfold_i18n::tr!(
-                            ".plyfold.yaml の次の行は使われません: {w}",
+                            ".plyfold.yaml の次の行は無視されます: {w}",
                             "These lines of .plyfold.yaml are not used: {w}",
                             ".plyfold.yaml 中的以下行未被使用：{w}",
                             "Estas líneas de .plyfold.yaml no se usan: {w}",
@@ -280,7 +280,7 @@ impl Engine {
             inner.notice(
                 id,
                 plyfold_i18n::tr!(
-                    "プルリクエスト #{number} のファイルに対する準備コマンドは実行していません。",
+                    "プルリクエスト #{number} のファイルに対するセットアップコマンドは実行されていません。",
                     "The setup commands did not run on the files of pull request #{number}.",
                     "未对拉取请求 #{number} 的文件运行准备命令。",
                     "Los comandos de preparación no se ejecutaron con los archivos del pull request #{number}.",
@@ -313,7 +313,7 @@ impl Engine {
                 inner.notice_warn(
                     id,
                     plyfold_i18n::tr!(
-                        ".plyfold.yaml の準備コマンドはこのリポジトリでまだ許可されていないので、実行していません。自分で始めたセッションで内容を確認して許可できます。",
+                        "このリポジトリでは .plyfold.yaml のセットアップコマンドが許可されていないため、実行されていません。自分で開始したセッションで、内容を確認して許可できます。",
                         "The setup commands in .plyfold.yaml are not allowed for this repository yet, so they did not run. Review and allow them in a session you start yourself.",
                         ".plyfold.yaml 中的准备命令尚未在此仓库中获得允许，因此未运行。可在你自己启动的会话中查看并允许。",
                         "Los comandos de preparación de .plyfold.yaml aún no están permitidos en este repositorio, así que no se ejecutaron. Revísalos y permítelos en una sesión que inicies tú.",
@@ -332,7 +332,7 @@ impl Engine {
                     format!(
                         "{} {}",
                         plyfold_i18n::tr!(
-                            ".plyfold.yaml の準備コマンドをスキップしました。",
+                            ".plyfold.yaml のセットアップコマンドをスキップしました。",
                             "Skipped the setup commands in .plyfold.yaml.",
                             "已跳过 .plyfold.yaml 中的准备命令。",
                             "Se omitieron los comandos de preparación de .plyfold.yaml.",
@@ -368,7 +368,7 @@ impl Engine {
             let (step, total) = (i + 1, commands.len());
             let what = if timed_out {
                 plyfold_i18n::tr!(
-                    "準備コマンド {step}/{total} が 15 分で終わらなかったので止めました: {command}",
+                    "セットアップコマンド {step}/{total} が 15 分以内に完了しなかったため、停止しました: {command}",
                     "Stopped setup command {step} of {total} after 15 minutes: {command}",
                     "准备命令 {step}/{total} 15 分钟内未完成，已停止：{command}",
                     "Se detuvo el comando de preparación {step} de {total} después de 15 minutos: {command}",
@@ -379,7 +379,7 @@ impl Engine {
                 )
             } else {
                 plyfold_i18n::tr!(
-                    "準備コマンド {step}/{total} が失敗しました: {command}",
+                    "セットアップコマンド {step}/{total} が失敗しました: {command}",
                     "Setup command {step} of {total} failed: {command}",
                     "准备命令 {step}/{total} 失败：{command}",
                     "Falló el comando de preparación {step} de {total}: {command}",
@@ -390,7 +390,7 @@ impl Engine {
                 )
             };
             let carry_on = plyfold_i18n::tr!(
-                "セッションはこのまま使えます。",
+                "セッションは引き続き使用できます。",
                 "The session carries on without it.",
                 "会话可以照常使用。",
                 "La sesión sigue sin ella.",
@@ -409,7 +409,7 @@ impl Engine {
         inner.notice_ok(
             id,
             plyfold_i18n::tr!(
-                ".plyfold.yaml の準備コマンドが終わりました（{seconds} 秒）",
+                ".plyfold.yaml のセットアップコマンドが完了しました（{seconds} 秒）",
                 "The setup commands in .plyfold.yaml finished ({seconds} s)",
                 ".plyfold.yaml 中的准备命令已完成（{seconds} 秒）",
                 "Los comandos de preparación de .plyfold.yaml terminaron ({seconds} s)",
@@ -429,7 +429,7 @@ impl Engine {
         let mut pending = inner.setup_answers.lock().unwrap();
         let Some(asked) = pending.remove(id) else {
             return Err(CoreError::SessionMessage(plyfold_i18n::tr!(
-                "このセッションは準備コマンドの確認を待っていません",
+                "このセッションには、確認待ちのセットアップコマンドがありません",
                 "This session is not waiting for an answer about setup commands",
                 "此会话没有在等待准备命令的确认",
                 "Esta sesión no espera una respuesta sobre comandos de preparación",
@@ -470,7 +470,7 @@ impl Engine {
             let Some(SetupProgress::Asking { commands, pull }) = setups.get(&session_id) else { return None };
             let title = match pull {
                 Some(number) => plyfold_i18n::tr!(
-                    "プルリクエスト #{number} のファイルで準備コマンドを実行しますか？",
+                    "プルリクエスト #{number} のファイルで、セットアップコマンドを実行しますか？",
                     "Run the setup commands on pull request #{number}?",
                     "要对拉取请求 #{number} 的文件运行准备命令吗？",
                     "¿Ejecutar los comandos de preparación con el pull request #{number}?",
@@ -480,7 +480,7 @@ impl Engine {
                     "Запустить команды подготовки для запроса на слияние #{number}?"
                 ),
                 None => plyfold_i18n::tr!(
-                    "このリポジトリの .plyfold.yaml が準備コマンドの実行を求めています",
+                    "このリポジトリの .plyfold.yaml が、セットアップコマンドの実行を要求しています",
                     "This repository's .plyfold.yaml asks to run setup commands",
                     "此仓库的 .plyfold.yaml 请求运行准备命令",
                     "El .plyfold.yaml de este repositorio pide ejecutar comandos de preparación",
@@ -532,7 +532,7 @@ impl Engine {
         let session = inner.store.get_session(id)?;
         let (Some(repo), Some(worktree)) = (session.repo_path, session.worktree_path) else {
             return Err(CoreError::SessionMessage(plyfold_i18n::tr!(
-                "このセッションには準備する worktree がありません",
+                "このセッションには、セットアップ対象の worktree がありません",
                 "This session has no worktree to set up",
                 "此会话没有需要准备的 worktree",
                 "Esta sesión no tiene un worktree que preparar",
@@ -545,7 +545,7 @@ impl Engine {
         let has_commands = matches!(plyfold_worktree::config::load(Path::new(&repo)), Some(Ok(p)) if !p.config.setup.is_empty());
         if !has_commands {
             return Err(CoreError::SessionMessage(plyfold_i18n::tr!(
-                "このリポジトリの .plyfold.yaml には準備コマンドがありません",
+                "このリポジトリの .plyfold.yaml にはセットアップコマンドがありません",
                 "This repository's .plyfold.yaml lists no setup commands",
                 "此仓库的 .plyfold.yaml 中没有准备命令",
                 "El .plyfold.yaml de este repositorio no tiene comandos de preparación",

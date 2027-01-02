@@ -156,7 +156,7 @@ fn open_to_others(state_dir: &Path) -> Option<String> {
     let path = state_dir.display().to_string().replace('\'', r"'\''");
     (mode & 0o077 != 0).then(|| {
         tr!(
-            "このフォルダーの権限では、ほかのユーザーが会話やファイルを読める可能性があります。自分だけにするには: chmod 700 '{path}'",
+            "このフォルダーのアクセス権では、ほかのユーザーが会話やファイルを閲覧できる可能性があります。アクセスを自分のみに制限するには: chmod 700 '{path}'",
             "With this folder's permissions, other users may be able to read conversations and files. To keep them to yourself: chmod 700 '{path}'",
             "按此文件夹的权限，其他用户可能会读取对话和文件。若只允许自己访问：chmod 700 '{path}'",
             "Con los permisos de esta carpeta, otros usuarios podrían leer las conversaciones y los archivos. Para que solo tú accedas: chmod 700 '{path}'",
@@ -177,7 +177,7 @@ async fn serve(state_dir: &Path, store: plyfold_profile::key_file::ServerStore) 
         Err(error) if error.is::<InUse>() => bail!(
             "{error}\n{}",
             tr!(
-                "別に動かすには、--state-dir で別のフォルダーを指定してください",
+                "個別に実行するには、--state-dir で別のフォルダーを指定してください",
                 "To run another one beside it, choose another folder with --state-dir",
                 "若要同时运行另一个，请用 --state-dir 指定其他文件夹",
                 "Para ejecutar otro a la vez, elige otra carpeta con --state-dir",
@@ -207,7 +207,7 @@ async fn serve(state_dir: &Path, store: plyfold_profile::key_file::ServerStore) 
 
     ends.next().await;
     say(tr!(
-        "終了しています。もう一度 Ctrl-C を押すと、すぐに終了します",
+        "終了処理中です。再度 Ctrl-C を押すと、強制終了します",
         "Stopping. Press Ctrl-C again to stop at once",
         "正在停止。再按一次 Ctrl-C 可立即停止",
         "Deteniendo. Pulsa Ctrl-C otra vez para detener de inmediato",
@@ -265,7 +265,7 @@ async fn watch(host: Arc<Host>, state_dir: PathBuf, changed: Arc<Notify>) {
                     say(listening_line(port));
                     let pair = command(&state_dir, "pair");
                     say(tr!(
-                        "スマートフォンやほかのパソコンを追加するには、別のターミナルで実行してください: {pair}",
+                        "スマートフォンやほかのコンピューターを追加するには、別のターミナルで実行してください: {pair}",
                         "To add a phone or another computer, run in another terminal: {pair}",
                         "要添加手机或其他电脑，请在另一个终端中运行：{pair}",
                         "Para añadir un teléfono u otro equipo, ejecuta en otra terminal: {pair}",
@@ -305,7 +305,7 @@ pub async fn status(state_dir: &Path) -> Result<()> {
     }
     let (all, waiting) = (status.remote.devices.len(), status.remote.devices.iter().filter(|d| !d.approved).count());
     say(tr!(
-        "端末: {all} 台（承認待ち {waiting} 台）",
+        "デバイス: {all} 台（承認待ち {waiting} 台）",
         "Devices: {all} ({waiting} waiting to be approved)",
         "设备：{all} 台（等待批准 {waiting} 台）",
         "Dispositivos: {all} ({waiting} a la espera de aprobación)",
@@ -321,7 +321,7 @@ async fn devices(state_dir: &Path) -> Result<()> {
     let devices: Vec<RemoteDevice> = ask(state_dir, &Ask::Devices).await?;
     if devices.is_empty() {
         say(tr!(
-            "端末はありません",
+            "デバイスはありません",
             "There are no devices",
             "没有设备",
             "No hay dispositivos",
@@ -333,7 +333,7 @@ async fn devices(state_dir: &Path) -> Result<()> {
     }
     for d in devices {
         let kind = if d.computer {
-            tr!("パソコン", "Computer", "电脑", "Equipo", "Computador", "Ordinateur", "컴퓨터", "Компьютер")
+            tr!("コンピューター", "Computer", "电脑", "Equipo", "Computador", "Ordinateur", "컴퓨터", "Компьютер")
         } else {
             tr!("スマートフォン", "Phone", "手机", "Teléfono", "Telefone", "Téléphone", "휴대폰", "Телефон")
         };
@@ -348,7 +348,7 @@ async fn device(state_dir: &Path, id: &str) -> Result<RemoteDevice> {
     let Some(device) = devices.into_iter().find(|d| d.id == id) else {
         let list = command(state_dir, "devices");
         bail!(tr!(
-            "この ID の端末はありません。一覧は次で確認できます: {list}",
+            "この ID のデバイスはありません。一覧は次で確認できます: {list}",
             "There is no device with this ID. To see the list: {list}",
             "没有此 ID 的设备。查看列表：{list}",
             "No hay ningún dispositivo con este ID. Para ver la lista: {list}",
@@ -396,7 +396,7 @@ async fn pair(state_dir: &Path) -> Result<()> {
         "Код: {digits} (действует 10 минут)"
     ));
     say(tr!(
-        "スマートフォンでは、QR コードを読み取るかアドレスを開いて、コードを入力してください。ほかのパソコンでは、Plyfold の設定でパソコンを追加し、アドレスとコードを入力してください。どちらも同じ Tailscale アカウントでの接続が必要です。待っています…",
+        "スマートフォンでは、QR コードを読み取るかアドレスを開いて、コードを入力してください。ほかのコンピューターでは、Plyfold Remote でコンピューターを追加し、アドレスとコードを入力してください。いずれも、同じ Tailscale アカウントでの接続が必要です。接続を待機しています…",
         "On a phone, scan the QR code or open the address, and enter the code. On another computer, add a computer in Plyfold's settings and enter the address and the code. Both need to be connected to the same Tailscale account. Waiting…",
         "在手机上，扫描二维码或打开地址，然后输入代码。在其他电脑上，在 Plyfold 设置中添加电脑，并输入地址和代码。两者都需要用同一 Tailscale 账号连接。正在等待…",
         "En un teléfono, escanea el código QR o abre la dirección e introduce el código. En otro equipo, añade un equipo en los ajustes de Plyfold e introduce la dirección y el código. Ambos deben estar conectados con la misma cuenta de Tailscale. Esperando…",
@@ -415,7 +415,7 @@ async fn pair(state_dir: &Path) -> Result<()> {
         if over {
             let again = command(state_dir, "pair");
             bail!(tr!(
-                "コードの期限が切れました。もう一度実行してください: {again}",
+                "コードの有効期限が切れました。再実行してください: {again}",
                 "The code has expired. Run this again: {again}",
                 "代码已过期。请重新运行：{again}",
                 "El código ha caducado. Ejecuta de nuevo: {again}",
@@ -442,7 +442,7 @@ fn decide(device: &RemoteDevice, mut answer: impl FnMut(&str) -> Option<String>)
     let mut choose = |text: &str| answer(text).map(|a| a.trim().to_lowercase()).unwrap_or_default();
     if device.computer {
         say(tr!(
-            "承認すると、このパソコンと相手のパソコンが互いにすべて操作できるようになります。",
+            "承認すると、このコンピューターと接続先のコンピューターが、相互にすべての操作を実行できるようになります。",
             "Approving lets this computer and the other one do everything on each other.",
             "批准后，这台电脑和对方电脑可以互相执行所有操作。",
             "Al aprobar, este equipo y el otro podrán hacer todo el uno en el otro.",
@@ -452,7 +452,7 @@ fn decide(device: &RemoteDevice, mut answer: impl FnMut(&str) -> Option<String>)
             "После одобрения этот и другой компьютер смогут выполнять друг на друге любые действия."
         ));
         let question = tr!(
-            "yes: 承認 / r: 拒否 / Enter: あとで > ",
+            "yes: 承認 / r: 拒否 / Enter: 後で > ",
             "yes: approve / r: refuse / Enter: later > ",
             "yes：批准 / r：拒绝 / Enter：稍后 > ",
             "yes: aprobar / r: rechazar / Enter: más tarde > ",
@@ -468,7 +468,7 @@ fn decide(device: &RemoteDevice, mut answer: impl FnMut(&str) -> Option<String>)
         };
     }
     let view = tr!(
-        "会話と差分を見る",
+        "会話と差分の閲覧",
         "Read conversations and diffs",
         "查看对话和差异",
         "Leer conversaciones y diferencias",
@@ -478,7 +478,7 @@ fn decide(device: &RemoteDevice, mut answer: impl FnMut(&str) -> Option<String>)
         "Читать беседы и изменения"
     );
     let risk = tr!(
-        "エージェントを通じて、このパソコンでコマンドを実行できます。自分の端末だけに許可してください。",
+        "エージェントを介して、このコンピューターでコマンドを実行できます。自分のデバイスにのみ許可してください。",
         "It can run commands on this computer, through the agent. Allow this only for your own devices.",
         "此设备可通过智能体在这台电脑上运行命令。请只对自己的设备开放。",
         "Puede ejecutar comandos en este equipo a través del agente. Permítelo solo en tus dispositivos.",
@@ -488,7 +488,7 @@ fn decide(device: &RemoteDevice, mut answer: impl FnMut(&str) -> Option<String>)
         "Оно может запускать команды на этом компьютере через агента. Разрешайте это только своим устройствам."
     );
     let full = tr!(
-        "パソコンから離れていても、この端末でコミット、push、PR の作成、マージができるようになります。",
+        "コンピューターから離れた場所でも、このデバイスからコミット、push、PR の作成、マージを実行できるようになります。",
         "It will be able to commit, push, create PRs and merge while you are away from the computer.",
         "即使你不在电脑旁，也可以用此设备提交、推送、创建 PR 和合并。",
         "Podrá hacer commit y push, crear PR y fusionar aunque no estés delante del equipo.",
@@ -501,7 +501,7 @@ fn decide(device: &RemoteDevice, mut answer: impl FnMut(&str) -> Option<String>)
     say(format!("  2  {}: {risk}", access_name(Access::Operate)));
     say(format!("  3  {}: {full}", access_name(Access::Full)));
     let question = tr!(
-        "1〜3: 許可する範囲 / r: 拒否 / Enter: 何もしない > ",
+        "1〜3: 権限の選択 / r: 拒否 / Enter: 変更なし > ",
         "1-3: what it may do / r: refuse / Enter: change nothing > ",
         "1-3：允许的范围 / r：拒绝 / Enter：不做更改 > ",
         "1-3: qué puede hacer / r: rechazar / Enter: no cambiar nada > ",
@@ -517,7 +517,7 @@ fn decide(device: &RemoteDevice, mut answer: impl FnMut(&str) -> Option<String>)
             say(&risk);
             say(&full);
             say(tr!(
-                "push とマージは、同じリポジトリを使うほかの人にも影響します。\nこの端末を使える人なら、誰でも同じ操作ができます。画面ロックを設定し、紛失したときは登録を解除してください。",
+                "push とマージは、同じリポジトリのほかの利用者にも影響します。\nこのデバイスを操作できる人は、誰でも同じ操作を実行できます。画面ロックを設定し、紛失した場合は登録を解除してください。",
                 "Pushes and merges also reach the other people who use the repository.\nAnyone who can use the device can do the same. Protect it with a screen lock, and remove it if you lose it.",
                 "推送和合并也会影响使用同一仓库的其他人。\n能使用此设备的人都可以执行同样的操作。请设置锁屏，如果设备丢失，请移除它。",
                 "Los push y las fusiones también afectan a las demás personas que usan el repositorio.\nCualquiera que pueda usar el dispositivo podrá hacer lo mismo. Protégelo con un bloqueo de pantalla y, si lo pierdes, elimínalo.",
@@ -527,7 +527,7 @@ fn decide(device: &RemoteDevice, mut answer: impl FnMut(&str) -> Option<String>)
                 "Push и слияние затрагивают и других людей, работающих с репозиторием.\nТо же самое сможет сделать любой, кто пользуется устройством. Включите блокировку экрана, а при потере удалите устройство."
             ));
             let sure = tr!(
-                "この端末にフルアクセスを許可しますか？ 許可するには yes と入力してください > ",
+                "このデバイスにフルアクセスを許可しますか？ 許可するには yes と入力してください > ",
                 "Give this device full access? Type yes to give it > ",
                 "要授予此设备完全访问权限吗？输入 yes 以授予 > ",
                 "¿Dar acceso completo a este dispositivo? Escribe yes para darlo > ",
@@ -577,7 +577,7 @@ async fn approve(state_dir: &Path, device: &RemoteDevice) -> Result<()> {
         Decision::Later => {
             let later = command(state_dir, &format!("approve {}", device.id));
             tr!(
-                "まだ許可していません。あとで承認するには: {later}",
+                "承認されていません。後で承認するには: {later}",
                 "It is not let in yet. To approve it later: {later}",
                 "尚未允许。稍后批准：{later}",
                 "Aún no tiene acceso. Para aprobarlo más tarde: {later}",
@@ -598,7 +598,7 @@ async fn remove(state_dir: &Path, id: &str) -> Result<()> {
     let name = plain(&device.name);
     say(if device.computer {
         tr!(
-            "「{name}」との連携を解除しますか。相手のパソコンからも、このパソコンが外れます。",
+            "「{name}」との連携を解除しますか？ 接続先のコンピューターでも、このコンピューターの登録が解除されます。",
             "Unlink {name}? This computer is removed there too.",
             "要取消与“{name}”的关联吗？对方电脑上也会移除这台电脑。",
             "¿Desvincular {name}? Este equipo también se quitará allí.",
@@ -609,7 +609,7 @@ async fn remove(state_dir: &Path, id: &str) -> Result<()> {
         )
     } else {
         tr!(
-            "「{name}」の登録を解除しますか。もう一度使うには、コードの入力と承認が必要です。",
+            "「{name}」の登録を解除しますか？ 再度使用するには、コードの入力と承認が必要です。",
             "Unpair {name}? To use it again, it needs a new code and your approval.",
             "要取消与“{name}”的配对吗？再次使用需要重新输入代码并批准。",
             "¿Desvincular {name}? Para volver a usarlo hará falta un código nuevo y tu aprobación.",
@@ -634,7 +634,7 @@ async fn repo(state_dir: &Path, cmd: RepoCmd) -> Result<()> {
             if folders.is_empty() {
                 let add = command(state_dir, "repo add <folder>");
                 say(tr!(
-                    "フォルダーはまだありません。次で追加できます: {add}",
+                    "フォルダーがありません。追加するには: {add}",
                     "There are no folders yet. To add one: {add}",
                     "还没有文件夹。可用以下命令添加：{add}",
                     "Todavía no hay carpetas. Para añadir una: {add}",
@@ -675,7 +675,7 @@ async fn repo(state_dir: &Path, cmd: RepoCmd) -> Result<()> {
             let path = plain(&path.display().to_string());
             say(if offered {
                 tr!(
-                    "セッションや設定があるため、一覧に残ります: {path}",
+                    "セッションまたは設定が存在するため、一覧に保持されます: {path}",
                     "It stays in the list, because it has sessions or settings: {path}",
                     "因为有会话或设置，它仍会留在列表中：{path}",
                     "Sigue en la lista porque tiene sesiones o ajustes: {path}",
@@ -686,7 +686,7 @@ async fn repo(state_dir: &Path, cmd: RepoCmd) -> Result<()> {
                 )
             } else {
                 tr!(
-                    "一覧から外しました: {path}",
+                    "一覧から削除しました: {path}",
                     "Removed from the list: {path}",
                     "已从列表中移除：{path}",
                     "Quitada de la lista: {path}",
@@ -707,7 +707,7 @@ fn trusts(repo: &UntrustedRepo) -> Result<bool> {
     say(plain(&repo.path));
     say(if repo.unreadable {
         tr!(
-            "このリポジトリの Git の設定を読み取れません。このパソコンでプログラムを実行する可能性があります。",
+            "このリポジトリの Git 設定を読み取れません。このコンピューターでプログラムが実行される可能性があります。",
             "This repository's Git settings could not be read. They may run programs on this computer.",
             "无法读取此仓库的 Git 设置。它可能会在这台电脑上运行程序。",
             "No se pudo leer la configuración de Git de este repositorio. Puede ejecutar programas en este equipo.",
@@ -718,7 +718,7 @@ fn trusts(repo: &UntrustedRepo) -> Result<bool> {
         )
     } else {
         tr!(
-            "このリポジトリの Git の設定は、このパソコンでプログラムを実行します。",
+            "このリポジトリの Git 設定により、このコンピューターでプログラムが実行されます。",
             "This repository's Git settings run programs on this computer.",
             "此仓库的 Git 设置会在这台电脑上运行程序。",
             "La configuración de Git de este repositorio ejecuta programas en este equipo.",
@@ -779,7 +779,7 @@ fn needs(remote: &RemoteStatus) -> Option<String> {
     }
     if remote.tailscale == "missing" {
         return Some(tr!(
-            "Tailscale が見つかりません。このパソコンと端末にインストールし、同じアカウントでログインしてください。",
+            "Tailscale が見つかりません。このコンピューターとデバイスにインストールし、同じアカウントでログインしてください。",
             "Tailscale was not found. Install it on this computer and your device, and sign in with the same account.",
             "未找到 Tailscale。请在这台电脑和设备上安装，并用同一账号登录。",
             "No se encontró Tailscale. Instálalo en este equipo y en tu dispositivo, e inicia sesión con la misma cuenta.",
@@ -791,7 +791,7 @@ fn needs(remote: &RemoteStatus) -> Option<String> {
     }
     if remote.tailscale == "stopped" {
         return Some(tr!(
-            "Tailscale に接続していません。Tailscale を起動してログインしてください。",
+            "Tailscale に接続されていません。Tailscale を起動してログインしてください。",
             "Tailscale is not connected. Start it and sign in.",
             "Tailscale 未连接。请启动并登录。",
             "Tailscale no está conectado. Ábrelo e inicia sesión.",
@@ -803,7 +803,7 @@ fn needs(remote: &RemoteStatus) -> Option<String> {
     }
     if let Some(url) = &remote.consent {
         let hint = tr!(
-            "Tailscale で、自分の端末からの接続を許可してください。必要なのは最初の 1 回だけです。許可すると、自動で続きます。",
+            "Tailscale で、自分のデバイスからの接続を許可してください。許可が必要なのは初回のみです。許可後、自動的に続行します。",
             "Allow connections from your own devices in Tailscale. This is needed only once, and setup then continues by itself.",
             "请在 Tailscale 中允许来自自己设备的连接。只需允许一次，之后会自动继续。",
             "Permite en Tailscale las conexiones desde tus dispositivos. Solo hace falta una vez y después continúa automáticamente.",
@@ -816,7 +816,7 @@ fn needs(remote: &RemoteStatus) -> Option<String> {
     }
     if let Some(why) = &remote.refused {
         let refused = tr!(
-            "Tailscale が接続の設定を拒否しました。自動で再試行しています。",
+            "Tailscale が接続の設定を拒否しました。自動的に再試行しています。",
             "Tailscale refused the setup. Plyfold keeps trying.",
             "Tailscale 拒绝了设置。Plyfold 会继续重试。",
             "Tailscale rechazó la configuración. Plyfold lo sigue intentando.",
@@ -829,7 +829,7 @@ fn needs(remote: &RemoteStatus) -> Option<String> {
     }
     if remote.warming {
         return Some(tr!(
-            "証明書を準備しています。1 分ほどかかることがあります",
+            "証明書を準備しています。1 分程度かかる場合があります",
             "Preparing the certificate. This can take a minute",
             "正在准备证书，可能需要 1 分钟",
             "Preparando el certificado. Puede tardar un minuto",
@@ -841,7 +841,7 @@ fn needs(remote: &RemoteStatus) -> Option<String> {
     }
     remote.address.is_none().then(|| {
         tr!(
-            "Tailscale で接続できるように準備しています",
+            "Tailscale での接続を準備しています",
             "Getting ready to connect through Tailscale",
             "正在准备通过 Tailscale 连接",
             "Preparando la conexión por Tailscale",
@@ -856,7 +856,7 @@ fn needs(remote: &RemoteStatus) -> Option<String> {
 fn not_listening(port: Option<u16>, error: &str) -> String {
     let on = port.map(|port| format!(" (127.0.0.1:{port})")).unwrap_or_default();
     tr!(
-        "接続を受け付けられません{on}: {error}。自動で再試行しています",
+        "接続を受け付けられません{on}: {error}。自動的に再試行しています",
         "Cannot accept connections{on}: {error}. Plyfold keeps trying",
         "无法接受连接{on}：{error}。Plyfold 会继续重试",
         "No se pueden aceptar conexiones{on}: {error}. Plyfold lo sigue intentando",
@@ -869,7 +869,7 @@ fn not_listening(port: Option<u16>, error: &str) -> String {
 
 fn listening_line(port: u16) -> String {
     tr!(
-        "127.0.0.1:{port} で待ち受けています。外からは Tailscale だけを通して接続できます。このパソコンの Tailscale での名前は、公開の証明書ログに記録されます。",
+        "127.0.0.1:{port} で待機しています。外部からは Tailscale 経由でのみ接続できます。このコンピューターの Tailscale 上の名前は、公開の証明書ログに記録されます。",
         "Listening on 127.0.0.1:{port}. From outside it is reached through Tailscale only. This computer's Tailscale name is recorded in public certificate logs.",
         "正在监听 127.0.0.1:{port}。外部只能通过 Tailscale 连接。这台电脑的 Tailscale 名称会记录在公开的证书日志中。",
         "Escuchando en 127.0.0.1:{port}. Desde fuera solo se accede a través de Tailscale. El nombre de este equipo en Tailscale queda en registros públicos de certificados.",
@@ -899,7 +899,7 @@ pub fn keys_line(file: Option<&Path>) -> String {
         );
     };
     tr!(
-        "キーの保存先: {file}（暗号化されていません。ほかのユーザーは読めません）",
+        "キーの保存先: {file}（暗号化なし。ほかのユーザーは読み取り不可）",
         "Keys are kept in: {file} (not encrypted; other users cannot read it)",
         "密钥保存位置：{file}（未加密，其他用户无法读取）",
         "Las claves se guardan en: {file} (sin cifrar; otros usuarios no pueden leerlo)",
@@ -927,7 +927,7 @@ fn asks_line(device: &RemoteDevice) -> String {
     let name = plain(&device.name);
     if device.computer {
         return tr!(
-            "{name} が、このパソコンとの連携を求めています。",
+            "{name} が、このコンピューターとの連携を要求しています。",
             "{name} asks to be linked with this computer.",
             "{name} 请求与这台电脑关联。",
             "{name} pide vincularse con este equipo.",

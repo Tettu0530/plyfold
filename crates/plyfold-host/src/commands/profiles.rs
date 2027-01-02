@@ -224,7 +224,7 @@ pub(crate) async fn save_profile(state: &Host, form: ProfileForm, original: Opti
             edit::validate_name(&form.name, &cfg).map_err(err)?;
             if cfg.profiles.contains_key(&form.name) {
                 return Err(plyfold_i18n::tr!(
-                    "'{}' という名前のプロファイルはもうあります",
+                    "プロファイル '{}' はすでに存在します",
                     "A profile named '{}' already exists",
                     "名为 '{}' 的配置文件已存在",
                     "Ya existe un perfil llamado '{}'",
@@ -257,7 +257,7 @@ pub(crate) async fn save_profile(state: &Host, form: ProfileForm, original: Opti
             && !cfg.profiles.get(to).is_some_and(|p| p.agent == def.agent && p.uses_key())
         {
             return Err(plyfold_i18n::tr!(
-                "切り替え先には、同じエージェントで API キーかカスタムプロバイダーを使うプロファイルだけを選べます（CLI のログインのまま使うプロファイルは選べません）",
+                "切り替え先に指定できるのは、同じエージェントで API キーまたはカスタムプロバイダーを使用するプロファイルのみです（CLI のログインを使用するプロファイルは指定できません）",
                 "The fallback must be a profile of the same agent that uses an API key or a custom provider (not one that uses the CLI's own sign-in)",
                 "切换目标只能是同一智能体中使用 API 密钥或自定义提供商的配置文件（不能选择沿用 CLI 登录的配置）",
                 "El perfil alternativo debe pertenecer al mismo agente y usar una clave API o un proveedor personalizado (no uno que use el inicio de sesión propio del CLI)",
@@ -358,7 +358,7 @@ pub(crate) async fn set_profile_key(state: &Host, name: String, value: String) -
     let value = value.trim().to_string();
     if value.is_empty() {
         return Err(plyfold_i18n::tr!(
-            "キーが空です",
+            "キーを入力してください",
             "The key is empty",
             "密钥为空",
             "La clave está vacía",
@@ -373,7 +373,7 @@ pub(crate) async fn set_profile_key(state: &Host, name: String, value: String) -
         let def = cfg.profiles.get(&name).ok_or_else(|| profile_not_found(&name))?;
         let (_, account) = edit::key_account(&name, def).ok_or_else(|| {
             plyfold_i18n::tr!(
-                "このプロファイルはキーを使いません",
+                "このプロファイルはキーを使用しません",
                 "This profile does not use a key",
                 "此配置文件不使用密钥",
                 "Este perfil no usa una clave",

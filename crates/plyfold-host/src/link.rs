@@ -250,7 +250,7 @@ pub(crate) async fn link_add(state: &Arc<Host>, address: String, code: String) -
     let links = &state.links;
     let address = self::address(&address).ok_or_else(|| {
         plyfold_i18n::tr!(
-            "アドレスは https:// で始まる形で入力してください",
+            "https:// で始まるアドレスを入力してください",
             "Enter an address that starts with https://",
             "请输入以 https:// 开头的地址",
             "Introduce una dirección que empiece por https://",
@@ -264,7 +264,7 @@ pub(crate) async fn link_add(state: &Arc<Host>, address: String, code: String) -
         let known = links.links.lock().unwrap();
         if known.len() >= MAX_LINKS || known.iter().any(|l| l.address == address) {
             return Err(plyfold_i18n::tr!(
-                "このパソコンはすでに登録されています",
+                "このコンピューターはすでに登録されています",
                 "This computer is already linked",
                 "这台电脑已经关联",
                 "Este equipo ya está vinculado",
@@ -282,7 +282,7 @@ pub(crate) async fn link_add(state: &Arc<Host>, address: String, code: String) -
     }
     let Some(own) = state.remote.own_address().await else {
         return Err(plyfold_i18n::tr!(
-            "先に、このパソコンのリモートをオンにして準備が終わるまで待ってください",
+            "先にこのコンピューターのリモートを有効にし、準備が完了するまでお待ちください",
             "First turn on Remote on this computer and wait until it is ready",
             "请先开启这台电脑的远程功能，并等待准备完成",
             "Primero activa Remote en este equipo y espera a que esté listo",
@@ -357,7 +357,7 @@ async fn short_answer(mut reply: reqwest::Response) -> Option<Value> {
 
 fn code_error() -> String {
     plyfold_i18n::tr!(
-        "コードが違うか、期限が切れています。相手のパソコンで新しいコードを発行してください",
+        "コードが正しくないか、有効期限が切れています。接続先のコンピューターで新しいコードを発行してください",
         "The code is wrong or has expired. Get a new one on the other computer",
         "验证码错误或已过期。请在另一台电脑上获取新的验证码",
         "El código es incorrecto o ha caducado. Obtén uno nuevo en el otro equipo",
@@ -370,7 +370,7 @@ fn code_error() -> String {
 
 fn network_error() -> String {
     plyfold_i18n::tr!(
-        "このパソコンと同じ Tailscale ネットワークにあるパソコンだけを追加できます。アドレスを確認してください",
+        "追加できるのは、このコンピューターと同じ Tailscale ネットワーク内のコンピューターのみです。アドレスを確認してください",
         "Only computers in the same Tailscale network as this one can be added. Check the address",
         "只能添加与本机处于同一 Tailscale 网络中的电脑。请检查地址",
         "Solo se pueden añadir equipos de la misma red de Tailscale que este. Comprueba la dirección",
@@ -389,7 +389,7 @@ fn is_cookie(cookie: &str) -> bool {
 
 fn unreachable_error() -> String {
     plyfold_i18n::tr!(
-        "接続できませんでした。相手のパソコンで Plyfold のリモートと Tailscale がオンになっているか確認してください",
+        "接続できませんでした。接続先のコンピューターで、Plyfold のリモートと Tailscale が有効になっているか確認してください",
         "Could not connect. Check that Remote in Plyfold and Tailscale are on at the other computer",
         "无法连接。请确认另一台电脑上的 Plyfold 远程功能和 Tailscale 已开启",
         "No se pudo conectar. Comprueba que Remote en Plyfold y Tailscale estén activados en el otro equipo",
@@ -404,7 +404,7 @@ fn version_error(theirs: &str) -> String {
     let ours = env!("CARGO_PKG_VERSION");
     let theirs = if theirs.is_empty() { "—" } else { theirs };
     plyfold_i18n::tr!(
-        "Plyfold のバージョンが違います（このパソコン: {ours}、相手: {theirs}）。両方を同じバージョンに更新してください",
+        "Plyfold のバージョンが異なります（このコンピューター: {ours}、接続先: {theirs}）。両方を同じバージョンに更新してください",
         "The two run different versions of Plyfold (here: {ours}, there: {theirs}). Update both to the same one",
         "两台电脑的 Plyfold 版本不同（本机：{ours}，对方：{theirs}）。请更新到相同版本",
         "Las versiones de Plyfold son distintas (aquí: {ours}, allí: {theirs}). Actualiza ambas a la misma",
@@ -535,7 +535,7 @@ fn refused(status: u16, theirs: &str) -> String {
     match status {
         426 => version_error(theirs),
         401 | 403 => plyfold_i18n::tr!(
-            "相手のパソコンで、このパソコンの承認が取り消されています",
+            "接続先のコンピューターで、このコンピューターの承認が取り消されています",
             "This computer is no longer approved on the other one",
             "另一台电脑已取消对这台电脑的批准",
             "Este equipo ya no está aprobado en el otro",
@@ -545,7 +545,7 @@ fn refused(status: u16, theirs: &str) -> String {
             "Этот компьютер больше не одобрен на другом"
         ),
         404 => plyfold_i18n::tr!(
-            "この操作は、相手のパソコンで直接行ってください",
+            "この操作は、接続先のコンピューターで直接実行してください",
             "Do this on the other computer itself",
             "请在另一台电脑上直接执行此操作",
             "Haz esto directamente en el otro equipo",
@@ -631,7 +631,7 @@ pub(crate) async fn link_stream(state: &Arc<Host>, pc: String, cmd: String, args
         }
         // The connection went, and with it what ran on it
         let lost = plyfold_i18n::tr!(
-            "相手のパソコンとの接続が切れたため、終了しました",
+            "接続先のコンピューターとの接続が切断されたため、終了しました",
             "Ended because the connection to the other computer was lost",
             "与另一台电脑的连接已断开，已结束",
             "Terminó porque se perdió la conexión con el otro equipo",
@@ -817,7 +817,7 @@ impl Links {
         };
         if taken {
             return Err(plyfold_i18n::tr!(
-                "この名前は、別のパソコンに付けられています",
+                "この名前は、別のコンピューターで使用されています",
                 "Another computer already has this name",
                 "另一台电脑已使用此名称",
                 "Otro equipo ya tiene este nombre",

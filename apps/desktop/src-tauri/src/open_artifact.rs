@@ -654,7 +654,7 @@ async fn resolve(reference: &str, id: &str, mut child: tokio::process::Child) ->
 fn runtime<'a>(window: &Webview, state: &'a AppState) -> CmdResult<&'a Runtime> {
     state.artifact.as_ref().filter(|_| window.label() == "main").ok_or_else(|| {
         plyfold_i18n::tr!(
-            "アーティファクトを開く機能を使えません",
+            "アーティファクト機能を使用できません",
             "The artifact runtime is unavailable",
             "成果物运行时不可用",
             "El entorno de ejecución de artefactos no está disponible",

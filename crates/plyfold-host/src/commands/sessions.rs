@@ -403,7 +403,7 @@ pub(crate) fn rename_session(state: &Host, id: String, title: String) -> CmdResu
     let title = title.trim();
     if title.is_empty() {
         return Err(plyfold_i18n::tr!(
-            "名前が空です",
+            "名前を入力してください",
             "The name is empty",
             "名称为空",
             "El nombre está vacío",

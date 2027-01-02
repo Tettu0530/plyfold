@@ -217,7 +217,7 @@ impl Engine {
             .or_else(|| repos.iter().zip(&origins).position(|(p, at)| (origin.is_none() || at.is_none()) && same_folder(p)));
         let repo = found.map(|i| repos[i].display().to_string()).ok_or_else(|| {
             refused(plyfold_i18n::tr!(
-                "相手のパソコンの Plyfold に、このリポジトリが見つかりません。相手のパソコンで一度このリポジトリのセッションを始めてください",
+                "接続先のコンピューターの Plyfold に、このリポジトリが見つかりません。接続先のコンピューターで、このリポジトリのセッションを一度開始してください",
                 "Plyfold on the other computer does not know this repository. Start a session in it there once",
                 "另一台电脑上的 Plyfold 找不到此仓库。请先在那台电脑上用此仓库启动一次会话",
                 "Plyfold no conoce este repositorio en el otro equipo. Inicia allí una sesión en él una vez",

@@ -84,7 +84,7 @@ pub fn commit_paths(dir: &std::path::Path, message: &str, paths: Option<&[String
     let message = message.trim();
     if message.is_empty() {
         return Err(fail(plyfold_i18n::tr!(
-            "コミットのメッセージが空です",
+            "コミットメッセージを入力してください",
             "The commit message is empty",
             "提交信息为空",
             "El mensaje del commit está vacío",
@@ -105,7 +105,7 @@ pub fn commit_paths(dir: &std::path::Path, message: &str, paths: Option<&[String
             };
             if paths.is_empty() || paths.iter().any(bad) {
                 return Err(fail(plyfold_i18n::tr!(
-                    "コミットするファイルを選んでください",
+                    "コミットするファイルを選択してください",
                     "Choose the files to commit",
                     "请选择要提交的文件",
                     "Elige los archivos para el commit",
@@ -198,7 +198,7 @@ pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError
     // Checked before the other refusals: a rebase leaves HEAD detached, which would otherwise hide the conflict
     if crate::remote::conflict(&wt.repo).is_some() {
         return Err(fail(plyfold_i18n::tr!(
-            "元のリポジトリでマージかリベースが途中で止まっています。先に終えるか中止してください",
+            "元のリポジトリで、マージまたはリベースが途中で停止しています。先に完了または中止してください",
             "A merge or rebase is still in progress in the original repository. Finish or abort it first",
             "原仓库中有合并或变基尚未完成。请先完成或中止它",
             "Hay una fusión o un rebase en curso en el repositorio original. Termínalo o cancélalo primero",
@@ -210,7 +210,7 @@ pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError
     }
     if st.dirty {
         return Err(fail(plyfold_i18n::tr!(
-            "コミットしていない変更があります。先にコミットしてください",
+            "未コミットの変更があります。先にコミットしてください",
             "There are uncommitted changes. Commit them first",
             "有未提交的更改。请先提交",
             "Hay cambios sin confirmar. Haz commit primero",
@@ -234,7 +234,7 @@ pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError
     }
     let target = st.target.ok_or_else(|| {
         fail(plyfold_i18n::tr!(
-            "元のリポジトリの HEAD がブランチを指していないので、マージ先が決まりません",
+            "元のリポジトリの HEAD がブランチを指していないため、マージ先を特定できません",
             "The original repository's HEAD is not on a branch, so there is no merge target",
             "原仓库的 HEAD 不在分支上，无法确定合并目标",
             "El HEAD del repositorio original no está en una rama, por lo que no hay destino de fusión",
@@ -247,7 +247,7 @@ pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError
     if let Some(shown) = shown.filter(|s| *s != target) {
         let now = &target;
         return Err(fail(plyfold_i18n::tr!(
-            "マージ先が {shown} から {now} に変わっています。確認してからもう一度マージしてください",
+            "マージ先が {shown} から {now} に変更されています。確認してから再度マージしてください",
             "The branch to merge into changed from {shown} to {now}. Check it, then merge again",
             "合并目标已从 {shown} 变为 {now}。请确认后再次合并",
             "La rama de destino cambió de {shown} a {now}. Compruébala y vuelve a fusionar",
@@ -262,7 +262,7 @@ pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError
     if wt.base_branch.is_some() && st.checked_out.as_deref() != Some(target.as_str()) {
         let current = st.checked_out.clone().unwrap_or_else(|| "HEAD".into());
         return Err(fail(plyfold_i18n::tr!(
-            "元のフォルダーでは {current} がチェックアウトされているので、マージしません。{target} にマージするには、元のフォルダーで {target} をチェックアウトしてください",
+            "元のフォルダーで {current} がチェックアウトされているため、マージできません。{target} にマージするには、元のフォルダーで {target} をチェックアウトしてください",
             "The original folder has {current} checked out, so nothing was merged. To merge into {target}, check out {target} in the original folder",
             "原文件夹当前检出的是 {current}，因此未合并。要合并到 {target}，请先在原文件夹中检出 {target}",
             "La carpeta original tiene {current} activa, así que no se fusionó nada. Para fusionar en {target}, cambia a {target} en la carpeta original",
@@ -288,7 +288,7 @@ pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError
     if let Err(e) = git(&wt.repo, &["merge", "--no-ff", "--no-edit", "-m", &msg, &wt.branch]) {
         if !undo_merge_of(&wt.repo, &wt.branch) {
             return Err(fail(plyfold_i18n::tr!(
-                "{target} にマージできませんでした。元のリポジトリでマージが途中のままです。元のリポジトリで終えるか中止してください。\n{e}",
+                "{target} にマージできませんでした。元のリポジトリでマージが完了していません。元のリポジトリで完了または中止してください。\n{e}",
                 "Could not merge into {target}. A merge is still in progress in the original repository. Finish or abort it there.\n{e}",
                 "无法合并到 {target}。原仓库中有合并尚未完成。请在原仓库中完成或中止它。\n{e}",
                 "No se pudo fusionar en {target}. Hay una fusión en curso en el repositorio original. Termínala o cancélala allí.\n{e}",
@@ -299,7 +299,7 @@ pub fn merge(wt: &Worktree, shown: Option<&str>) -> Result<String, WorktreeError
             )));
         }
         return Err(fail(plyfold_i18n::tr!(
-            "{target} にマージできませんでした。変更がぶつかったか、元のリポジトリに未コミットの変更があります。元のリポジトリはマージ前の状態に戻しました。\n{e}",
+            "{target} にマージできませんでした。変更が競合しているか、元のリポジトリに未コミットの変更があります。元のリポジトリはマージ前の状態に戻しました。\n{e}",
             "Could not merge into {target}. The changes conflict, or the original repository has uncommitted changes. The original repository was restored to its state before the merge.\n{e}",
             "无法合并到 {target}。更改存在冲突，或原仓库有未提交的更改。原仓库已恢复到合并前的状态。\n{e}",
             "No se pudo fusionar en {target}. Los cambios entran en conflicto o el repositorio original tiene cambios sin confirmar. El repositorio original se restauró a su estado anterior a la fusión.\n{e}",
@@ -333,7 +333,7 @@ pub(crate) fn gh_missing(os: &str) -> String {
         "windows" => "winget install --id GitHub.cli",
         _ => {
             return plyfold_i18n::tr!(
-                "gh（GitHub CLI）が見つかりません。https://cli.github.com の手順で入れて、gh auth login してください",
+                "gh（GitHub CLI）が見つかりません。https://cli.github.com の手順でインストールし、gh auth login を実行してください",
                 "gh (GitHub CLI) not found. Install it from https://cli.github.com, then run gh auth login",
                 "找不到 gh（GitHub CLI）。请按 https://cli.github.com 的说明安装，然后运行 gh auth login",
                 "No se encontró gh (GitHub CLI). Instálalo desde https://cli.github.com y luego ejecuta gh auth login",
@@ -345,7 +345,7 @@ pub(crate) fn gh_missing(os: &str) -> String {
         }
     };
     plyfold_i18n::tr!(
-        "gh（GitHub CLI）が見つかりません。{install} で入れて、gh auth login してください",
+        "gh（GitHub CLI）が見つかりません。{install} でインストールし、gh auth login を実行してください",
         "gh (GitHub CLI) not found. Install it with {install}, then run gh auth login",
         "找不到 gh（GitHub CLI）。请用 {install} 安装，然后运行 gh auth login",
         "No se encontró gh (GitHub CLI). Instálalo con {install} y luego ejecuta gh auth login",
@@ -364,7 +364,7 @@ pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<Strin
     }
     if st.dirty {
         return Err(fail(plyfold_i18n::tr!(
-            "コミットしていない変更があります。先にコミットしてください",
+            "未コミットの変更があります。先にコミットしてください",
             "There are uncommitted changes. Commit them first",
             "有未提交的更改。请先提交",
             "Hay cambios sin confirmar. Haz commit primero",
@@ -376,7 +376,7 @@ pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<Strin
     }
     if st.commits == 0 {
         return Err(fail(plyfold_i18n::tr!(
-            "PR にするコミットがありません",
+            "PR の対象となるコミットがありません",
             "No commits for a PR",
             "没有可用于创建 PR 的提交",
             "No hay commits para un PR",
@@ -394,7 +394,7 @@ pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<Strin
         }
         crate::remote::GhStatus::NoRemote => {
             return Err(fail(plyfold_i18n::tr!(
-                "このリポジトリには origin がありません",
+                "このリポジトリには origin が設定されていません",
                 "This repository has no origin remote",
                 "此仓库没有 origin",
                 "Este repositorio no tiene un remoto origin",
@@ -406,7 +406,7 @@ pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<Strin
         }
         crate::remote::GhStatus::SignedOut { host } => {
             return Err(fail(plyfold_i18n::tr!(
-                "gh が {host} にログインしていません。ターミナルで gh auth login --hostname {host} を実行してから、もう一度試してください",
+                "gh が {host} にログインしていません。ターミナルで gh auth login --hostname {host} を実行してから、再試行してください",
                 "gh is not signed in to {host}. Run gh auth login --hostname {host} in a terminal, then try again",
                 "gh 未登录 {host}。请在终端运行 gh auth login --hostname {host}，然后重试",
                 "gh no ha iniciado sesión en {host}. Ejecuta gh auth login --hostname {host} en una terminal y vuelve a intentarlo",
@@ -419,7 +419,7 @@ pub fn create_pr(wt: &Worktree, title: &str, body: Option<&str>) -> Result<Strin
     }
     git(&wt.path, &["push", "-q", "-u", "origin", &crate::remote::branch_ref(&wt.branch)])?;
     let default_body = plyfold_i18n::tr!(
-        "Plyfold のセッションで作った変更です。",
+        "Plyfold のセッションで作成した変更です。",
         "Changes made in a Plyfold session.",
         "在 Plyfold 会话中做出的更改。",
         "Cambios realizados en una sesión de Plyfold.",
@@ -466,7 +466,7 @@ pub fn open_path_in_editor(path: &std::path::Path, prefer: &str) -> Result<Strin
     if let Some((cmd, name)) = editors.iter().find(|(c, _)| *c == prefer) {
         if !has(cmd) {
             return Err(fail(plyfold_i18n::tr!(
-                "{name} のコマンド（{cmd}）が見つかりません。設定でエディタを選び直してください",
+                "{name} のコマンド（{cmd}）が見つかりません。設定でエディターを変更してください",
                 "{name} command ({cmd}) not found. Choose another editor in Settings",
                 "找不到 {name} 的命令（{cmd}）。请在设置中重新选择编辑器",
                 "No se encontró el comando de {name} ({cmd}). Elige otro editor en Configuración",

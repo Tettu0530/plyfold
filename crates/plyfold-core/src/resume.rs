@@ -37,7 +37,7 @@ impl Engine {
         inner.notice(
             id,
             plyfold_i18n::tr!(
-                "{} のキーが上限に達したので、{to} に切り替えて同じ指示を送り直します",
+                "{} の API キーが利用上限に達したため、{to} に切り替えて同じプロンプトを再送信します",
                 "{}'s key hit its limit, so the session continues with {to} and sends the prompt again",
                 "{} 的密钥已达到上限，因此切换到 {to} 并重新发送同一指令",
                 "La clave de {} alcanzó su límite, por lo que la sesión continúa con {to} y vuelve a enviar la instrucción",
@@ -92,7 +92,7 @@ impl Engine {
                 _ => inner.notice_warn(
                     id,
                     plyfold_i18n::tr!(
-                        "片方のプロファイルが通常の設定を使うため、会話のファイルを写せません。エージェントが会話を開けないときは、新しい会話で続けます",
+                        "一方のプロファイルが既定の設定を使用しているため、会話のファイルをコピーできません。エージェントが会話を開けない場合は、新しい会話で続行します",
                         "One of the profiles uses the usual config, so the conversation's files cannot be copied; if the agent cannot open the conversation, it continues in a new one",
                         "其中一个配置文件使用常规设置，因此无法复制对话文件；如果智能体无法打开该对话，将在新对话中继续",
                         "Uno de los perfiles usa la configuración habitual, por lo que no se pueden copiar los archivos de la conversación; si el agente no puede abrir la conversación, continuará en una nueva",
@@ -144,7 +144,7 @@ impl Engine {
                 inner.notice(
                     id,
                     plyfold_i18n::tr!(
-                        "同じ指示が利用上限に {MAX_RESUMES} 回続けて当たったので、自動での再開をやめました",
+                        "同じプロンプトが {MAX_RESUMES} 回連続で利用上限に達したため、自動再開を停止しました",
                         "The same prompt hit a limit {MAX_RESUMES} times in a row, so it is no longer resumed by itself",
                         "同一指令连续 {MAX_RESUMES} 次遇到用量上限，已停止自动继续",
                         "La misma instrucción alcanzó un límite {MAX_RESUMES} veces seguidas, por lo que ya no se reanudará automáticamente",
@@ -162,7 +162,7 @@ impl Engine {
             id,
             if found.is_some() {
                 plyfold_i18n::tr!(
-                    "利用上限に達しました。{when} に上限が解けるので、同じキーで自動で再開します",
+                    "利用上限に達しました。上限が解除される {when} に、同じ API キーで自動的に再開します",
                     "Hit a usage limit. It lifts at {when}, when the session resumes with the same key",
                     "已达到用量上限。上限将于 {when} 解除，届时会用同一密钥自动继续",
                     "Se alcanzó un límite de uso. Se levantará a las {when}, momento en que la sesión se reanudará con la misma clave",
@@ -173,7 +173,7 @@ impl Engine {
                 )
             } else {
                 plyfold_i18n::tr!(
-                    "利用上限に達しました。解ける時刻がわからないので、{when} に同じキーで試します",
+                    "利用上限に達しました。解除時刻を取得できないため、{when} に同じ API キーで再試行します",
                     "Hit a usage limit. When it lifts is not known, so the session tries again with the same key at {when}",
                     "已达到用量上限。不知道何时解除，将于 {when} 用同一密钥重试",
                     "Se alcanzó un límite de uso. No se sabe cuándo se levantará, por lo que la sesión volverá a intentarlo con la misma clave a las {when}",
@@ -228,7 +228,7 @@ impl Engine {
             inner.notice_ok(
                 id,
                 plyfold_i18n::tr!(
-                    "利用上限が解けたので、再開します",
+                    "利用上限が解除されたため、再開します",
                     "The limit has lifted; resuming",
                     "上限已解除，正在继续",
                     "El límite se ha levantado; reanudando",
@@ -256,7 +256,7 @@ impl Engine {
             inner.notice_err(
                 id,
                 plyfold_i18n::tr!(
-                    "自動で再開できませんでした: {e}",
+                    "自動再開に失敗しました: {e}",
                     "Could not resume by itself: {e}",
                     "无法自动继续：{e}",
                     "No se pudo reanudar automáticamente: {e}",
@@ -288,7 +288,7 @@ impl Engine {
             self.inner.notice(
                 id,
                 plyfold_i18n::tr!(
-                    "自動の再開を取り消しました",
+                    "自動再開をキャンセルしました",
                     "The automatic resume was cancelled",
                     "已取消自动继续",
                     "Se canceló la reanudación automática",

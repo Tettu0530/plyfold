@@ -155,7 +155,7 @@ fn available(record: &SessionRecord) -> bool {
 
 fn unavailable() -> CoreError {
     CoreError::SessionMessage(plyfold_i18n::tr!(
-        "このセッションには現在メッセージを送れません。",
+        "このセッションには現在メッセージを送信できません。",
         "This session cannot receive messages right now.",
         "当前无法向该会话发送消息。",
         "Esta sesión no puede recibir mensajes en este momento.",
@@ -178,7 +178,7 @@ pub struct MentionedProfile {
 
 fn cannot_delegate() -> CoreError {
     CoreError::SessionMessage(plyfold_i18n::tr!(
-        "プロファイルに作業を任せられるのは、リポジトリで動くコーディングセッションだけです。",
+        "プロファイルに作業を委任できるのは、リポジトリを使用するコーディングセッションのみです。",
         "Only a coding session in a repository can hand work to a profile.",
         "只有在仓库中运行的编码会话才能把工作交给配置文件。",
         "Solo una sesión de programación en un repositorio puede encargar trabajo a un perfil.",
@@ -538,7 +538,7 @@ impl Engine {
             self.inner.notice_warn(
                 &from.id,
                 plyfold_i18n::tr!(
-                    "「{}」はメッセージを受け取りませんでした",
+                    "「{}」がメッセージの受信を拒否しました",
                     "{} did not take the message",
                     "{} 未接收该消息",
                     "{} no recibió el mensaje",
@@ -556,7 +556,7 @@ impl Engine {
             self.inner.notice_warn(
                 &from.id,
                 plyfold_i18n::tr!(
-                    "「{}」にメッセージを届けられませんでした: {error}",
+                    "「{}」にメッセージを配信できませんでした: {error}",
                     "Could not deliver the message to {}: {error}",
                     "无法将消息送达 {}：{error}",
                     "No se pudo entregar el mensaje a {}: {error}",

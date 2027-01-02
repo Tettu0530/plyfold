@@ -65,7 +65,7 @@ pub enum StoreError {
     ComparisonNotFound,
     #[error("{}", plyfold_i18n::tr!("比較の検証結果のエラー: {}", "Comparison verification error: {}", "候选验证结果错误：{}", "Error de verificación de la comparación: {}", "Erro de verificação da comparação: {}", "Erreur de vérification de la comparaison : {}", "비교 확인 오류: {0}", "Ошибка при сравнении: {0}", .0))]
     ComparisonVerification(#[from] serde_json::Error),
-    #[error("{}", plyfold_i18n::tr!("ディレクトリを作れません: {}", "Cannot create the directory: {}", "无法创建目录：{}", "No se puede crear el directorio: {}", "Não é possível criar o diretório: {}", "Impossible de créer le répertoire : {}", "{0} 디렉터리를 생성할 수 없습니다", "Невозможно создать каталог: {0}", .0))]
+    #[error("{}", plyfold_i18n::tr!("ディレクトリを作成できません: {}", "Cannot create the directory: {}", "无法创建目录：{}", "No se puede crear el directorio: {}", "Não é possível criar o diretório: {}", "Impossible de créer le répertoire : {}", "{0} 디렉터리를 생성할 수 없습니다", "Невозможно создать каталог: {0}", .0))]
     Io(#[from] std::io::Error),
 }
 

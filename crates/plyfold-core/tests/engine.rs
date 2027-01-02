@@ -1512,7 +1512,7 @@ async fn keyed_profile_secret_is_redacted_in_log_and_launch_failure_is_reported(
         eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.join("nope"), worktree: true, ..Default::default() }).await;
     assert!(err.is_err());
     let failed = eng.store().list_sessions().unwrap().into_iter().find(|r| r.status == Status::Error).unwrap();
-    assert!(eng.store().events(&failed.id, None, 100).unwrap().iter().any(|e| e.payload.contains("作業場所を用意できません")));
+    assert!(eng.store().events(&failed.id, None, 100).unwrap().iter().any(|e| e.payload.contains("ワークスペースを準備できません")));
 }
 
 #[tokio::test]

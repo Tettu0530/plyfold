@@ -227,7 +227,7 @@ impl Inner {
         self.notice_err(
             id,
             plyfold_i18n::tr!(
-                "作業場所を用意できません: {e}",
+                "ワークスペースを準備できません: {e}",
                 "Cannot prepare the workspace: {e}",
                 "无法准备工作区：{e}",
                 "No se puede preparar el espacio de trabajo: {e}",

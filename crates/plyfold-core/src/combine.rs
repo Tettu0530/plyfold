@@ -27,7 +27,7 @@ impl Engine {
         let (source, source_wt) = self.comparison_worktree(source_id)?;
         if base.run_group != source.run_group || base_wt.repo != source_wt.repo || base_wt.base != source_wt.base || base_wt.path == source_wt.path {
             return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
-                "同じ比較内から、同じコミットを起点にした別々の候補を選んでください",
+                "同じ比較に含まれ、同じコミットを起点とする、異なる候補を選択してください",
                 "Choose different candidates in the same comparison that started from the same commit",
                 "请选择同一比较中从同一提交开始的不同候选",
                 "Elige distintos candidatos de la misma comparación que hayan partido del mismo commit",

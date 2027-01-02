@@ -347,7 +347,7 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
         && (m.len() > 200 || m.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '\\'))
     {
         return Err(ProfileError::Form(plyfold_i18n::tr!(
-            "モデル名に空白や引用符は使えません",
+            "モデル名に空白と引用符は使用できません",
             "A model name has no spaces or quotes",
             "模型名称不能包含空格或引号",
             "El nombre del modelo no puede tener espacios ni comillas",
@@ -381,7 +381,7 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
             })?;
             if !(url.starts_with("https://") || url.starts_with("http://")) {
                 return Err(ProfileError::Form(plyfold_i18n::tr!(
-                    "ベース URL は http:// か https:// で始めてください",
+                    "ベース URL は http:// または https:// で始まる必要があります",
                     "The base URL must start with http:// or https://",
                     "Base URL 必须以 http:// 或 https:// 开头",
                     "La URL base debe empezar con http:// o https://",
@@ -427,7 +427,7 @@ pub fn to_def(form: &ProfileForm, existing: Option<&ProfileDef>) -> Result<Profi
     if config_dir.is_some() && def.isolate {
         // A custom provider written for Codex or OpenCode lives in a directory of Plyfold's own
         return Err(ProfileError::Form(plyfold_i18n::tr!(
-            "このプロファイルの設定は専用ディレクトリに書き込むため、既存の設定ディレクトリとは併用できません",
+            "このプロファイルの設定は専用ディレクトリに保存されるため、既存の設定ディレクトリとは併用できません",
             "This profile's settings are written to a directory of its own, so it cannot use an existing config directory",
             "此配置文件的设置会写入专用目录，因此不能与现有设置目录一起使用",
             "La configuración de este perfil se guarda en su propio directorio, por lo que no puede usar un directorio de configuración existente",
@@ -454,7 +454,7 @@ pub fn key_account(name: &str, def: &ProfileDef) -> Option<(String, String)> {
 pub fn validate_name(name: &str, config: &Config) -> Result<(), ProfileError> {
     if name.is_empty() || name.len() > 40 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(ProfileError::Form(plyfold_i18n::tr!(
-            "名前は英数字と - _ だけで、40 文字までにしてください",
+            "名前は、英数字と - _ を使用して 40 文字以内で入力してください",
             "Use only letters, digits, - and _ in the name, up to 40 characters",
             "名称只能包含字母、数字、- 和 _，且不超过 40 个字符",
             "Usa solo letras, dígitos, - y _ en el nombre, hasta 40 caracteres",
@@ -466,7 +466,7 @@ pub fn validate_name(name: &str, config: &Config) -> Result<(), ProfileError> {
     }
     if config.agents.contains_key(name) {
         return Err(ProfileError::Form(plyfold_i18n::tr!(
-            "'{name}' はエージェントの名前なので使えません",
+            "'{name}' はエージェント名と重複するため使用できません",
             "'{name}' is an agent name and cannot be used",
             "'{name}' 是智能体的名称，不能使用",
             "'{name}' es el nombre de un agente y no se puede usar",
@@ -531,7 +531,7 @@ pub fn save_profile(path: &Path, name: &str, def: &ProfileDef, original: Option<
     }
     let profiles = doc["profiles"].as_table_mut().ok_or_else(|| {
         ProfileError::Form(plyfold_i18n::tr!(
-            "profiles が表ではありません",
+            "profiles がテーブルではありません",
             "profiles is not a table",
             "profiles 不是表",
             "profiles no es una tabla",
@@ -570,7 +570,7 @@ pub fn upsert_agent(path: &Path, id: &str, def: &crate::AgentDef) -> Result<(), 
     }
     let agents = doc["agents"].as_table_mut().ok_or_else(|| {
         ProfileError::Form(plyfold_i18n::tr!(
-            "agents が表ではありません",
+            "agents がテーブルではありません",
             "agents is not a table",
             "agents 不是表",
             "agents no es una tabla",
@@ -626,7 +626,7 @@ pub fn set_daily_limit(path: &Path, name: &str, limit: &DailyLimit) -> Result<()
     }
     let limits = doc["daily_limits"].as_table_mut().ok_or_else(|| {
         ProfileError::Form(plyfold_i18n::tr!(
-            "daily_limits が表ではありません",
+            "daily_limits がテーブルではありません",
             "daily_limits is not a table",
             "daily_limits 不是表",
             "daily_limits no es una tabla",

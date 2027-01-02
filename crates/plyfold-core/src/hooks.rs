@@ -265,7 +265,7 @@ impl Engine {
             let reason: String = reason.chars().take(500).collect();
             let name = run.plugin;
             return Err(CoreError::Plugin(plyfold_i18n::tr!(
-                "プラグイン「{name}」がマージを止めました: {reason}",
+                "プラグイン「{name}」がマージを中止しました: {reason}",
                 "The plugin \"{name}\" stopped the merge: {reason}",
                 "插件“{name}”阻止了合并：{reason}",
                 "El plugin «{name}» detuvo la fusión: {reason}",

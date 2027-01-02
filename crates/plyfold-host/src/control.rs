@@ -137,7 +137,7 @@ fn socket_path(data_dir: &Path) -> io::Result<PathBuf> {
     short.filter(|p| p.is_absolute() && p.as_os_str().len() <= MAX_PATH).ok_or_else(|| {
         let path = path.display();
         io::Error::other(tr!(
-            "パスが長すぎて、サーバーの操作用のソケットを作れません: {path}。--state-dir でもっと短いパスを指定してください",
+            "パスが長すぎるため、サーバーの制御用ソケットを作成できません: {path}。--state-dir で、より短いパスを指定してください",
             "The path is too long for the socket that controls the server: {path}. Choose a shorter one with --state-dir",
             "路径过长，无法创建用于控制服务器的套接字：{path}。请用 --state-dir 指定更短的路径",
             "La ruta es demasiado larga para el socket que controla el servidor: {path}. Elige una más corta con --state-dir",
@@ -179,7 +179,7 @@ async fn answer(mut stream: UnixStream, host: &Arc<Host>, server: Server, own: u
         Ok(ask) => carry_out(host, server, ask).await,
         // Without the parser's words, which may quote a key. The two programs are of different versions, most likely
         Err(_) => Err(tr!(
-            "サーバーはこの操作に対応していません。サーバーを再起動して、同じバージョンにしてください",
+            "サーバーがこの操作に対応していません。サーバーを再起動して、バージョンを一致させてください",
             "The server does not know this command. Restart it so that both are the same version",
             "服务器不支持此操作。请重启服务器，使两者版本一致",
             "El servidor no conoce esta orden. Reinícialo para que ambos tengan la misma versión",
@@ -267,7 +267,7 @@ fn value(from: impl Serialize) -> CmdResult<Value> {
 
 fn no_device(id: &str) -> String {
     tr!(
-        "この ID の端末はありません: {id}",
+        "この ID のデバイスはありません: {id}",
         "There is no device with this ID: {id}",
         "没有此 ID 的设备：{id}",
         "No hay ningún dispositivo con este ID: {id}",
@@ -320,7 +320,7 @@ async fn ask_through<T: DeserializeOwned>(mut stream: UnixStream, ask: &Ask, own
     let failed = |error: io::Error| AskError::Failed(error.to_string());
     if stream.peer_cred().map_err(failed)?.uid() != own {
         return Err(AskError::Failed(tr!(
-            "サーバーは別のユーザーが動かしています。サーバーと同じユーザーで実行してください",
+            "サーバーは別のユーザーが実行しています。サーバーと同じユーザーで実行してください",
             "The server runs as another user. Run this as the same user as the server",
             "服务器由其他用户运行。请以与服务器相同的用户运行此命令",
             "El servidor lo ejecuta otro usuario. Ejecuta esto con el mismo usuario que el servidor",

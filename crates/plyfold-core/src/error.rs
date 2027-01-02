@@ -22,7 +22,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "日次集計の開始時刻を決められません: {}",
+            "日次集計の開始時刻を特定できません: {}",
             "Cannot determine the start of the day for usage limits: {}",
             "无法确定用量上限的每日开始时间：{}",
             "No se puede determinar el inicio del día para los límites de uso: {}",
@@ -52,7 +52,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "質問にある選択肢を選んでください",
+            "質問にある選択肢を選択してください",
             "Select an option from the question",
             "请选择问题中的一个选项",
             "Selecciona una opción de la pregunta",
@@ -64,7 +64,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "サイドチャットとレビューのモードは変えられません（ワークスペースの編集を防ぐため）",
+            "サイドチャットとレビューのモードは変更できません（ワークスペースの編集を防ぐため）",
             "The mode of a side chat or reviewer cannot be changed (it keeps workspace files from being edited)",
             "侧边对话和审查会话的模式不能更改（以防编辑工作区文件）",
             "No se puede cambiar el modo de un chat lateral o revisor (evita que se editen los archivos del espacio de trabajo)",
@@ -76,7 +76,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "セッション {} のエージェントは動いていません",
+            "セッション {} のエージェントは実行されていません",
             "The agent for session {} is not running",
             "会话 {} 的智能体未在运行",
             "El agente de la sesión {} no está en ejecución",
@@ -91,7 +91,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "セッション {} のエージェントはもう動いています",
+            "セッション {} のエージェントはすでに実行中です",
             "The agent for session {} is already running",
             "会话 {} 的智能体已在运行",
             "El agente de la sesión {} ya está en ejecución",
@@ -104,7 +104,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "セッション {} はターンの途中です",
+            "セッション {} はターンの実行中です",
             "Session {} is in the middle of a turn",
             "会话 {} 的轮次尚未结束",
             "La sesión {} está en medio de un turno",
@@ -117,7 +117,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "権限確認 {} は見つかりません（すでに返事済みか、ターンが終わっています）",
+            "権限確認 {} が見つかりません（回答済みか、ターンが終了しています）",
             "Permission request {} not found (already answered, or the turn has ended)",
             "找不到权限请求 {}（已答复，或轮次已结束）",
             "No se encontró la solicitud de permiso {} (ya respondida o el turno terminó)",
@@ -142,7 +142,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "このコマンドはバックグラウンドに移せませんでした。すでに終わったか、移せない種類のコマンドです",
+            "このコマンドをバックグラウンドに移動できませんでした。すでに終了しているか、移動に対応していないコマンドです",
             "This command could not be moved to the background. It has already ended, or it is of a kind that cannot be moved",
             "无法将此命令移到后台。它已经结束，或属于不能移动的类型",
             "No se pudo pasar este comando a segundo plano. Ya terminó o es de un tipo que no se puede mover",
@@ -156,7 +156,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "セッション {} には作業場所がありません",
+            "セッション {} にはワークスペースがありません",
             "Session {} has no workspace",
             "会话 {} 没有工作区",
             "La sesión {} no tiene espacio de trabajo",
@@ -169,7 +169,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "このセッションの作業フォルダーは移せません。移せるのは、worktree を使わずフォルダーで直接作業しているセッションだけです",
+            "このセッションの作業ディレクトリは変更できません。変更できるのは、worktree を使用せず、フォルダーで直接作業するセッションのみです",
             "This session's folder cannot be changed. Only a session working in a folder directly, without a worktree, can move",
             "无法更改此会话的文件夹。只有不使用 worktree、直接在文件夹中工作的会话才能移动",
             "No se puede cambiar la carpeta de esta sesión. Solo puede moverse una sesión que trabaja directamente en una carpeta, sin worktree",
@@ -183,7 +183,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "このエージェントは会話を開き直せない (session/load がない) ので、作業フォルダーを移せません",
+            "このエージェントは会話の再読み込み（session/load）に対応していないため、作業ディレクトリを変更できません",
             "This agent cannot reopen a conversation (no session/load), so its folder cannot be changed",
             "此智能体无法重新打开对话（不支持 session/load），因此无法更改其文件夹",
             "Este agente no puede reabrir una conversación (sin session/load), así que no se puede cambiar su carpeta",
@@ -204,7 +204,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "作業中か、回答待ちや裏で動いている作業があるため、コンテキストをリセットできません。終わるのを待つか、停止してからもう一度試してください",
+            "実行中の処理、回答待ちの項目、またはバックグラウンドの処理があるため、コンテキストをリセットできません。完了を待つか、停止してから再試行してください",
             "Cannot reset the context while the session is working, waiting for an answer or has work in the background. Wait for it to end or stop it, then try again",
             "会话正在工作、等待答复或有后台任务，无法重置上下文。请等待其结束或先停止，然后重试",
             "No se puede restablecer el contexto mientras la sesión trabaja, espera una respuesta o tiene tareas en segundo plano. Espera a que termine o detenla e inténtalo de nuevo",
@@ -219,7 +219,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "引き継ぎのメモを受け取れませんでした。会話はそのままです",
+            "引き継ぎメモを取得できませんでした。会話は変更されていません",
             "No handoff note came back. The conversation is unchanged",
             "未收到交接说明。对话保持不变",
             "No se recibió ninguna nota de traspaso. La conversación no ha cambiado",
@@ -249,7 +249,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "{} の Git の設定は、このパソコンでプログラムを実行します。使うには、このパソコンの Plyfold で新しいセッションのフォルダーに選び、信頼してください",
+            "{} の Git 設定により、このコンピューターでプログラムが実行されます。使用するには、このコンピューターの Plyfold で新しいセッションのフォルダーとして選択し、信頼してください",
             "The Git settings of {} run programs on this computer. To use it, choose it as the folder of a new session in Plyfold on this computer and trust it",
             "{} 的 Git 设置会在这台电脑上运行程序。要使用它，请在这台电脑的 Plyfold 中将其选为新会话的文件夹并信任它",
             "La configuración de Git de {} ejecuta programas en este equipo. Para usarlo, elígelo como carpeta de una sesión nueva en Plyfold en este equipo y confía en él",
@@ -264,7 +264,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "比べられる実行が 2 つ以上ありません",
+            "比較可能な実行が 2 件以上必要です",
             "There are not two runs to compare",
             "没有两个可比较的运行",
             "No hay dos ejecuciones para comparar",
@@ -289,7 +289,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "添えたものを読めません: {}",
+            "添付ファイルを読み取れません: {}",
             "Cannot read the attachment: {}",
             "无法读取附件：{}",
             "No se puede leer el archivo adjunto: {}",
@@ -304,7 +304,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "このエージェントは分岐に対応していません",
+            "このエージェントはフォークに対応していません",
             "This agent cannot fork a session",
             "此智能体不支持分叉会话",
             "Este agente no puede bifurcar una sesión",
@@ -329,7 +329,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "セッション {} の作業場所ではエージェントが動いています。止めてから分岐するか、新しい worktree で分岐してください",
+            "セッション {} のワークスペースでエージェントが実行中です。停止してからフォークするか、新しい worktree にフォークしてください",
             "An agent is running in session {}'s workspace. Stop it and fork again, or fork into a new worktree",
             "会话 {} 的工作区里有智能体在运行。请先停止再分叉，或在新 worktree 中分叉",
             "Hay un agente ejecutándose en el espacio de trabajo de la sesión {}. Detenlo y vuelve a bifurcar, o bifurca en un nuevo worktree",
@@ -342,7 +342,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "この worktree は別のセッションも使っています。そちらのセッションを消すまで、変更は破棄できません",
+            "この worktree は別のセッションでも使用されています。そのセッションを削除するまで、変更は破棄できません",
             "Another session still uses this worktree, so these changes cannot be discarded yet",
             "另一个会话仍在使用此 worktree，因此现在不能放弃这些更改",
             "Otra sesión todavía usa este worktree, por lo que estos cambios aún no se pueden descartar",
@@ -354,7 +354,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "このエージェントは会話の一覧に対応していません",
+            "このエージェントは会話の一覧表示に対応していません",
             "This agent cannot list its conversations",
             "此智能体不支持列出会话",
             "Este agente no puede listar sus conversaciones",
@@ -378,7 +378,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "エージェントの側にこの会話の記録がありません",
+            "エージェント側に、この会話の記録がありません",
             "The agent has no record of this conversation",
             "智能体端没有此对话的记录",
             "El agente no tiene registro de esta conversación",
@@ -390,7 +390,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "この会話はもう Plyfold にあります",
+            "この会話はすでに Plyfold に存在します",
             "This conversation is already in Plyfold",
             "此对话已在 Plyfold 中",
             "Esta conversación ya está en Plyfold",
@@ -403,7 +403,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "この会話は、Claude Code のバックグラウンドで実行中のため引き継げません。`claude attach {0}` で開くか、`claude stop {0}` で止めてから、もう一度試してください",
+            "この会話は、Claude Code のバックグラウンドで実行中のため引き継げません。`claude attach {0}` で開くか、`claude stop {0}` で停止してから、再試行してください",
             "This conversation is running in Claude Code's background, so it cannot be continued here. Open it with `claude attach {0}` or stop it with `claude stop {0}`, then try again",
             "此对话正在 Claude Code 的后台运行，无法在此继续。请用 `claude attach {0}` 打开，或用 `claude stop {0}` 停止后再试",
             "Esta conversación se está ejecutando en segundo plano en Claude Code, por lo que no puede continuar aquí. Ábrela con `claude attach {0}` o detenla con `claude stop {0}`, e inténtalo de nuevo",
@@ -416,7 +416,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "ファイルを巻き戻せるのは worktree のセッションだけです",
+            "ファイルを巻き戻せるのは、worktree を使用するセッションのみです",
             "Files can only be rewound in a worktree session",
             "只有 worktree 会话才能回退文件",
             "Solo se pueden rebobinar los archivos en una sesión con worktree",
@@ -430,7 +430,7 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
-            "セッション {} の作業場所ではエージェントが動いています。止めてから巻き戻してください",
+            "セッション {} のワークスペースでエージェントが実行中です。停止してから巻き戻してください",
             "An agent is running in session {}'s workspace. Stop it, then rewind again",
             "会话 {} 的工作区里有智能体在运行。请先停止，再回退",
             "Hay un agente ejecutándose en el espacio de trabajo de la sesión {}. Detenlo y vuelve a rebobinar",

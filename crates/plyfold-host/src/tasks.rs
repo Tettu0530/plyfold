@@ -49,7 +49,7 @@ pub fn save(dir: &Path, tasks: &[Task]) -> Result<(), String> {
         || tasks.iter().any(|t| t.prompt.len() > MAX_PROMPT || t.id.is_empty() || t.profile.is_empty())
     {
         return Err(plyfold_i18n::tr!(
-            "予約を保存できません（多すぎるか、長すぎます）",
+            "予約を保存できません（件数または長さが上限を超えています）",
             "Cannot save the queue (too many or too long)",
             "无法保存排队任务（过多或过长）",
             "No se puede guardar la cola (demasiadas tareas o demasiado largas)",

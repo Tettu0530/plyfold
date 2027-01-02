@@ -7,7 +7,7 @@ fn errors_follow_the_language() {
     plyfold_i18n::set_lang("en");
     assert_eq!(e.to_string(), "/x is not a git repository");
     plyfold_i18n::set_lang("ja");
-    assert_eq!(e.to_string(), "/x は git リポジトリではありません");
+    assert_eq!(e.to_string(), "/x は Git リポジトリではありません");
 }
 
 #[test]

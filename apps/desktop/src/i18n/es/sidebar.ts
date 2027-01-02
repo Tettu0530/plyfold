@@ -56,6 +56,8 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitChanges: "{count, plural, one {# archivo} other {# archivos}} con cambios sin confirmar",
   gitAhead: "{count, plural, one {# commit pendiente} other {# commits pendientes}} de push",
   thisComputer: "Este equipo",
+  // The same in the narrow switcher
+  thisComputerShort: "Este equipo",
   switchComputer: "Equipo mostrado: {name}",
   waitingElsewhere: "Otro equipo espera permiso",
   unreadElsewhere: "Notificaciones sin leer en otro equipo",

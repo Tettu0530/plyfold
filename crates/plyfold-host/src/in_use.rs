@@ -17,7 +17,7 @@ impl std::fmt::Display for InUse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let dir = self.0.display();
         f.write_str(&plyfold_i18n::tr!(
-            "このフォルダーは、起動中の別の Plyfold が使っています: {dir}。先にそちらを終了してください",
+            "このフォルダーは、実行中の別の Plyfold が使用しています: {dir}。先にその Plyfold を終了してください",
             "Another running Plyfold uses this folder: {dir}. Quit that one first",
             "另一个正在运行的 Plyfold 正在使用此文件夹：{dir}。请先退出它",
             "Otro Plyfold en ejecución usa esta carpeta: {dir}. Ciérralo primero",

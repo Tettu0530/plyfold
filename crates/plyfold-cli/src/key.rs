@@ -18,7 +18,7 @@ pub fn set(state_dir: &Path, account: String) -> Result<()> {
     let value = value.trim();
     if value.is_empty() {
         bail!(tr!(
-            "キーが空です",
+            "キーを入力してください",
             "The key is empty",
             "密钥为空",
             "La clave está vacía",

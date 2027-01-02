@@ -79,7 +79,7 @@ fn parse(bytes: &[u8]) -> Result<Vec<Entry>, String> {
     let index: Value = serde_json::from_slice(bytes).map_err(|e| format!("registry.json: {e}"))?;
     if index.get("format").and_then(Value::as_u64) != Some(FORMAT) {
         return Err(plyfold_i18n::tr!(
-            "プラグインの一覧の形式が新しいため、読めません。Plyfold を更新してください",
+            "プラグインの一覧が新しい形式のため、読み取れません。Plyfold を更新してください",
             "The plugin list uses a newer format. Update Plyfold to read it",
             "插件列表使用了较新的格式。请更新 Plyfold",
             "La lista de complementos usa un formato más nuevo. Actualiza Plyfold para leerla",
@@ -213,7 +213,7 @@ pub fn download(state_dir: &Path, id: &str) -> Result<Download, String> {
     })?;
     if !matches(&bytes, &entry.package.sha256) {
         return Err(plyfold_i18n::tr!(
-            "{} の内容が一覧のチェックサムと一致しないため、追加しません",
+            "{} のチェックサムが一覧の値と一致しないため、追加できません",
             "{} does not match the checksum in the list, so it is not added",
             "{} 与列表中的校验和不一致，因此不会添加",
             "{} no coincide con la suma de comprobación de la lista, así que no se añade",

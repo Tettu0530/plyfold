@@ -22,7 +22,7 @@ pub(crate) fn rename_repo(state: &Host, path: String, name: String) -> CmdResult
     let name = name.trim();
     if name.chars().count() > 80 {
         return Err(plyfold_i18n::tr!(
-            "名前が長すぎます（80 文字まで）",
+            "名前は 80 文字以内で入力してください",
             "The name is too long (80 characters max)",
             "名称太长（最多 80 个字符）",
             "El nombre es demasiado largo (máximo 80 caracteres)",

@@ -209,7 +209,7 @@ pub fn resolve_mcp_server(def: &McpServerDef, scope: &McpScope, secrets: &dyn Se
 
 fn invalid_header_notice(name: &str, header: &str) -> String {
     plyfold_i18n::tr!(
-        "MCP サーバー「{name}」は渡しません。ヘッダー「{header}」の設定または値が不正です",
+        "MCP サーバー「{name}」を無効にしました。ヘッダー「{header}」の設定または値が不正です",
         "MCP server “{name}” was not passed. Header “{header}” has an invalid name or value",
         "未传递 MCP 服务器“{name}”。请求头“{header}”的名称或值无效",
         "No se pasó el servidor MCP “{name}”. El encabezado “{header}” tiene un nombre o valor no válido",
@@ -222,7 +222,7 @@ fn invalid_header_notice(name: &str, header: &str) -> String {
 
 fn invalid_env_notice(name: &str, var: &str) -> String {
     plyfold_i18n::tr!(
-        "MCP サーバー「{name}」は渡しません。環境変数「{var}」の名前または値が不正です",
+        "MCP サーバー「{name}」を無効にしました。環境変数「{var}」の名前または値が不正です",
         "MCP server “{name}” was not passed. Environment variable “{var}” has an invalid name or value",
         "未传递 MCP 服务器“{name}”。环境变量“{var}”的名称或值无效",
         "No se pasó el servidor MCP “{name}”. La variable de entorno “{var}” tiene un nombre o valor no válido",
@@ -246,7 +246,7 @@ pub fn prepare_mcp(servers: &[ResolvedMcp], http: bool, sse: bool) -> (Vec<McpSe
         let name = server.name().trim();
         if name.is_empty() {
             skipped.push(plyfold_i18n::tr!(
-                "名前のない MCP サーバーは渡しません",
+                "名前が未設定の MCP サーバーを無効にしました",
                 "An MCP server with no name was not passed",
                 "未传递没有名称的 MCP 服务器",
                 "No se pasó un servidor MCP sin nombre",
@@ -259,7 +259,7 @@ pub fn prepare_mcp(servers: &[ResolvedMcp], http: bool, sse: bool) -> (Vec<McpSe
         }
         if seen.contains(name) {
             skipped.push(plyfold_i18n::tr!(
-                "MCP サーバー「{name}」は渡しません。同じ名前がすでにあります",
+                "MCP サーバー「{name}」を無効にしました。同じ名前のサーバーがすでに存在します",
                 "MCP server “{name}” was not passed. That name is already used",
                 "未传递 MCP 服务器“{name}”。已有同名服务器",
                 "No se pasó el servidor MCP “{name}”. Ese nombre ya está en uso",
@@ -277,7 +277,7 @@ pub fn prepare_mcp(servers: &[ResolvedMcp], http: bool, sse: bool) -> (Vec<McpSe
         if !resolved.missing_secrets.is_empty() {
             let keys = resolved.missing_secrets.join(", ");
             skipped.push(plyfold_i18n::tr!(
-                "MCP サーバー「{name}」は渡しません。認証情報（{keys}）が OS の資格情報ストアに登録されていません",
+                "MCP サーバー「{name}」を無効にしました。認証情報（{keys}）が OS の資格情報ストアに登録されていません",
                 "MCP server “{name}” was not passed. Credentials ({keys}) are not saved in the OS credential store",
                 "未传递 MCP 服务器“{name}”。凭据（{keys}）未保存在系统凭据存储中",
                 "No se pasó el servidor MCP “{name}”. Las credenciales ({keys}) no están guardadas en el almacén de credenciales del sistema",
@@ -397,7 +397,7 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
     let command = command.trim();
     if command.is_empty() {
         return Err(plyfold_i18n::tr!(
-            "MCP サーバー「{name}」は渡しません。コマンドが空です",
+            "MCP サーバー「{name}」を無効にしました。コマンドが指定されていません",
             "MCP server “{name}” was not passed. The command is empty",
             "未传递 MCP 服务器“{name}”。命令为空",
             "No se pasó el servidor MCP “{name}”. El comando está vacío",
@@ -413,7 +413,7 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
             return Ok(path.to_path_buf());
         }
         return Err(plyfold_i18n::tr!(
-            "MCP サーバー「{name}」は渡しません。コマンド {command} が見つかりません",
+            "MCP サーバー「{name}」を無効にしました。コマンド {command} が見つかりません",
             "MCP server “{name}” was not passed. The command {command} was not found",
             "未传递 MCP 服务器“{name}”。找不到命令 {command}",
             "No se pasó el servidor MCP “{name}”. No se encontró el comando {command}",
@@ -425,7 +425,7 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
     }
     if command.contains('/') || command.contains('\\') {
         return Err(plyfold_i18n::tr!(
-            "MCP サーバー「{name}」は渡しません。コマンドは絶対パスか、PATH にあるコマンド名にしてください",
+            "MCP サーバー「{name}」を無効にしました。絶対パス、または PATH 内のコマンド名を指定してください",
             "MCP server “{name}” was not passed. Use an absolute path, or the name of a command on PATH",
             "未传递 MCP 服务器“{name}”。请使用绝对路径，或 PATH 中的命令名",
             "No se pasó el servidor MCP “{name}”. Usa una ruta absoluta o el nombre de un comando en PATH",
@@ -438,7 +438,7 @@ fn resolve_stdio(name: &str, command: &str) -> Result<PathBuf, String> {
     match which::which(command) {
         Ok(found) => Ok(found),
         Err(_) => Err(plyfold_i18n::tr!(
-            "MCP サーバー「{name}」は渡しません。コマンド {command} が見つかりません",
+            "MCP サーバー「{name}」を無効にしました。コマンド {command} が見つかりません",
             "MCP server “{name}” was not passed. The command {command} was not found",
             "未传递 MCP 服务器“{name}”。找不到命令 {command}",
             "No se pasó el servidor MCP “{name}”. No se encontró el comando {command}",
@@ -454,7 +454,7 @@ fn remote(name: &str, url: &str, advertised: bool, kind: &str) -> Result<(), Str
     let name = name.trim();
     if name.is_empty() {
         return Err(plyfold_i18n::tr!(
-            "名前のない MCP サーバーは渡しません",
+            "名前が未設定の MCP サーバーを無効にしました",
             "An MCP server with no name was not passed",
             "未传递没有名称的 MCP 服务器",
             "No se pasó un servidor MCP sin nombre",
@@ -466,7 +466,7 @@ fn remote(name: &str, url: &str, advertised: bool, kind: &str) -> Result<(), Str
     }
     if !advertised {
         return Err(plyfold_i18n::tr!(
-            "MCP サーバー「{name}」は渡しません。このエージェントは {kind} に対応していません",
+            "MCP サーバー「{name}」を無効にしました。このエージェントは {kind} に対応していません",
             "MCP server “{name}” was not passed. This agent does not support {kind}",
             "未传递 MCP 服务器“{name}”。此智能体不支持 {kind}",
             "No se pasó el servidor MCP “{name}”. Este agente no admite {kind}",
@@ -480,7 +480,7 @@ fn remote(name: &str, url: &str, advertised: bool, kind: &str) -> Result<(), Str
         return Ok(());
     }
     Err(plyfold_i18n::tr!(
-        "MCP サーバー「{name}」は渡しません。URL は https:// で始めてください（http:// はこの機械のサーバーだけ）",
+        "MCP サーバー「{name}」を無効にしました。URL は https:// で始まる必要があります（http:// はローカルサーバーのみ）",
         "MCP server “{name}” was not passed. The URL must start with https:// (http:// only for a server on this machine)",
         "未传递 MCP 服务器“{name}”。URL 必须以 https:// 开头（http:// 仅限本机的服务器）",
         "No se pasó el servidor MCP “{name}”. La URL debe empezar con https:// (http:// solo para un servidor en esta máquina)",

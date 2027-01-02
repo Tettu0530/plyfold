@@ -19,7 +19,7 @@ fn create(name: &str, parent: &Path) -> CmdResult<PathBuf> {
     let name = name.trim();
     if !is_folder_name(name) {
         return Err(plyfold_i18n::tr!(
-            "この名前はフォルダーに使えません。/ \\ : * ? \" < > | を含まない名前にしてください",
+            "この名前はフォルダー名に使用できません。/ \\ : * ? \" < > | を含まない名前を指定してください",
             "This name can't be used for a folder. Choose one without / \\ : * ? \" < > |",
             "此名称不能用作文件夹名。请使用不含 / \\ : * ? \" < > | 的名称",
             "Este nombre no sirve para una carpeta. Elige uno sin / \\ : * ? \" < > |",
@@ -31,7 +31,7 @@ fn create(name: &str, parent: &Path) -> CmdResult<PathBuf> {
     }
     if !parent.is_absolute() {
         return Err(plyfold_i18n::tr!(
-            "作成場所は、/ や ~ から始まるフォルダーのパスで入れてください",
+            "作成場所には、/ または ~ で始まるフォルダーのパスを指定してください",
             "Enter the location as a full folder path, or one that starts with ~",
             "请输入完整的文件夹路径，或以 ~ 开头的路径",
             "Introduce la ubicación como ruta completa, o una que empiece por ~",
@@ -46,7 +46,7 @@ fn create(name: &str, parent: &Path) -> CmdResult<PathBuf> {
     match std::fs::create_dir(&dir) {
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
             return Err(plyfold_i18n::tr!(
-                "同じ名前のフォルダーかファイルがすでにあります。別の名前にするか、作業フォルダーの一覧から選んでください",
+                "同じ名前のフォルダーまたはファイルがすでに存在します。別の名前を指定するか、フォルダーの一覧から選択してください",
                 "A folder or file with this name already exists. Use another name, or choose it as the folder to work in",
                 "已存在同名的文件夹或文件。请换一个名称，或将其选为工作文件夹",
                 "Ya existe una carpeta o un archivo con este nombre. Usa otro nombre o elígela como carpeta de trabajo",

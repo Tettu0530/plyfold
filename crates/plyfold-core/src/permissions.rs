@@ -110,7 +110,7 @@ impl Engine {
                 self.inner.notice(
                     id,
                     plyfold_i18n::tr!(
-                        "自動許可へ切り替えたので、確認待ちだった {} 件を許可しました",
+                        "自動許可に切り替えたため、確認待ちの {} 件を許可しました",
                         "Allowed {} waiting permission request(s), since approval mode is now Auto",
                         "已切换为自动许可，因此允许了 {} 个等待中的权限请求",
                         "Se permitieron {} solicitud(es) de permiso en espera, ya que el modo de aprobación ahora es Auto",
@@ -143,7 +143,7 @@ impl Engine {
         self.inner.notice(
             id,
             plyfold_i18n::tr!(
-                "モードを切り替えたので、確認待ちだった {} 件を許可しました",
+                "モードを切り替えたため、確認待ちの {} 件を許可しました",
                 "Allowed {} waiting permission request(s), since the new mode does not ask",
                 "已切换模式，因此允许了 {} 个等待中的权限请求",
                 "Se permitieron {} solicitud(es) de permiso en espera, ya que el nuevo modo no pregunta",
@@ -647,7 +647,7 @@ fn full_access_title(inner: &Arc<Inner>, id: &str, req: &DelegateRequest) -> Str
     let profile = target.map_or_else(|| req.profile.clone(), |(profile, computer)| format!("{profile}, {computer}"));
     let task = crate::delegate::title_of(req.title.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&req.prompt));
     plyfold_i18n::tr!(
-        "新しいセッション（{profile}）を始めます。このセッションは確認なしでコマンドを実行できます。許可しますか？ 作業: {task}",
+        "新しいセッション（{profile}）を開始します。このセッションは、確認なしでコマンドを実行できます。許可しますか？ 作業: {task}",
         "Start a new session ({profile}) that may run commands without asking you? Task: {task}",
         "要启动一个新会话（{profile}）吗？该会话无需询问即可运行命令。任务：{task}",
         "¿Iniciar una sesión nueva ({profile}) que podrá ejecutar comandos sin preguntarte? Tarea: {task}",
@@ -785,7 +785,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
             inner.notice(
                 id,
                 plyfold_i18n::tr!(
-                    "委任したセッションの権限（{level}）を超えるため、断りました: {title}",
+                    "委任したセッションの権限（{level}）を超えるため、拒否しました: {title}",
                     "Declined, because it goes beyond the delegated session's access ({level}): {title}",
                     "超出委派会话的权限（{level}），已拒绝：{title}",
                     "Rechazado, porque supera el acceso de la sesión delegada ({level}): {title}",
@@ -800,7 +800,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
         inner.notice(
             id,
             plyfold_i18n::tr!(
-                "ワークフローの権限（{level}）を超えるため、断りました: {title}",
+                "ワークフローの権限（{level}）を超えるため、拒否しました: {title}",
                 "Declined, because it goes beyond the workflow's access ({level}): {title}",
                 "超出工作流的权限（{level}），已拒绝：{title}",
                 "Rechazado, porque supera el acceso del flujo de trabajo ({level}): {title}",
@@ -821,7 +821,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
             inner.notice(
                 id,
                 plyfold_i18n::tr!(
-                    "自動レビューは読み取り専用なので、操作を断りました: {title}",
+                    "自動レビューは読み取り専用のため、操作を拒否しました: {title}",
                     "Declined, because automatic review is read-only: {title}",
                     "自动审查为只读，因此已拒绝：{title}",
                     "Rechazado, porque la revisión automática es de solo lectura: {title}",
@@ -838,7 +838,7 @@ pub(crate) async fn permission_request(inner: &Arc<Inner>, id: &str, live: &Arc<
             inner.notice(
                 id,
                 plyfold_i18n::tr!(
-                    "サイドチャットは会話の内容だけで答えるため、断りました: {title}",
+                    "サイドチャットは会話の内容のみに基づいて回答するため、操作を拒否しました: {title}",
                     "Declined, because a side chat answers from the conversation only: {title}",
                     "侧边对话只根据对话内容回答，因此已拒绝：{title}",
                     "Rechazado, porque un chat lateral responde solo a partir de la conversación: {title}",

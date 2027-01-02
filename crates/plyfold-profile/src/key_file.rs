@@ -50,7 +50,7 @@ impl FileStore {
         serde_json::from_str(&text).map_err(|_| {
             let path = self.path.display();
             io::Error::other(plyfold_i18n::tr!(
-                "キーのファイルを読めません（形式が正しくありません）: {path}",
+                "キーファイルを読み取れません（形式が不正です）: {path}",
                 "Cannot read the file of keys, which is damaged: {path}",
                 "无法读取密钥文件（格式不正确）：{path}",
                 "No se puede leer el archivo de claves, está dañado: {path}",

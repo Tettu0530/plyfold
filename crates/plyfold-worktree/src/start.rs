@@ -221,7 +221,7 @@ impl crate::Worktrees {
         let start_ref = match base.as_deref() {
             Some(b) => Some(resolve_branch(&root, b).ok_or_else(|| {
                 op(plyfold_i18n::tr!(
-                    "開始ブランチ {b} が見つかりません。別のブランチを選んでください",
+                    "開始ブランチ {b} が見つかりません。別のブランチを選択してください",
                     "The start branch {b} was not found. Pick another branch",
                     "找不到起始分支 {b}。请选择其他分支",
                     "No se encontró la rama de inicio {b}. Elige otra rama",
@@ -275,7 +275,7 @@ pub fn rename_branch(wt: &Worktree, new_name: &str) -> Result<String, WorktreeEr
     let valid = !name.is_empty() && !name.starts_with('-') && git(&wt.path, &["check-ref-format", "--branch", name]).is_ok_and(|s| s.trim() == name);
     if !valid {
         return Err(op(plyfold_i18n::tr!(
-            "{name} はブランチ名に使えません",
+            "{name} はブランチ名に使用できません",
             "{name} cannot be used as a branch name",
             "{name} 不能用作分支名",
             "{name} no se puede usar como nombre de rama",
@@ -299,7 +299,7 @@ pub fn rename_branch(wt: &Worktree, new_name: &str) -> Result<String, WorktreeEr
     }
     if crate::branch_exists(&wt.repo, name) {
         return Err(op(plyfold_i18n::tr!(
-            "ブランチ {name} はすでにあります",
+            "ブランチ {name} はすでに存在します",
             "A branch named {name} already exists",
             "分支 {name} 已存在",
             "Ya existe una rama llamada {name}",

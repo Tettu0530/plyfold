@@ -83,7 +83,7 @@ fn find_by(gh: &str, dir: &Path, text: &str) -> Result<PullRequest, WorktreeErro
     let number = named.as_ref().map(|a| a.number).or_else(|| text.strip_prefix('#').unwrap_or(text).parse().ok().filter(|n| *n > 0));
     let Some(number) = number else {
         return Err(fail(plyfold_i18n::tr!(
-            "PR の番号か URL を入力してください",
+            "PR の番号または URL を入力してください",
             "Enter the number or the URL of a PR",
             "请输入 PR 的编号或 URL",
             "Introduce el número o la URL de un PR",

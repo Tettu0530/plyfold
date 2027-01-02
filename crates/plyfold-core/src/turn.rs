@@ -199,7 +199,7 @@ impl Engine {
             self.inner.notice(
                 id,
                 plyfold_i18n::tr!(
-                    "{} は日次利用上限に達したため、{to} に切り替えて指示を送ります",
+                    "{} は日次利用上限に達したため、{to} に切り替えてプロンプトを送信します",
                     "{} reached its daily usage limit. Sending the prompt with {to}",
                     "{} 已达到每日用量上限，将使用 {to} 发送指令",
                     "{} alcanzó su límite diario de uso. Enviando la instrucción con {to}",
@@ -349,7 +349,7 @@ impl Engine {
                     inner.notice_err(
                         &id,
                         plyfold_i18n::tr!(
-                            "ターンがエラーで終わりました: {e}",
+                            "ターンがエラーで終了しました: {e}",
                             "The turn ended with an error: {e}",
                             "轮次因错误而结束：{e}",
                             "El turno terminó con un error: {e}",

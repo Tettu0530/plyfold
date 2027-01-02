@@ -232,7 +232,7 @@ fn safe_id(id: &str) -> bool {
 fn install_binary(state_dir: &Path, e: &Entry) -> Result<AgentDef, String> {
     let b = binary_for_this_system(e).ok_or_else(|| {
         plyfold_i18n::tr!(
-            "{} にはこのシステム向けの版がありません",
+            "{} には、このシステムに対応するビルドがありません",
             "{} has no build for this system",
             "{} 没有适用于此系统的版本",
             "{} no tiene una compilación para este sistema",
@@ -245,7 +245,7 @@ fn install_binary(state_dir: &Path, e: &Entry) -> Result<AgentDef, String> {
     })?;
     let sha = b.sha256.as_deref().filter(|s| s.len() == 64).ok_or_else(|| {
         plyfold_i18n::tr!(
-            "{} はチェックサムが公開されていないため、確かめられないので追加しません",
+            "{} はチェックサムが公開されておらず、検証できないため、追加できません",
             "{} publishes no checksum, so it cannot be checked and is not added",
             "{} 未公开校验和，无法验证，因此不添加",
             "{} no publica suma de verificación, por lo que no se puede comprobar y no se añade",
@@ -258,7 +258,7 @@ fn install_binary(state_dir: &Path, e: &Entry) -> Result<AgentDef, String> {
     })?;
     if !safe_id(&e.id) || !safe_id(&e.version) {
         return Err(plyfold_i18n::tr!(
-            "{} の名前か版が不正です",
+            "{} の名前またはバージョンが不正です",
             "{}'s id or version is not valid",
             "{} 的 ID 或版本无效",
             "El ID o la versión de {} no es válido",
@@ -344,7 +344,7 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
     let got: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     if !got.eq_ignore_ascii_case(sha256) {
         return Err(plyfold_i18n::tr!(
-            "ダウンロードしたファイルのチェックサムが一致しません（壊れているか、差し替えられています）",
+            "ダウンロードしたファイルのチェックサムが一致しません（破損または改ざんの可能性があります）",
             "The downloaded file does not match its checksum (it is damaged or was replaced)",
             "下载的文件与校验和不一致（文件已损坏或被替换）",
             "El archivo descargado no coincide con su suma de verificación (está dañado o fue reemplazado)",
@@ -357,7 +357,7 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
     drop(bytes);
     let rel = program_path(cmd).ok_or_else(|| {
         plyfold_i18n::tr!(
-            "起動するファイルの場所が不正です: {cmd}",
+            "実行ファイルのパスが不正です: {cmd}",
             "The program path is not valid: {cmd}",
             "程序路径无效：{cmd}",
             "La ruta del programa no es válida: {cmd}",
@@ -408,7 +408,7 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
     let program = into.join(&rel);
     let real = program.canonicalize().map_err(|_| {
         plyfold_i18n::tr!(
-            "展開したものに {cmd} がありません",
+            "展開したファイルに {cmd} が含まれていません",
             "{cmd} is not in what was unpacked",
             "解压内容中没有 {cmd}",
             "{cmd} no está en el contenido descomprimido",
@@ -420,7 +420,7 @@ fn unpack_checked(file: &Path, archive_url: &str, sha256: &str, cmd: &str, into:
     })?;
     if !real.starts_with(&base) || !real.is_file() {
         return Err(plyfold_i18n::tr!(
-            "起動するファイルの場所が不正です: {cmd}",
+            "実行ファイルのパスが不正です: {cmd}",
             "The program path is not valid: {cmd}",
             "程序路径无效：{cmd}",
             "La ruta del programa no es válida: {cmd}",
@@ -538,7 +538,7 @@ impl plyfold_core::AgentProvisioner for Provisioner {
 pub fn remove(state_dir: &Path, config_path: &Path, agents: &BTreeMap<String, AgentDef>, used_by: &[String], id: &str) -> Result<(), String> {
     if !agents.contains_key(id) || plyfold_profile::builtin_agents().contains_key(id) {
         return Err(plyfold_i18n::tr!(
-            "{id} は組み込みのエージェントなので削除できません。起動方法は「既定に戻す」で元に戻せます",
+            "{id} は組み込みのエージェントのため、削除できません。起動方法は「既定に戻す」で初期状態に戻せます",
             "{id} is built in, so it cannot be removed; Reset puts its launch back as it was",
             "{id} 是内置智能体，无法删除；可用“恢复默认”还原启动方式",
             "{id} está integrado, así que no se puede quitar; Restablecer devuelve su inicio a como estaba",
@@ -550,7 +550,7 @@ pub fn remove(state_dir: &Path, config_path: &Path, agents: &BTreeMap<String, Ag
     }
     if !used_by.is_empty() {
         return Err(plyfold_i18n::tr!(
-            "プロファイル {} がこのエージェントを使っています。先にプロファイルを削除してください",
+            "プロファイル {} がこのエージェントを使用しています。先にプロファイルを削除してください",
             "The profile {} uses this agent; delete it first",
             "配置文件 {} 正在使用此智能体，请先删除它",
             "El perfil {} usa este agente; elimínalo primero",

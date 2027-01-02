@@ -49,7 +49,7 @@ async fn check_profile_with_timeout(config: &Config, profile: &str, state_dir: &
         Ok(Err(e)) => out.error = Some(e),
         Err(_) => {
             out.error = Some(plyfold_i18n::tr!(
-                "{} 秒たっても応答が終わりません",
+                "{} 秒以内に応答が完了しませんでした",
                 "The response did not finish within {} seconds",
                 "{} 秒后响应仍未结束",
                 "La respuesta no terminó en {} segundos",
@@ -144,7 +144,7 @@ async fn run(
         out.reply = reply.chars().take(200).collect();
         if reply.is_empty() {
             return Err(plyfold_i18n::tr!(
-                "応答の文が届きませんでした",
+                "応答のテキストを受信できませんでした",
                 "No reply text arrived",
                 "未收到回复文本",
                 "No llegó ningún texto de respuesta",
@@ -173,7 +173,7 @@ pub async fn profile_options(config: &Config, profile: &str, state_dir: &Path, s
     match read {
         Ok(result) => result,
         Err(_) => Err(plyfold_i18n::tr!(
-            "{} 秒たってもエージェントが応答しません",
+            "エージェントが {} 秒以内に応答しませんでした",
             "The agent did not answer within {} seconds",
             "{} 秒后智能体仍未响应",
             "El agente no respondió en {} segundos",

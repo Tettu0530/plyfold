@@ -58,6 +58,8 @@ export const sidebar: Record<keyof typeof source, string> = {
   gitChanges: "Файлов с незакоммиченными изменениями: {count}",
   gitAhead: "Не отправлено коммитов: {count}",
   thisComputer: "Этот компьютер",
+  // The same in the narrow switcher
+  thisComputerShort: "Этот компьютер",
   switchComputer: "Показан компьютер: {name}",
   waitingElsewhere: "Другой компьютер ждёт разрешения",
   unreadElsewhere: "Непрочитанные уведомления на другом компьютере",

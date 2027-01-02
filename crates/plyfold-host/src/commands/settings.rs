@@ -207,7 +207,7 @@ fn valid_clone_dir(dir: &str) -> bool {
 pub(crate) fn save_settings(state: &Host, settings: AppSettings) -> CmdResult<()> {
     if !["auto", "zed", "cursor", "code", "finder"].contains(&settings.editor.as_str()) {
         return Err(plyfold_i18n::tr!(
-            "エディタ '{}' は選べません",
+            "エディター '{}' は選択できません",
             "Editor '{}' is not available",
             "无法选择编辑器 '{}'",
             "El editor '{}' no está disponible",
@@ -220,7 +220,7 @@ pub(crate) fn save_settings(state: &Host, settings: AppSettings) -> CmdResult<()
     }
     if settings.stall_seconds != 0 && !(30..=MAX_STALL_SECONDS).contains(&settings.stall_seconds) {
         return Err(plyfold_i18n::tr!(
-            "無応答とみなすまでの時間は 30 秒から 9999 分までです。0 で無制限になります",
+            "無応答と判定するまでの時間は、30 秒から 9999 分の範囲で指定してください。0 を指定すると無制限になります",
             "The no-response timeout must be between 30 seconds and 9999 minutes, or 0 for no limit",
             "判定为无响应的时间须在 30 秒到 9999 分钟之间，0 表示不限制",
             "El tiempo de espera sin respuesta debe estar entre 30 segundos y 9999 minutos, o ser 0 para no tener límite",
@@ -232,7 +232,7 @@ pub(crate) fn save_settings(state: &Host, settings: AppSettings) -> CmdResult<()
     }
     if !(80..=150).contains(&settings.ui_scale) {
         return Err(plyfold_i18n::tr!(
-            "表示の大きさは 80% から 150% までです",
+            "表示倍率は 80% から 150% の範囲で指定してください",
             "The display size must be between 80% and 150%",
             "显示大小须在 80% 到 150% 之间",
             "El tamaño de visualización debe estar entre 80% y 150%",

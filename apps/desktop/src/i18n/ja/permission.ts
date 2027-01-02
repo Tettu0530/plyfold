@@ -8,7 +8,7 @@ export const permission = {
   questionUnsupported: "この入力形式には対応していません",
   questionInvalid: "必須項目を入力し、回答の形式を確認してください",
   label: "権限確認",
-  defaultTitle: "ツールの実行を許可しますか",
+  defaultTitle: "ツールの実行を許可しますか？",
   details: "操作の詳細",
   allow: "許可",
   rememberAlways: "今後も常に許可",

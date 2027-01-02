@@ -147,7 +147,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
             inner.notice(
                 id,
                 plyfold_i18n::tr!(
-                    "未対応のリクエスト {method} を断りました",
+                    "未対応のリクエスト {method} を拒否しました",
                     "Declined the unsupported request {method}",
                     "已拒绝不支持的请求 {method}",
                     "Se rechazó la solicitud no compatible {method}",
@@ -183,7 +183,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
                 );
                 if !tail.is_empty() {
                     msg += &plyfold_i18n::tr!(
-                        "\nstderr の最後:\n{}",
+                        "\nstderr の末尾:\n{}",
                         "\nLast stderr output:\n{}",
                         "\nstderr 的最后几行：\n{}",
                         "\nÚltima salida de stderr:\n{}",
@@ -242,7 +242,7 @@ pub(crate) async fn watchdog(inner: Arc<Inner>, id: String, live: Arc<Live>) {
         inner.notice(
             &id,
             plyfold_i18n::tr!(
-                "{} 秒間、エージェントから何も届いていません",
+                "エージェントから {} 秒間応答がありません",
                 "Nothing has arrived from the agent for {} seconds",
                 "已有 {} 秒没有收到智能体的任何消息",
                 "No ha llegado nada del agente durante {} segundos",

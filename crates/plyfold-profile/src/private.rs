@@ -54,7 +54,7 @@ fn check(path: &Path, found: &Metadata, own: u32, wanted: &str) -> io::Result<()
     if found.mode() & 0o077 != 0 {
         let path = path.display();
         return Err(io::Error::other(plyfold_i18n::tr!(
-            "ほかのユーザーもアクセスできるため使いません: {path}。次を実行してください: chmod {wanted} \"{path}\"",
+            "ほかのユーザーがアクセスできるため、使用できません: {path}。次のコマンドを実行してください: chmod {wanted} \"{path}\"",
             "Not used, because other users can access it: {path}. Run: chmod {wanted} \"{path}\"",
             "其他用户也能访问，因此不会使用：{path}。请运行：chmod {wanted} \"{path}\"",
             "No se usa porque otros usuarios pueden acceder: {path}. Ejecuta: chmod {wanted} \"{path}\"",
@@ -70,7 +70,7 @@ fn check(path: &Path, found: &Metadata, own: u32, wanted: &str) -> io::Result<()
 fn refused(path: &Path) -> io::Error {
     let path = path.display();
     io::Error::other(plyfold_i18n::tr!(
-        "リンクであるか、自分のものではないため使いません: {path}",
+        "シンボリックリンクであるか、所有者が異なるため、使用できません: {path}",
         "Not used, because it is a link or not your own: {path}",
         "这是链接或不属于你，因此不会使用：{path}",
         "No se usa porque es un enlace o no es tuyo: {path}",

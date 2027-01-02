@@ -26,7 +26,7 @@ pub async fn install(state_dir: &Path) -> Result<()> {
     let was_active = active();
     if !was_active && !matches!(ask::<ServerStatus>(&state_dir, &Ask::Status).await, Err(AskError::NotRunning)) {
         bail!(tr!(
-            "サーバーはすでに別の方法で動いています。終了してから、もう一度実行してください",
+            "サーバーは別の方法ですでに実行されています。終了してから再実行してください",
             "The server already runs in another way. Stop it and run this again",
             "服务器已通过其他方式运行。请先停止它，然后重新运行此命令",
             "El servidor ya se ejecuta de otra forma. Detenlo y vuelve a ejecutar esto",
@@ -61,7 +61,7 @@ pub async fn install(state_dir: &Path) -> Result<()> {
         // It may be in the middle of work, which a restart would end
         let restart = format!("systemctl --user restart {UNIT}");
         say(tr!(
-            "サーバーは前のまま動いています。新しいバージョンや設定は、再起動すると使われます。再起動すると、実行中の作業は止まります: {restart}",
+            "サーバーは以前の状態で実行を継続しています。新しいバージョンと設定は、再起動後に適用されます。再起動すると、実行中の処理は停止します: {restart}",
             "The server goes on as it was. A new version or setting is used after a restart, which ends work in progress: {restart}",
             "服务器仍按原样运行。新版本或新设置在重启后生效，重启会中止正在进行的工作：{restart}",
             "El servidor sigue como estaba. Una versión o un ajuste nuevos se usan tras reiniciarlo, lo que detiene el trabajo en curso: {restart}",
@@ -77,7 +77,7 @@ pub async fn install(state_dir: &Path) -> Result<()> {
         if started.elapsed() > ANSWERS_WITHIN {
             let log = format!("journalctl --user -u {UNIT} -n 50");
             bail!(tr!(
-                "サーバーが起動しませんでした。記録は次で確認できます: {log}",
+                "サーバーを起動できませんでした。ログを確認するには: {log}",
                 "The server did not start. To see its log: {log}",
                 "服务器未能启动。查看日志：{log}",
                 "El servidor no se inició. Para ver su registro: {log}",
@@ -92,7 +92,7 @@ pub async fn install(state_dir: &Path) -> Result<()> {
     status(&state_dir).await?;
     let pair = command(&state_dir, "pair");
     say(tr!(
-        "スマートフォンやほかのパソコンを追加するには: {pair}",
+        "スマートフォンやほかのコンピューターを追加するには: {pair}",
         "To add a phone or another computer: {pair}",
         "要添加手机或其他电脑：{pair}",
         "Para añadir un teléfono u otro equipo: {pair}",
@@ -125,7 +125,7 @@ pub fn uninstall() -> Result<()> {
     std::fs::remove_file(&file)?;
     systemctl(&["daemon-reload"])?;
     say(tr!(
-        "サーバーを止めて、サービスの登録を解除しました。セッションと設定は残っています",
+        "サーバーを停止し、サービスの登録を解除しました。セッションと設定は保持されています",
         "Stopped the server and removed the service. Sessions and settings stay",
         "已停止服务器并移除服务。会话和设置仍保留",
         "Servidor detenido y servicio eliminado. Las sesiones y los ajustes se conservan",
@@ -181,7 +181,7 @@ fn is_ours(file: &Path) -> Result<()> {
         _ => {
             let file = file.display();
             bail!(tr!(
-                "Plyfold が作っていないサービスのファイルがあります。変更せずに終了しました: {file}",
+                "Plyfold 以外が作成したサービスファイルが存在するため、変更せずに終了しました: {file}",
                 "There is a service file Plyfold did not write. It was left as it is: {file}",
                 "存在并非由 Plyfold 写入的服务文件，已保持原样：{file}",
                 "Hay un archivo de servicio que Plyfold no escribió. Se ha dejado como estaba: {file}",
@@ -207,7 +207,7 @@ fn needs_systemd() -> Result<()> {
     if !answers {
         let run = "plyfold server run";
         bail!(tr!(
-            "このユーザーの systemd に接続できません。自動起動の登録には、systemd のある Linux に、サーバーを動かすユーザーで直接ログイン（SSH など）して実行する必要があります。登録せずに動かすには: {run}",
+            "このユーザーの systemd に接続できません。自動起動を登録するには、systemd を搭載した Linux に、サーバーを実行するユーザーで直接（SSH など）ログインして実行する必要があります。登録せずに実行するには: {run}",
             "Cannot reach this user's systemd. The service needs Linux with systemd, and a login (such as SSH) as the user the server runs as, not `su` or `sudo`. To run it without a service: {run}",
             "无法连接此用户的 systemd。安装服务需要带有 systemd 的 Linux，并以运行服务器的用户直接登录（如 SSH），而不是 `su` 或 `sudo`。不安装服务直接运行：{run}",
             "No se puede acceder al systemd de este usuario. El servicio necesita Linux con systemd y una sesión (por ejemplo, SSH) del usuario que ejecuta el servidor, no `su` ni `sudo`. Para ejecutarlo sin servicio: {run}",
@@ -247,7 +247,7 @@ fn stay_after_logout() {
     if !lingers() {
         let allow = "sudo loginctl enable-linger $USER";
         say(tr!(
-            "ログアウト後も動かし、パソコンの起動時に始めるには、次を一度実行してください: {allow}",
+            "ログアウト後も実行を継続し、コンピューターの起動時に自動的に開始するには、次のコマンドを一度実行してください: {allow}",
             "To keep it running after you log out, and start it with the computer, run once: {allow}",
             "要在注销后继续运行并随电脑启动，请运行一次：{allow}",
             "Para que siga tras cerrar la sesión y se inicie con el equipo, ejecuta una vez: {allow}",

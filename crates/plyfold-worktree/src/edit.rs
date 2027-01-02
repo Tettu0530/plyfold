@@ -36,7 +36,7 @@ pub enum WriteOutcome {
 
 fn outside(path: &Path) -> WorktreeError {
     WorktreeError::Op(plyfold_i18n::tr!(
-        "{} は作業フォルダーの外にあるため保存できません",
+        "{} は作業ディレクトリの外にあるため保存できません",
         "{} is outside the working folder, so it cannot be saved",
         "{} 位于工作文件夹之外，无法保存",
         "{} está fuera de la carpeta de trabajo, así que no se puede guardar",

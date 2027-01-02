@@ -1607,7 +1607,7 @@ fn news(event: &EngineEvent, known: &mut Known, on: &Kinds, is_delegate: impl Fn
         E::PermissionRequested { session_id, permission_id, .. } if on.permission => tell(
             session_id,
             plyfold_i18n::tr!(
-                "権限の確認待ちです",
+                "権限確認待ちです",
                 "Waiting for permission",
                 "等待授权",
                 "Esperando permiso",
@@ -1622,7 +1622,7 @@ fn news(event: &EngineEvent, known: &mut Known, on: &Kinds, is_delegate: impl Fn
         E::Setup { session_id, progress: Some(SetupProgress::Asking { commands, .. }) } if on.permission => tell(
             session_id,
             plyfold_i18n::tr!(
-                "準備コマンドの実行許可",
+                "セットアップコマンドの実行許可",
                 "Setup commands want to run",
                 "准备命令请求运行",
                 "Los comandos de preparación quieren ejecutarse",
@@ -1656,7 +1656,12 @@ fn news(event: &EngineEvent, known: &mut Known, on: &Kinds, is_delegate: impl Fn
             }
             let new = known.stalled.insert(session_id.clone());
             if new && on.stalled {
-                tell(session_id, plyfold_i18n::tr!("停滞しています", "Stalled", "已停滞", "Estancada", "Parada", "Bloquée", "정체됨", "Зависла"), None, true)
+                tell(
+                    session_id,
+                    plyfold_i18n::tr!("エージェントから応答がありません", "Stalled", "已停滞", "Estancada", "Parada", "Bloquée", "정체됨", "Зависла"),
+                    None,
+                    true,
+                )
             } else {
                 None
             }
@@ -1667,7 +1672,7 @@ fn news(event: &EngineEvent, known: &mut Known, on: &Kinds, is_delegate: impl Fn
                     tell(
                         session_id,
                         plyfold_i18n::tr!(
-                            "使用量の上限で止まりました",
+                            "利用上限に達したため停止しました",
                             "Stopped at a usage limit",
                             "因用量上限停止",
                             "Detenida por un límite de uso",
@@ -1931,7 +1936,7 @@ async fn set_push(Shared(remote): Shared<Arc<Remote>>, headers: HeaderMap, Json(
         return StatusCode::INTERNAL_SERVER_ERROR;
     }
     if hello {
-        let text = json!({ "title": "Plyfold", "body": plyfold_i18n::tr!("通知をオンにしました", "Notifications are on", "通知已开启", "Notificaciones activadas", "Notificações ativadas", "Notifications activées", "알림을 켰습니다", "Уведомления включены"), "session": null }).to_string();
+        let text = json!({ "title": "Plyfold", "body": plyfold_i18n::tr!("通知を有効にしました", "Notifications are on", "通知已开启", "Notificaciones activadas", "Notificações ativadas", "Notifications activées", "알림을 켰습니다", "Уведомления включены"), "session": null }).to_string();
         tokio::spawn(async move { remote.push(&device.id, "plyfold", true, &text).await });
     }
     StatusCode::NO_CONTENT

@@ -97,7 +97,7 @@ keys = {{ MOCK_KEY = "keychain" }}
     let events = eng.store().events(&s.id, None, 10_000).unwrap();
     assert!(events.iter().any(|e| e.payload.contains("rate_limit_error")));
     assert!(events.iter().any(|e| e.payload.contains("echo: limit me")), "answered with the second key");
-    assert!(events.iter().any(|e| e.payload.contains("first のキーが上限に達した") || e.payload.contains("first's key hit its limit")));
+    assert!(events.iter().any(|e| e.payload.contains("first の API キーが利用上限に達した") || e.payload.contains("first's key hit its limit")));
     eng.close_session(&s.id).await.unwrap();
 }
 

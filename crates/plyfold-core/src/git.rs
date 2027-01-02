@@ -83,7 +83,7 @@ impl Engine {
             && plyfold_worktree::is_registered(Path::new(repo), Path::new(wt))
         {
             return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
-                "worktree {wt} のフォルダーがありませんが、git にはまだ登録されています。元のリポジトリで続けるなら、リポジトリで git worktree prune を実行してから開き直してください",
+                "worktree {wt} のフォルダーは存在しませんが、Git には登録されています。元のリポジトリで続行するには、リポジトリで git worktree prune を実行してから、セッションを再度開いてください",
                 "The folder of the worktree {wt} is gone, but git still lists it. To continue in the original repository, run git worktree prune in it and open the session again",
                 "worktree {wt} 的文件夹不存在，但 git 中仍有登记。若要在原仓库中继续，请在仓库中运行 git worktree prune 后重新打开会话",
                 "La carpeta del worktree {wt} ya no existe, pero git todavía la registra. Para continuar en el repositorio original, ejecuta git worktree prune en él y vuelve a abrir la sesión",
@@ -96,7 +96,7 @@ impl Engine {
         self.inner.notice(
             id,
             plyfold_i18n::tr!(
-                "worktree {wt} が見つからないので、元のリポジトリで続けます",
+                "worktree {wt} が見つからないため、元のリポジトリで続行します",
                 "The worktree {wt} is gone, so this session continues in the original repository",
                 "找不到 worktree {wt}，此会话将在原仓库中继续",
                 "El worktree {wt} ya no existe, por lo que esta sesión continúa en el repositorio original",
@@ -339,7 +339,7 @@ impl Engine {
                 self.inner.notice_warn(
                     id,
                     plyfold_i18n::tr!(
-                        "リモートの変更とぶつかって、リベースが止まっています（{count} ファイル）",
+                        "リモートの変更との競合により、リベースが停止しています（{count} ファイル）",
                         "The rebase stopped on conflicts with the remote's changes ({count} files)",
                         "变基因与远程的更改冲突而停止（{count} 个文件）",
                         "El rebase se detuvo por conflictos con los cambios del remoto ({count} archivos)",
@@ -356,7 +356,7 @@ impl Engine {
             NoticeLevel::Push,
             id,
             plyfold_i18n::tr!(
-                "リモートの変更を取り込んで、{upstream} に push しました",
+                "リモートの変更にリベースし、{upstream} に push しました",
                 "Brought in the remote's changes and pushed to {upstream}",
                 "已合入远程的更改并推送到 {upstream}",
                 "Se incorporaron los cambios del remoto y se hizo push a {upstream}",
@@ -376,7 +376,7 @@ impl Engine {
         self.inner.notice(
             id,
             plyfold_i18n::tr!(
-                "中止して、元に戻しました",
+                "中止し、元の状態に戻しました",
                 "Aborted, and put back as it was",
                 "已中止并恢复原状",
                 "Se canceló y se dejó como estaba",
@@ -429,7 +429,7 @@ impl Engine {
         let message = clean_commit_message(&answer);
         if message.is_empty() {
             return Err(plyfold_worktree::WorktreeError::Op(plyfold_i18n::tr!(
-                "エージェントの返事からコミットメッセージを読み取れませんでした",
+                "エージェントの応答からコミットメッセージを取得できませんでした",
                 "Could not find a commit message in the agent's answer",
                 "无法从智能体的回答中读出提交信息",
                 "No se encontró un mensaje de commit en la respuesta del agente",
@@ -592,7 +592,7 @@ impl Engine {
             NoticeLevel::PullRequest,
             id,
             plyfold_i18n::tr!(
-                "PR を作りました: {url}",
+                "PR を作成しました: {url}",
                 "Created a PR: {url}",
                 "已创建 PR：{url}",
                 "Se creó un PR: {url}",
@@ -621,7 +621,7 @@ impl Engine {
             self.inner.notice(
                 id,
                 plyfold_i18n::tr!(
-                    "別のセッションが同じ worktree を使っているので、worktree とブランチは保持しました",
+                    "別のセッションが同じ worktree を使用しているため、worktree とブランチは保持しました",
                     "Kept the worktree and branch, because another session still uses them",
                     "另一个会话仍在使用同一 worktree，因此保留了 worktree 和分支",
                     "Se conservaron el worktree y la rama porque otra sesión aún los usa",
@@ -758,7 +758,7 @@ pub(crate) fn sessions_sharing_worktree(inner: &Inner, id: &str, worktree_path: 
 pub(crate) fn kept_branch_notice(kept: &plyfold_worktree::KeptBranch) -> String {
     let (branch, count, against) = (&kept.branch, kept.commits, &kept.against);
     plyfold_i18n::tr!(
-        "worktree は削除しましたが、ブランチ {branch} には {against} にないコミットが {count} 件あるので残しました。不要なら git branch -D {branch} で削除できます",
+        "worktree は削除しましたが、ブランチ {branch} には {against} に含まれないコミットが {count} 件あるため、保持しました。不要な場合は git branch -D {branch} で削除できます",
         "Removed the worktree, but kept the branch {branch}: {against} does not have {count} of its commits. If you no longer need them, delete it with git branch -D {branch}",
         "已删除 worktree，但保留了分支 {branch}：它有 {count} 个 {against} 中没有的提交。如果不再需要，可以用 git branch -D {branch} 删除",
         "Se eliminó el worktree, pero se conservó la rama {branch}: {against} no tiene {count} de sus commits. Si ya no los necesitas, elimínala con git branch -D {branch}",

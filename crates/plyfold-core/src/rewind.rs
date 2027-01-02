@@ -106,7 +106,7 @@ impl Engine {
                 "Откат {t}"
             ),
             Branch::Fork => plyfold_i18n::tr!(
-                "「{t}」の分岐",
+                "「{t}」のフォーク",
                 "Fork of {t}",
                 "「{t}」的分叉",
                 "Bifurcación de {t}",
@@ -187,7 +187,7 @@ impl Engine {
             Branch::Rewind if files => inner.notice(
                 &rec.id,
                 plyfold_i18n::tr!(
-                    "ファイルをこのメッセージの前の状態に戻しました",
+                    "ファイルを、このメッセージの送信前の状態に戻しました",
                     "Files are back to how they were before this message",
                     "文件已恢复到这条消息之前的状态",
                     "Los archivos volvieron a como estaban antes de este mensaje",
@@ -200,7 +200,7 @@ impl Engine {
             Branch::Fork if restored.is_some() => inner.notice(
                 &rec.id,
                 plyfold_i18n::tr!(
-                    "ファイルはこの返答のターンを終えた時点の状態です",
+                    "ファイルは、この応答のターンが終了した時点の状態です",
                     "Files are as they were when this reply's turn ended",
                     "文件为这条回复所在轮次结束时的状态",
                     "Los archivos están como al terminar el turno de esta respuesta",

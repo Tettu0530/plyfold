@@ -120,7 +120,7 @@ async fn side_chat_reads_beside_a_working_session_and_leaves_no_trace() {
             wait_for(&mut rx, |e| matches!(e, EngineEvent::TurnEnded { session_id, .. } if session_id == &side.id)).await;
             let events = eng.store().events(&side.id, None, 100_000).unwrap();
             let turn = &events[before..];
-            assert!(turn.iter().any(|e| e.payload.contains("サイドチャットは会話の内容だけで答えるため")), "{what}: declined");
+            assert!(turn.iter().any(|e| e.payload.contains("サイドチャットは会話の内容のみに基づいて回答するため")), "{what}: declined");
             assert!(!turn.iter().any(|e| e.kind == plyfold_store::EventKind::Status && e.payload == "awaiting_permission"), "{what}: not asked");
             assert!(turn.iter().any(|e| e.payload.contains("session/prompt") && e.payload.contains("plyfold-side-chat")), "{what}: told so");
         }
