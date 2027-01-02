@@ -1356,11 +1356,14 @@ async fn stall_detection_and_recovery() {
 #[tokio::test]
 async fn a_running_command_is_not_a_stall() {
     let base = tmp("stall-command");
-    let eng = engine(&base.join("state"), 150);
+    let eng = engine(&base.join("state"), 60_000);
     let mut rx = eng.subscribe();
     let s =
         eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
     eng.prompt(&s.id, "long command then hang").await.unwrap();
+    // The short limit starts with the command: a slow machine may take longer than that to get there
+    wait_for(&mut rx, |e| matches!(e, EngineEvent::Update { update, .. } if update["toolCallId"] == "long-1")).await;
+    eng.set_stall_after(Duration::from_millis(150));
     // The command runs four times as long as the limit
     let done = |e: &EngineEvent| matches!(e, EngineEvent::Update { update, .. } if update["status"] == "completed");
     let first = wait_for(&mut rx, |e| done(e) || is_status(e, Status::Stalled)).await;
