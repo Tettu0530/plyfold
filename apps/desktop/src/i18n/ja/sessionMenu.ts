@@ -36,4 +36,10 @@ export const sessionMenu = {
   resume: "再開",
   cleanUpWorktrees: "worktree を整理",
   rerunSetup: "準備を再実行",
+  exportMarkdown: "Markdown に書き出す…",
+  exportTitle: "「{title}」を Markdown に書き出す。ツールやコマンドの出力には秘密情報が含まれることがあるため、既定では省きます",
+  exportWithoutOutput: "コマンド出力を省いて書き出す",
+  exportWithOutput: "コマンド出力も含めて書き出す",
+  exporting: "書き出し中…",
+  exportEmpty: "書き出す会話がありません",
 } satisfies Record<string, string>;

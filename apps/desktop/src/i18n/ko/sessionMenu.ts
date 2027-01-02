@@ -37,4 +37,10 @@ export const sessionMenu: Record<keyof typeof source, string> = {
   resume: "다시 시작",
   cleanUpWorktrees: "worktree 정리",
   rerunSetup: "준비 다시 실행",
+  exportMarkdown: "Markdown으로 내보내기…",
+  exportTitle: "‘{title}’을 Markdown으로 내보냅니다. 도구와 명령 출력에는 비밀 정보가 포함될 수 있어 기본으로 제외합니다",
+  exportWithoutOutput: "명령 출력 제외하고 내보내기",
+  exportWithOutput: "명령 출력 포함하여 내보내기",
+  exporting: "내보내는 중…",
+  exportEmpty: "아직 내보낼 대화가 없습니다",
 };

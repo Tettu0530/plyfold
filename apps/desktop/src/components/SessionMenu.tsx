@@ -5,6 +5,7 @@ import {
   AppWindow,
   ArrowRightLeft,
   BrushCleaning,
+  Download,
   GitFork,
   ListRestart,
   Moon,
@@ -22,9 +23,10 @@ import { useRef, useState } from "react";
 
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
+import { hasExportableContent, markdownFilename, transcriptToMarkdown } from "@/lib/exportMarkdown";
 import type { SessionRecord } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useStore } from "@/state/store";
+import { restoreTranscript, useStore } from "@/state/store";
 import { ProfileOption } from "./icons";
 import { Keys } from "./Keys";
 
@@ -35,8 +37,8 @@ export const MENU_ITEM =
 export const Shortcut = ({ k }: { k: string }) => <Keys keys={[k]} className="ml-auto pl-4 opacity-70" />;
 
 /**
- * Keys that pick menu items while the menu is open: R rename, V open in a new view, S stop, Z suspend or resume, E restart the agent, F fork, C clean up worktrees, D delete. In the fork options N uses a new
- * worktree and W keeps this workspace. In the delete options W also removes the worktree, D deletes the record only
+ * Keys that pick menu items while the menu is open: R rename, V open in a new view, S stop, Z suspend or resume, E restart the agent, F fork, C clean up worktrees, X export Markdown, D delete. In the fork options N uses a new
+ * worktree and W keeps this workspace. In the export options X omits command output and O includes it. In the delete options W also removes the worktree, D deletes the record only
  * (pressing D twice keeps the worktree) and esc goes back. A key clicks the item marked with data-key, so it behaves
  * exactly like choosing it with the pointer
  */
@@ -61,8 +63,9 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
   const content = useRef<HTMLDivElement>(null);
   const [suspending, setSuspending] = useState(false);
   const [restarting, setRestarting] = useState(false);
+  const [exporting, setExporting] = useState<"without" | "with" | null>(null);
   const profiles = useProfilesOf(record.id);
-  const [view, setView] = useState<"main" | "fork" | "hand" | "rerun" | "model" | "confirm">("main");
+  const [view, setView] = useState<"main" | "fork" | "hand" | "rerun" | "model" | "confirm" | "export">("main");
   // What is waiting for a yes in the confirm view, and the view a no goes back to
   const [confirm, setConfirm] = useState<{ kind: "hand" | "rerun"; profile: string; model?: string; back: "hand" | "rerun" | "model" } | null>(null);
   // The profile picked in "Run again", while its model is being chosen
@@ -82,6 +85,25 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
   const ask = (next: NonNullable<typeof confirm>) => {
     setConfirm(next);
     setView("confirm");
+  };
+  const exportMarkdown = (includeCommandOutput: boolean) => {
+    setError(null);
+    setExporting(includeCommandOutput ? "with" : "without");
+    void (async () => {
+      const live = useStore.getState().sessions[record.id];
+      const useLive = running && live?.historyLoaded && (live.whole || !live.transcript.items.some((item) => item.kind === "reset"));
+      const items = useLive ? live.transcript.items : (await restoreTranscript(record.id, true)).transcript.items;
+      const options = { includeCommandOutput };
+      if (!hasExportableContent(items, options)) {
+        setError(t("sessionMenu.exportEmpty"));
+        return;
+      }
+      const markdown = transcriptToMarkdown(record, items, options);
+      await api.saveMarkdownFile(markdownFilename(record.title), markdown);
+      dismiss(content.current);
+    })()
+      .catch((err) => setError(String(err)))
+      .finally(() => setExporting(null));
   };
   // The models a profile offered last time it ran (nothing to choose when it has not run yet)
   const models = useStore((s) => (rerunProfile ? s.infoCache[rerunProfile]?.config.find((o) => o.category === "model")?.choices : undefined)) ?? [];
@@ -259,6 +281,19 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                   <Shortcut k="c" />
                 </ContextMenu.Item>
               )}
+              <ContextMenu.Item
+                data-key="x"
+                className={MENU_ITEM}
+                onSelect={(e) => {
+                  e.preventDefault();
+                  setError(null);
+                  setView("export");
+                }}
+              >
+                <Download className="size-3.5 text-muted-foreground" aria-hidden />
+                {t("sessionMenu.exportMarkdown")}
+                <Shortcut k="x" />
+              </ContextMenu.Item>
               <ContextMenu.Separator className="my-0.5 h-px bg-border" />
               <ContextMenu.Item
                 data-key="d"
@@ -437,6 +472,50 @@ export function SessionMenu({ record, onRename, children }: { record: SessionRec
                 onSelect={(e) => {
                   e.preventDefault();
                   setView(confirm.back);
+                }}
+              >
+                {t("sessionMenu.cancel")}
+                <Shortcut k="esc" />
+              </ContextMenu.Item>
+            </>
+          ) : view === "export" ? (
+            <>
+              <ContextMenu.Label className="max-w-64 px-2 pt-1 pb-1.5 text-xs leading-relaxed text-muted-foreground">
+                {t("sessionMenu.exportTitle", { title: record.title })}
+              </ContextMenu.Label>
+              <ContextMenu.Item
+                data-key="x"
+                className={MENU_ITEM}
+                disabled={exporting !== null}
+                onSelect={(e) => {
+                  e.preventDefault();
+                  exportMarkdown(false);
+                }}
+              >
+                <Download className="size-3.5 text-muted-foreground" aria-hidden />
+                {exporting === "without" ? t("sessionMenu.exporting") : t("sessionMenu.exportWithoutOutput")}
+                <Shortcut k="x" />
+              </ContextMenu.Item>
+              <ContextMenu.Item
+                data-key="o"
+                className={MENU_ITEM}
+                disabled={exporting !== null}
+                onSelect={(e) => {
+                  e.preventDefault();
+                  exportMarkdown(true);
+                }}
+              >
+                <Download className="size-3.5 text-muted-foreground" aria-hidden />
+                {exporting === "with" ? t("sessionMenu.exporting") : t("sessionMenu.exportWithOutput")}
+                <Shortcut k="o" />
+              </ContextMenu.Item>
+              <ContextMenu.Item
+                className={MENU_ITEM}
+                disabled={exporting !== null}
+                onSelect={(e) => {
+                  e.preventDefault();
+                  setError(null);
+                  setView("main");
                 }}
               >
                 {t("sessionMenu.cancel")}

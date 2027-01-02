@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use plyfold_host::expand_home;
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 #[cfg(target_os = "macos")]
 use crate::menu;
@@ -54,6 +55,50 @@ pub(crate) fn open_file_in_editor(state: State<'_, AppState>, path: String) -> C
         ));
     }
     plyfold_worktree::ops::open_path_in_editor(&p, &editor).map_err(err)
+}
+
+/// Save Markdown content to a file chosen by the user in a native Save dialog.
+/// Returns `true` if a file was written, or `false` if the user cancelled the dialog.
+#[tauri::command]
+pub(crate) async fn save_markdown_file(app: AppHandle, suggested_name: String, content: String) -> CmdResult<bool> {
+    let name = sanitize_markdown_filename(&suggested_name);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_file_name(&name).add_filter("Markdown", &["md"]).save_file(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let Some(picked) = rx.await.map_err(err)? else {
+        return Ok(false);
+    };
+    let path = picked.into_path().map_err(err)?;
+    tokio::fs::write(&path, content.as_bytes()).await.map_err(err)?;
+    Ok(true)
+}
+
+fn sanitize_markdown_filename(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let stem = trimmed.rsplit_once('.').filter(|(_, ext)| ext.eq_ignore_ascii_case("md")).map(|(head, _)| head).unwrap_or(trimmed);
+    let mut out = String::new();
+    let mut len = 0usize;
+    let mut prev_dash = false;
+    for ch in stem.chars() {
+        let invalid = ch.is_control() || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|');
+        if invalid {
+            if !prev_dash && !out.is_empty() {
+                out.push('-');
+                len += 1;
+                prev_dash = true;
+            }
+        } else {
+            out.push(ch);
+            len += 1;
+            prev_dash = false;
+        }
+        if len >= 80 {
+            break;
+        }
+    }
+    let cleaned = out.trim_matches(|c: char| c.is_whitespace() || c == '.' || c == '-');
+    if cleaned.is_empty() { "session.md".to_string() } else { format!("{cleaned}.md") }
 }
 
 fn is_allowed_external_url(url: &str) -> bool {
@@ -176,7 +221,7 @@ pub(crate) fn opened_packages(app: &AppHandle, paths: impl IntoIterator<Item = P
 
 #[cfg(test)]
 mod tests {
-    use super::is_allowed_external_url;
+    use super::{is_allowed_external_url, sanitize_markdown_filename};
 
     #[test]
     fn allows_http_https_and_mailto_case_insensitively() {
@@ -208,5 +253,18 @@ mod tests {
         ] {
             assert!(!is_allowed_external_url(url), "expected rejected: {url}");
         }
+    }
+
+    #[test]
+    fn sanitizes_markdown_filenames_safely() {
+        assert_eq!(sanitize_markdown_filename("Fix login bug"), "Fix login bug.md");
+        assert_eq!(sanitize_markdown_filename("notes.md"), "notes.md");
+        assert_eq!(sanitize_markdown_filename("NOTES.MD"), "NOTES.md");
+        assert_eq!(sanitize_markdown_filename("日本語の会話"), "日本語の会話.md");
+        assert_eq!(sanitize_markdown_filename("../../etc/passwd"), "etc-passwd.md");
+        assert_eq!(sanitize_markdown_filename("a:b*c?d<e>f|g"), "a-b-c-d-e-f-g.md");
+        assert_eq!(sanitize_markdown_filename("   ...---   "), "session.md");
+        assert_eq!(sanitize_markdown_filename(""), "session.md");
+        assert_eq!(sanitize_markdown_filename("a\nb\0c"), "a-b-c.md");
     }
 }

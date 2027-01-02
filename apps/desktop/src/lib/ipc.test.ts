@@ -64,7 +64,9 @@ describe("the way to this computer's app", () => {
   it("is the host, but for what needs the desktop", async () => {
     await invoke("list_sessions");
     await invoke("open_url", { url: "https://example.com" });
-    expect(calls.direct).toEqual(["host", "open_url"]);
+    await invoke("save_markdown_file", { suggestedName: markFor(A, "notes.md"), content: markFor(B, "# Transcript") });
+    expect(calls.direct).toEqual(["host", "open_url", "save_markdown_file"]);
+    expect(calls.made[2]).toEqual(["save_markdown_file", { suggestedName: markFor(A, "notes.md"), content: markFor(B, "# Transcript") }]);
   });
 
   it("passes a channel beside the arguments", async () => {

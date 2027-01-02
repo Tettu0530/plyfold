@@ -127,6 +127,7 @@ pub fn run() {
             desktop::open_file_default,
             desktop::open_file_in_editor,
             desktop::open_url,
+            desktop::save_markdown_file,
             desktop::reveal_file,
             desktop::open_in_editor,
             desktop::refresh_window_theme,
