@@ -35,6 +35,16 @@ const EDITORS: { value: EditorChoice; label: string | null }[] = [
 /** Time without anything from an agent before it counts as unresponsive; 0 is never */
 const DEFAULT_STALL_SECONDS = 120;
 const MAX_STALL_MINUTES = 9999;
+const STALL_KEY = "plyfold.stallSeconds";
+
+/** The limit that was set before "No limit", to come back to it */
+const lastStallSeconds = () => {
+  try {
+    return Number(localStorage.getItem(STALL_KEY)) || DEFAULT_STALL_SECONDS;
+  } catch {
+    return DEFAULT_STALL_SECONDS;
+  }
+};
 /** Minutes before an idle session is suspended (0: never) */
 const SUSPEND = [0, 5, 15, 30, 60];
 
@@ -282,7 +292,7 @@ export function SettingsView() {
                 <Row label={t("settings.maxParallel")} htmlFor="st-parallel" detail={t("settings.maxParallelDetail")}>
                   <NumberField id="st-parallel" value={settings.max_parallel ?? 2} max={MAX_PARALLEL} onChange={(v) => change({ max_parallel: v })} />
                 </Row>
-                <Row label={t("settings.stall")}>
+                <Row label={t("settings.stall")} detail={t("settings.stallDetail")}>
                   <div className="flex items-center gap-3">
                     {settings.stall_seconds > 0 && (
                       <span className="flex items-center gap-1.5">
@@ -300,7 +310,15 @@ export function SettingsView() {
                       label={t("settings.stall")}
                       value={settings.stall_seconds > 0 ? "limit" : "none"}
                       onChange={(v) => {
-                        if ((v === "limit") !== settings.stall_seconds > 0) change({ stall_seconds: v === "limit" ? DEFAULT_STALL_SECONDS : 0 });
+                        if ((v === "limit") === settings.stall_seconds > 0) return;
+                        if (v === "none") {
+                          try {
+                            localStorage.setItem(STALL_KEY, String(settings.stall_seconds));
+                          } catch {
+                            // Not remembered: the default comes back
+                          }
+                        }
+                        change({ stall_seconds: v === "limit" ? lastStallSeconds() : 0 });
                       }}
                       options={[
                         { value: "limit", label: <span className="px-1.5">{t("settings.stallSet")}</span> },

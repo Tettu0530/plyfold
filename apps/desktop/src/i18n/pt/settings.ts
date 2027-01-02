@@ -15,6 +15,7 @@ export const settings: Record<keyof typeof source, string> = {
   sendKey: "Tecla de envio",
   cmdEnterAria: "{mod}+Enter",
   stall: "Marcar como sem resposta após",
+  stallDetail: "O tempo de execução de comandos e outras ferramentas não conta",
   stallSet: "Definir tempo",
   stallNone: "Sem limite",
   minutesUnit: "min",

@@ -72,6 +72,9 @@ pub(crate) struct Live {
     /// The kind and tool name each tool call was announced with, by toolCallId. Some agents (Claude Code) leave
     /// both out of the permission request that follows, and the approval policies need them
     pub(crate) tool_calls: Mutex<HashMap<String, Announced>>,
+    /// The tool calls of this turn that have not ended, by toolCallId. A command can say nothing until it is done, so
+    /// silence while one runs does not count as a stall
+    pub(crate) running_tools: Mutex<HashSet<String>>,
     /// Folders other than its own that commands let through may have left the agent's shell in
     pub(crate) shell_dirs: Mutex<Vec<std::path::PathBuf>>,
     /// Permission policy for this session kind
@@ -127,6 +130,21 @@ impl Live {
 
     pub(crate) fn touch(&self) {
         *self.last_activity.lock().unwrap() = Instant::now();
+    }
+    /// Keep track of the tool calls that run
+    pub(crate) fn follow_tool(&self, update: &serde_json::Value) {
+        if !matches!(update["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) {
+            return;
+        }
+        let Some(id) = update["toolCallId"].as_str() else { return };
+        let mut running = self.running_tools.lock().unwrap();
+        match update["status"].as_str() {
+            Some("pending" | "in_progress") => {
+                running.insert(id.to_owned());
+            }
+            Some(_) if running.remove(id) && running.is_empty() => self.watchdog_changed.notify_one(),
+            _ => {}
+        }
     }
     pub(crate) fn sid(&self) -> String {
         self.acp_sid.lock().unwrap().clone()

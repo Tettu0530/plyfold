@@ -15,6 +15,7 @@ export const settings: Record<keyof typeof source, string> = {
   sendKey: "Клавиши отправки",
   cmdEnterAria: "{mod}+Enter",
   stall: "Время до статуса «Не отвечает»",
+  stallDetail: "Время выполнения команд и других инструментов не учитывается",
   stallSet: "Задать время",
   stallNone: "Без ограничения",
   minutesUnit: "мин",

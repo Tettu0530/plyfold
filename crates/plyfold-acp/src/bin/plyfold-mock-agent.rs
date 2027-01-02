@@ -4,6 +4,7 @@
 //! - `permission` : asks for permission before writing a file. If allowed, writes `mock-output.txt` and returns a diff
 //! - `hang`       : does not finish until session/cancel arrives
 //! - `silent`     : stays silent for 3 seconds, then answers (for testing stall detection)
+//! - `long command then hang`: runs a command that says nothing for 600 ms, then stays silent until cancelled
 //! - `mock-turns: [..]` on a line : scripts the session's next turns (fail or answer with a given text)
 //! - otherwise    : answers `echo: <prompt>`
 //!
@@ -300,6 +301,17 @@ async fn prompt(st: Arc<State>, id: Value, params: Value) {
             }
         } else {
             outcome
+        }
+    } else if text == "long command then hang" {
+        // A command that says nothing for a while, then silence of the agent's own until cancelled
+        st.update(&sid, json!({"sessionUpdate": "tool_call", "toolCallId": "long-1", "title": "npm test", "kind": "execute", "status": "pending"}));
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        st.update(&sid, json!({"sessionUpdate": "tool_call_update", "toolCallId": "long-1", "status": "completed"}));
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if st.is_cancelled(&sid) {
+                break "cancelled";
+            }
         }
     } else if text.split_whitespace().any(|word| word == "hang") || std::env::var("MOCK_HANG").as_deref() == Ok("1") {
         // "claim-mode NAME hang": report a mode nobody chose

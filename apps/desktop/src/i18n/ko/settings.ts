@@ -15,6 +15,7 @@ export const settings: Record<keyof typeof source, string> = {
   sendKey: "전송 단축키",
   cmdEnterAria: "{mod}+Enter",
   stall: "응답 없음으로 표시할 시간",
+  stallDetail: "명령 등 도구를 실행하는 시간은 포함하지 않습니다",
   stallSet: "시간 지정",
   stallNone: "제한 없음",
   minutesUnit: "분",

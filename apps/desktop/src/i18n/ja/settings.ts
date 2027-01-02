@@ -13,6 +13,7 @@ export const settings = {
   sendKey: "送るキー",
   cmdEnterAria: "{mod} と Enter",
   stall: "無応答と判定するまでの時間",
+  stallDetail: "コマンドなどの実行中は数えません",
   stallSet: "時間を指定",
   stallNone: "無制限",
   minutesUnit: "分",

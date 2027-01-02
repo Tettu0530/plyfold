@@ -1350,6 +1350,24 @@ async fn stall_detection_and_recovery() {
 }
 
 #[tokio::test]
+async fn a_running_command_is_not_a_stall() {
+    let base = tmp("stall-command");
+    let eng = engine(&base.join("state"), 150);
+    let mut rx = eng.subscribe();
+    let s =
+        eng.start_session(StartSession { profile: "mock".into(), title: "t".into(), repo: base.clone(), worktree: false, ..Default::default() }).await.unwrap();
+    eng.prompt(&s.id, "long command then hang").await.unwrap();
+    // The command runs four times as long as the limit
+    let done = |e: &EngineEvent| matches!(e, EngineEvent::Update { update, .. } if update["status"] == "completed");
+    let first = wait_for(&mut rx, |e| done(e) || is_status(e, Status::Stalled)).await;
+    assert!(done(&first), "marked as stalled while its command ran");
+    // The silence after it counts
+    tokio::time::timeout(Duration::from_secs(2), wait_for(&mut rx, |e| is_status(e, Status::Stalled))).await.expect("the agent's own silence is a stall");
+    eng.cancel(&s.id).await.unwrap();
+    eng.close_session(&s.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn stall_deadline_changes_during_a_turn_and_waits_for_permission() {
     let base = tmp("stall-deadline");
     let eng = engine(&base.join("state"), 60_000);

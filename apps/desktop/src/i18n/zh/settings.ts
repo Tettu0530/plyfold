@@ -15,6 +15,7 @@ export const settings: Record<keyof typeof source, string> = {
   sendKey: "发送键",
   cmdEnterAria: "{mod} 加 Enter",
   stall: "判定为无响应的时间",
+  stallDetail: "运行命令等工具的时间不计算在内",
   stallSet: "指定时间",
   stallNone: "不限制",
   minutesUnit: "分钟",

@@ -195,6 +195,7 @@ impl Engine {
                 dropped_turn: Mutex::new(None),
                 tasks: Mutex::new(HashSet::new()),
                 tool_calls: Mutex::new(HashMap::new()),
+                running_tools: Mutex::new(HashSet::new()),
                 shell_dirs: Mutex::new(Vec::new()),
                 policy,
                 mailbox_token: Mutex::new(None),

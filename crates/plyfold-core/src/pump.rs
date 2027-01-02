@@ -36,6 +36,7 @@ async fn handle(inner: &Arc<Inner>, id: &str, live: &Arc<Live>, msg: AgentMessag
         AgentMessage::Update { session_id, typed, mut raw } => {
             live.touch();
             remember_tool_call(live, &raw["update"]);
+            live.follow_tool(&raw["update"]);
             if live.stalled.swap(false, Ordering::SeqCst) && live.in_turn.load(Ordering::SeqCst) {
                 inner.set_status(id, SessionStatus::Working);
                 live.watchdog_changed.notify_one();
@@ -224,7 +225,8 @@ pub(crate) async fn watchdog(inner: Arc<Inner>, id: String, live: Arc<Live>) {
             }
             continue;
         }
-        if elicitation::waiting(&live) {
+        // Waiting for the person, or for a command that says nothing until it is done
+        if elicitation::waiting(&live) || !live.running_tools.lock().unwrap().is_empty() {
             live.watchdog_changed.notified().await;
             continue;
         }
