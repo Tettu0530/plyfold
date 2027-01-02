@@ -1,5 +1,6 @@
 import { computerOf } from "@/lib/computerMark";
 import { useProfilesToAsk } from "@/state/store/links";
+import { api } from "@/lib/api";
 import { isStopped } from "@/lib/types";
 import { GitFork, History, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useContext, useMemo, useRef, useState } from "react";
@@ -38,6 +39,7 @@ import { useReading } from "./ReadingMessages";
 import { WorkflowApproval } from "./WorkflowApproval";
 import { QuestionForms } from "./QuestionForms";
 import { WorkflowQuestions } from "./WorkflowQuestion";
+import { ToBackground } from "./ToolCalls";
 import { Transcript } from "./Transcript";
 import { UltraStarting } from "./UltraStarting";
 import { PaneMenu } from "./PaneMenu";
@@ -259,6 +261,9 @@ function SessionPane({ index, id }: { index: number; id: string }) {
   const onUnqueue = useCallback((k: string) => unqueue(id, k), [unqueue, id]);
   const onSendQueued = useCallback((key: string) => sendQueuedNow(id, key), [sendQueuedNow, id]);
   const onShell = useCallback((command: string) => void runShell(id, command), [runShell, id]);
+  // Only while a turn runs: a command left unfinished by a turn that broke off is not running any more
+  const canBackground = !!view?.info?.supports_background && !!view.transcript.inTurn;
+  const toBackground = useMemo(() => (canBackground ? (toolCallId: string) => api.backgroundCommand(id, toolCallId) : null), [canBackground, id]);
   const onCd = useCallback((path: string) => useStore.getState().changeFolder(id, path), [id]);
   const onApprovalMode = useCallback((mode: ApprovalMode) => void setApprovalMode(id, mode), [setApprovalMode, id]);
   const onSet = useCallback((c: Category, v: string) => setCategory(id, c, v), [setCategory, id]);
@@ -309,21 +314,23 @@ function SessionPane({ index, id }: { index: number; id: string }) {
           {r.rewound_from && <CarriedOnFrom id={id} from={r.rewound_from} forked={false} />}
           {r.forked_from && <CarriedOnFrom id={id} from={r.forked_from} forked />}
           <UltraStrip sessionId={id} />
-          <Transcript
-            items={view.transcript.items}
-            info={view.info}
-            streaming={r.status === "working"}
-            quiet={!!view.quiet}
-            reading={reading}
-            startup={startup}
-            startingPrompt={view.startingPrompt}
-            busy={view.transcript.inTurn || !!startup}
-            onResend={(t, a) => void sendPrompt(id, t, a)}
-            onReply={(t) => replyTo(id, t)}
-            base={r.worktree_path ?? r.repo_path ?? undefined}
-            commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}
-            sessionId={id}
-          />
+          <ToBackground.Provider value={toBackground}>
+            <Transcript
+              items={view.transcript.items}
+              info={view.info}
+              streaming={r.status === "working"}
+              quiet={!!view.quiet}
+              reading={reading}
+              startup={startup}
+              startingPrompt={view.startingPrompt}
+              busy={view.transcript.inTurn || !!startup}
+              onResend={(t, a) => void sendPrompt(id, t, a)}
+              onReply={(t) => replyTo(id, t)}
+              base={r.worktree_path ?? r.repo_path ?? undefined}
+              commands={view.info?.commands?.length ? view.info.commands : view.commands?.length ? view.commands : (cached?.commands ?? EMPTY_COMMANDS)}
+              sessionId={id}
+            />
+          </ToBackground.Provider>
 
           {/* Same width as the composer below it, with a gap above the input */}
           <div data-composer-notice className="flex flex-col gap-2 px-[max(0.75rem,calc((100%_-_53rem)/2))] pb-2 empty:hidden">

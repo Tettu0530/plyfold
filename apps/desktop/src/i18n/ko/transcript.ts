@@ -50,6 +50,7 @@ export const transcript: Record<keyof typeof source, string> = {
   toolGroupPermission: "권한 승인을 기다리고 있습니다",
   toolGroupFailed: "실패 {count}",
   toolRunning: "실행 중",
+  toBackground: "백그라운드로 옮기기",
   exitCode: "출력 코드",
   toolFailed: "실패",
   toolDone: "완료됨",

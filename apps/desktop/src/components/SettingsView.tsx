@@ -47,6 +47,8 @@ const lastStallSeconds = () => {
 };
 /** Minutes before an idle session is suspended (0: never) */
 const SUSPEND = [0, 5, 15, 30, 60];
+/** Hours a command may run at most (2: what Claude Code allows by itself) */
+const COMMAND_HOURS = [2, 8, 24];
 
 /** The most the engine takes */
 const MAX_PARALLEL = 99;
@@ -326,6 +328,17 @@ export function SettingsView() {
                       ]}
                     />
                   </div>
+                </Row>
+                <Row label={t("settings.commandHours")} detail={t("settings.commandHoursDetail")}>
+                  <Segmented<number>
+                    label={t("settings.commandHours")}
+                    value={settings.command_hours ?? 24}
+                    onChange={(v) => change({ command_hours: v })}
+                    options={COMMAND_HOURS.map((v) => ({
+                      value: v,
+                      label: <span className="px-1.5 font-mono tabular">{t("settings.hours", { count: v })}</span>,
+                    }))}
+                  />
                 </Row>
                 <Row label={t("settings.suspendIdle")} detail={t("settings.suspendIdleDetail")}>
                   <Segmented<number>

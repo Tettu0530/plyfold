@@ -34,6 +34,7 @@ const ALLOWED: &[&str] = &[
     // Sessions
     "answer_form",
     "arrange_session",
+    "background_command",
     "cancel",
     "cancel_resume",
     "cancel_subagent",

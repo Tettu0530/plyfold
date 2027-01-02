@@ -142,6 +142,20 @@ pub enum CoreError {
     #[error(
         "{}",
         plyfold_i18n::tr!(
+            "このコマンドはバックグラウンドに移せませんでした。すでに終わったか、移せない種類のコマンドです",
+            "This command could not be moved to the background. It has already ended, or it is of a kind that cannot be moved",
+            "无法将此命令移到后台。它已经结束，或属于不能移动的类型",
+            "No se pudo pasar este comando a segundo plano. Ya terminó o es de un tipo que no se puede mover",
+            "Não foi possível passar este comando para segundo plano. Ele já terminou ou é de um tipo que não pode ser movido",
+            "Impossible de passer cette commande en arrière-plan. Elle est déjà terminée ou ne peut pas être déplacée",
+            "이 명령을 백그라운드로 옮기지 못했습니다. 이미 끝났거나 옮길 수 없는 명령입니다",
+            "Не удалось перевести команду в фон. Она уже завершилась или её нельзя перевести"
+        )
+    )]
+    NotBackgrounded,
+    #[error(
+        "{}",
+        plyfold_i18n::tr!(
             "セッション {} には作業場所がありません",
             "Session {} has no workspace",
             "会话 {} 没有工作区",

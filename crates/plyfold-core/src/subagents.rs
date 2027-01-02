@@ -31,6 +31,16 @@ impl Engine {
         elicitation::continue_if_ready(&self.inner, id, &live);
         Ok(())
     }
+
+    /// Let a running command go on in the background, so the agent can carry on with its turn
+    pub async fn background_command(&self, id: &str, tool_call_id: &str) -> Result<(), CoreError> {
+        let live = self.inner.live(id)?;
+        let running = live.running_tools.lock().unwrap().contains(tool_call_id);
+        if running && live.client.background(&live.sid(), tool_call_id).await? == Some(true) {
+            return Ok(());
+        }
+        Err(CoreError::NotBackgrounded)
+    }
 }
 
 pub(crate) struct SubagentEntry {

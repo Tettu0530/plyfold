@@ -274,6 +274,7 @@ export const api = {
   prepareSessionMessage: (from: string, to: string, text: string) => invoke<string>("prepare_session_message", { from, to, text }),
   steerPrompt: (id: string, text: string, attachments: AttachmentWire[]) => invoke<boolean>("steer_prompt", { id, text, attachments }),
   cancel: (id: string) => invoke<void>("cancel", { id }),
+  backgroundCommand: (id: string, toolCallId: string) => invoke<void>("background_command", { id, toolCallId }),
   cancelSubagent: (id: string, subagentId: string) => invoke<void>("cancel_subagent", { id, subagentId }),
   workflows: (session: string) => invoke<WorkflowRecord[]>("workflows", { session }),
   ultraRuns: () => invoke<UltraRun[]>("ultra_runs"),

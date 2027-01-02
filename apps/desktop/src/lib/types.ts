@@ -136,6 +136,8 @@ export interface SessionInfo {
   total: TokenUsage;
   live: LiveTurn | null;
   supports_steering?: boolean;
+  /** A running command can be sent to the background */
+  supports_background?: boolean;
   /** The mode stays as Plyfold set it (a side chat, reviewer, workflow or delegated session) */
   mode_locked?: boolean;
   /** Slash commands the agent offers (missing in info remembered by older versions) */
@@ -639,6 +641,8 @@ export interface AppSettings {
   max_parallel?: number;
   /** Minutes a session may sit idle before its agent is stopped (0: never) */
   suspend_after_minutes?: number;
+  /** The longest time Claude Code may give one command, in hours */
+  command_hours?: number;
   /** Send a prompt stopped by a usage limit again, with the same key, when the limit lifts */
   resume_after_limit?: boolean;
   subagents_via_plyfold?: boolean;

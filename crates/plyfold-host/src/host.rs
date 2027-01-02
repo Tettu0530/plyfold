@@ -10,7 +10,7 @@ use plyfold_core::{CoreError, Engine, EngineOptions};
 use plyfold_profile::{Config, SecretStore};
 use serde_json::Value;
 
-use crate::commands::settings::{AppSettings, load_settings, suspend_after};
+use crate::commands::settings::{AppSettings, command_limit, load_settings, suspend_after};
 use crate::dispatch::Line;
 use crate::{commands, in_use, link, registry, remote, shell, terminal};
 
@@ -105,6 +105,7 @@ impl Host {
         engine.set_resume_after_limit(settings.resume_after_limit);
         engine.set_subagents_via_plyfold(settings.subagents_via_plyfold);
         engine.set_suspend_after(suspend_after(&settings));
+        engine.set_command_limit(command_limit(&settings));
         tokio::spawn(engine.clone().suspend_idle_sessions());
         tokio::spawn(engine.clone().optimize_store());
         engine.enable_forms();

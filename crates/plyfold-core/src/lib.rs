@@ -130,6 +130,8 @@ struct Inner {
     stall_after_ms: AtomicU64,
     /// Stop the agent of a session left idle this long (0: never); its next prompt reopens it
     suspend_after_ms: AtomicU64,
+    /// The longest time Claude Code may give one command (0: its own limits)
+    command_limit_ms: AtomicU64,
     perm_seq: AtomicU64,
     form_support: AtomicBool,
     background_task_support: AtomicBool,
@@ -325,6 +327,7 @@ impl Engine {
                 tx: broadcast::channel(4096).0,
                 stall_after_ms: AtomicU64::new(opts.stall_after.as_millis() as u64),
                 suspend_after_ms: AtomicU64::new(0),
+                command_limit_ms: AtomicU64::new(0),
                 perm_seq: AtomicU64::new(0),
                 form_support: AtomicBool::new(false),
                 background_task_support: AtomicBool::new(false),
